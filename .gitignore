@@ -28,6 +28,7 @@ android/captures/
 # percorso dell'SDK sul tuo PC
 android/local.properties
 android/.idea/
+.idea/
 *.iml
 *.apk
 *.aab
