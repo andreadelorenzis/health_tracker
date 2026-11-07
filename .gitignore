@@ -1,0 +1,41 @@
+# --- Segreti ---
+# contiene INGEST_TOKEN (.env.example invece va committato)
+.env
+
+# --- Dati personali di salute ---
+# database SQLite (health.db, -wal, -shm)
+data/
+# export di Samsung Health, se lo estrai fuori da data/
+samsunghealth_*/
+samsunghealth_*.zip
+*.db
+*.db-wal
+*.db-shm
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- Android ---
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/release/
+android/captures/
+# percorso dell'SDK sul tuo PC
+android/local.properties
+android/.idea/
+*.iml
+*.apk
+*.aab
+# chiavi di firma
+*.jks
+*.keystore
+
+# --- Editor / sistema ---
+.vscode/
+.DS_Store
+Thumbs.db

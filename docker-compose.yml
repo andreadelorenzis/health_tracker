@@ -1,0 +1,10 @@
+services:
+  server:
+    build: ./server
+    container_name: health-tracker
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8090}:8000"
+    volumes:
+      - ./data:/data
+    env_file: .env

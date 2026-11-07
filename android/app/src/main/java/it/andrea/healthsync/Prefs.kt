@@ -1,0 +1,22 @@
+package it.andrea.healthsync
+
+import android.content.Context
+
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("healthsync", Context.MODE_PRIVATE)
+
+    var serverUrl: String
+        get() = sp.getString("server_url", "") ?: ""
+        set(v) = sp.edit().putString("server_url", v.trim().trimEnd('/')).apply()
+
+    var token: String
+        get() = sp.getString("token", "") ?: ""
+        set(v) = sp.edit().putString("token", v.trim()).apply()
+
+    val status: String get() = sp.getString("status", "Mai sincronizzato") ?: ""
+    val statusAt: Long get() = sp.getLong("status_at", 0)
+
+    fun setStatus(msg: String) {
+        sp.edit().putString("status", msg).putLong("status_at", System.currentTimeMillis()).apply()
+    }
+}

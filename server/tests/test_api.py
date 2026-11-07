@@ -1,0 +1,85 @@
+from datetime import datetime, timedelta, timezone
+
+from tests.factories import make_run
+
+
+def test_requires_token(client):
+    r = client.post("/api/ingest/runs", json={"runs": []}, headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 401
+
+
+def test_ingest_is_idempotent(client):
+    payload = {"runs": [make_run()]}
+    assert client.post("/api/ingest/runs", json=payload).json() == {"created": 1, "updated": 0, "merged": 0}
+    assert client.post("/api/ingest/runs", json=payload).json() == {"created": 0, "updated": 1, "merged": 0}
+    runs = client.get("/api/runs").json()
+    assert runs["total"] == 1
+    r = runs["runs"][0]
+    assert r["distance_m"] == 5000
+    assert abs(r["pace_s_per_km"] - 300) < 1
+    assert r["has_route"] and 140 <= r["avg_hr"] <= 160
+    assert abs(r["avg_cadence"] - 170) < 1
+
+
+def test_merge_across_sources(client):
+    hc = make_run("hc-1", with_route=False)
+    start = datetime(2026, 11, 2, 7, 0, 30, tzinfo=timezone.utc)  # 30 s di scarto
+    sam = make_run("samsung:abc", start=start, source="samsung_export", with_hr=False)
+    client.post("/api/ingest/runs", json={"runs": [hc]})
+    res = client.post("/api/ingest/runs", json={"runs": [sam]}).json()
+    assert res["merged"] == 1
+    runs = client.get("/api/runs").json()["runs"]
+    assert len(runs) == 1
+    detail = client.get(f"/api/runs/{runs[0]['id']}").json()
+    assert detail["sources"] == ["health_connect", "samsung_export"]
+    assert detail["hr"] and detail["route"]          # FC da HC, GPS da Samsung
+    # re-import dello stesso export: niente duplicati
+    assert client.post("/api/ingest/runs", json={"runs": [sam]}).json()["updated"] == 1
+    assert client.get("/api/runs").json()["total"] == 1
+
+
+def test_detail_splits_and_best_efforts(client):
+    client.post("/api/ingest/runs", json={"runs": [make_run(km=10.5, pace_s=300)]})
+    rid = client.get("/api/runs").json()["runs"][0]["id"]
+    d = client.get(f"/api/runs/{rid}").json()
+    assert len(d["splits"]) == 11
+    assert all(abs(s["pace_s_per_km"] - 300) < 3 for s in d["splits"])
+    be = {e["distance_m"]: e["time_s"] for e in d["best_efforts"]}
+    assert abs(be[1000] - 300) < 10 and abs(be[5000] - 1500) < 15 and abs(be[10000] - 3000) < 20
+    assert d["speed"] and d["elevation"]
+
+
+def test_stats_and_records(client):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    client.post("/api/ingest/runs", json={"runs": [
+        make_run("a", start=now - timedelta(hours=3), km=5, pace_s=330),
+        make_run("b", start=now - timedelta(days=40), km=10, pace_s=290),
+    ]})
+    s = client.get("/api/stats/summary?period=week&count=10").json()
+    assert len(s["buckets"]) == 10
+    assert s["current"]["week"]["runs"] == 1
+    assert s["all_time"]["runs"] == 2 and s["all_time"]["distance_m"] == 15000
+    rec = client.get("/api/stats/records").json()
+    five = next(e for e in rec["best_efforts"] if e["distance_m"] == 5000)
+    assert abs(five["time_s"] - 1450) < 15        # la 10k più veloce contiene la 5k migliore
+    assert rec["longest_run"]["distance_m"] == 10000
+    assert len(client.get("/api/stats/trend").json()) == 2
+
+
+def test_estimated_best_effort_without_streams(client):
+    client.post("/api/ingest/runs", json={"runs": [make_run(with_route=False, with_hr=False)]})
+    rec = client.get("/api/stats/records").json()["best_efforts"]
+    assert rec and all(e["estimated"] for e in rec)
+
+
+def test_dashboard_served(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "<html" in r.text.lower()
+
+
+def test_current_month_and_year_totals(client):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    client.post("/api/ingest/runs", json={"runs": [make_run("x", start=now - timedelta(hours=2), km=8)]})
+    cur = client.get("/api/stats/summary?period=week").json()["current"]
+    assert cur["week"]["runs"] == cur["month"]["runs"] == cur["year"]["runs"] == 1
+    assert cur["year"]["distance_m"] == 8000

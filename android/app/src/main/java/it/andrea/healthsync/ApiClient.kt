@@ -1,0 +1,51 @@
+package it.andrea.healthsync
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
+
+class ApiException(val code: Int, message: String) : Exception(message)
+
+/** Client HTTP minimale verso il server FastAPI (niente librerie esterne). */
+class ApiClient(private val baseUrl: String, private val token: String) {
+
+    /** Fine dell'ultima corsa che il server ha ricevuto da Health Connect (null = nessuna). */
+    fun lastSync(): Instant? {
+        val json = JSONObject(request("GET", "/api/ingest/last-sync?source=health_connect", null))
+        return if (json.isNull("last_end_time")) null else Instant.parse(json.getString("last_end_time"))
+    }
+
+    /** Invia un batch di corse. Ritorna la risposta {created, updated, merged}. */
+    fun postRuns(runs: JSONArray): JSONObject =
+        JSONObject(request("POST", "/api/ingest/runs", JSONObject().put("runs", runs).toString()))
+
+    private fun request(method: String, path: String, body: String?): String {
+        val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = method
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 60_000
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw ApiException(code, "HTTP $code: ${text.take(200)}")
+            return text
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException(e.message ?: e.javaClass.simpleName, e)
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
