@@ -1,0 +1,205 @@
+"""Parsing dei pasti con Gemini (function calling su search_food_db) e trascrizione audio.
+
+`analyze_meal` riceve una callback `emit(icon, text, level)` chiamata a ogni passo del motore:
+la dashboard la mostra in streaming, e ogni passo viene anche stampato nei log del container.
+"""
+import json
+import time
+from typing import Callable
+
+from pydantic import BaseModel, Field
+from sqlmodel import Session
+
+from .. import config
+from ..db import get_engine
+from .catalog import search_catalog
+from .search import search_foods
+
+Emit = Callable[..., None]
+
+_client = None
+
+
+def get_client():
+    global _client
+    if _client is None:
+        from google import genai
+        _client = genai.Client(api_key=config.GEMINI_API_KEY)
+    return _client
+
+
+class FoodLog(BaseModel):
+    ref_id: str = Field(description="The exact 'id' of the chosen search result (barcode, FDC id or 'catalog:<n>').")
+    source: str = Field(description="The 'source' of the chosen result: 'catalog' or 'db'.")
+    kind: str = Field(description="'supplement' for supplements (creatine, vitamins, capsules...), otherwise 'food'.")
+    name: str = Field(description="The exact name from the search result.")
+    brand: str = Field(description="The exact brand from the search result (empty string if none).")
+    amount: float = Field(description="The quantity as stated by the user, in `unit` (e.g. 6 for '6g', 2 for '2 capsule').")
+    unit: str = Field(description="The unit as stated by the user: g, mg, ml, capsule, UI, ... Use 'g' for counts converted to grams.")
+    amount_g: float = Field(description="Weight in grams used for the nutrition math.")
+    estimated_amount: bool = Field(description="True if amount_g was estimated from a count or size (e.g. '1 banana').")
+    base_calories_100g: float
+    base_protein_100g: float
+    base_carbs_100g: float
+    base_fat_100g: float
+    base_fiber_100g: float
+    final_calories: float
+    final_protein: float
+    final_carbs: float
+    final_fat: float
+    final_fiber: float
+
+
+class MealLog(BaseModel):
+    foods: list[FoodLog]
+
+
+SYSTEM_INSTRUCTION = (
+    "You are a strict data-extraction engine that parses meal descriptions (often in Italian) into nutritional logs.\n\n"
+    "RULES:\n"
+    "1. For each distinct food or supplement mentioned, extract a clean search keyword (strip numbers, weights, and sizes) and call `search_food_db` EXACTLY ONCE.\n"
+    "   - Example: '200g bonduelle cereali' -> search 'bonduelle cereali'\n"
+    "   - Example: '1 medium banana' -> search 'banana'\n"
+    "   - Example: '6g di creatina' -> search 'creatina'\n"
+    "2. UNIT ESTIMATION: If the user provides a count or size instead of grams (e.g., '1 medium banana', '2 slices of bread', '1 egg'), "
+    "estimate the realistic gram weight using standard nutritional averages (e.g., 1 medium banana = 118g, 1 large egg = 50g) "
+    "and set `estimated_amount` to true. NEVER query the database to find unit weights or conversions.\n"
+    "3. MATCH SELECTION: Select the best matching candidate from the tool's response. Results with source 'catalog' come from the "
+    "user's personal catalog: prefer them whenever they match. The first tool response for any item is final. "
+    "Do NOT re-query or search alternative spellings.\n"
+    "4. IDS: You MUST populate `ref_id` and `source` with the exact `id` and `source` of the chosen result.\n"
+    "5. SUPPLEMENTS: set `kind` to 'supplement' for supplements (and for catalog results whose kind is 'supplement'). "
+    "Keep `amount` and `unit` as stated by the user (e.g. 6 g, 400 mg, 2 capsule, 1000 UI). For `amount_g`: mg -> divide by 1000; "
+    "capsules or other units -> use the result's `notes` (e.g. '1 capsula ≈ 1 g'), otherwise 0.\n"
+    "6. MATH: Calculate `final_x = (base_x_100g * amount_g) / 100` for calories, protein, carbs, fat and fiber. "
+    "Missing base values count as 0."
+)
+
+
+def analyze_meal(text: str, emit: Emit) -> list[dict]:
+    """Restituisce la lista di FoodLog (dict). Solleva RuntimeError se il modello non conclude."""
+    from google.genai import types
+
+    seen: dict[str, dict] = {}        # id -> riga restituita al modello in questa richiesta
+    cache: dict[str, list] = {}       # ricerca normalizzata -> risultati
+
+    def search_food_db(food_name: str) -> list[dict]:
+        """
+        Search the user's personal catalog and the food database for nutritional values (per 100g) of a specific food, brand or supplement.
+
+        Args:
+            food_name: The clean name and/or brand of the item (e.g., 'banana', 'bonduelle cereali', 'creatina').
+                       DO NOT include quantities, units, weight queries, or serving sizes in this parameter.
+        """
+        key = food_name.strip().casefold()
+        # il modello a volte ripete la ricerca col nome esatto di un risultato: rispondiamo senza DB
+        reuse = cache.get(key) or [r for r in seen.values()
+                                   if key in (r["name"].casefold(), f"{r.get('brand') or ''} {r['name']}".strip().casefold())]
+        if reuse:
+            emit("♻️", f"«{food_name}» già cercato: riuso i risultati")
+            return reuse
+        emit("🔎", f"Cerco «{food_name}»")
+        try:
+            with Session(get_engine()) as s:
+                catalog = search_catalog(s, food_name)
+            if catalog:
+                emit("📒", f"Catalogo personale: {', '.join(c['name'] for c in catalog)}")
+            t0 = time.monotonic()
+            rows, errors = search_foods(food_name, top_k=3)
+            for err in errors:
+                emit("❌", f"Shard {err}", "error")
+            results = catalog + rows
+            top = results[0] if results else None
+            top_label = f"{top['name']}{' · ' + top['brand'] if top.get('brand') else ''}" if top else "nessuno"
+            emit("📊", f"{len(rows)} risultati dal DB in {time.monotonic() - t0:.1f}s · migliore: {top_label}")
+            cache[key] = results
+            seen.update({r["id"]: r for r in results})
+            return results
+        except Exception as e:
+            emit("❌", f"Errore DB: {e}", "error")
+            return [{"error": str(e)}]
+
+    emit("🧠", f"Analizzo «{text}» con {config.FOOD_LLM_MODEL}")
+    config_ = types.GenerateContentConfig(
+        tools=[search_food_db],
+        temperature=0.0,
+        response_mime_type="application/json",
+        response_schema=MealLog,
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=4),
+        system_instruction=SYSTEM_INSTRUCTION,
+    )
+    chat = get_client().chats.create(model=config.FOOD_LLM_MODEL, config=config_)
+    response = chat.send_message(text)
+
+    if not response.text:
+        emit("⚠️", "Il modello non ha concluso: forzo la risposta con i risultati già trovati", "warn")
+        finalize_config = types.GenerateContentConfig(
+            temperature=0.0,
+            response_mime_type="application/json",
+            response_schema=MealLog,
+        )
+        response = chat.send_message(
+            "Stop searching. Using ONLY the database items already retrieved in this conversation, "
+            "output the final MealLog JSON now.",
+            config=finalize_config,
+        )
+
+    if not response.text:
+        finish_reason = None
+        try:
+            finish_reason = response.candidates[0].finish_reason
+        except Exception:
+            pass
+        raise RuntimeError(f"Il modello non è riuscito a concludere (finish_reason={finish_reason}). "
+                           "Prova a riformulare o semplificare la frase.")
+
+    foods = json.loads(response.text).get("foods", [])
+    fixed = sum(_ground(f, seen) for f in foods)
+    if fixed:
+        emit("🔗", f"Corretti id o valori di {fixed} voci con i dati originali del DB", "warn")
+    emit("🧮", f"Calcolati i valori di {len(foods)} voci")
+    return foods
+
+
+MACROS = ("calories", "protein", "carbs", "fat", "fiber")
+
+
+def _ground(food: dict, seen: dict[str, dict]) -> bool:
+    """Riallinea id, fonte e valori per 100 g alla riga davvero restituita dalla ricerca.
+
+    Il modello a volte ricopia male i barcode o i numeri: ci fidiamo solo di quantità e scelta.
+    Restituisce True se ha dovuto correggere qualcosa.
+    """
+    row = seen.get(food.get("ref_id"))
+    if row is None:
+        name, brand = (food.get("name") or "").casefold(), (food.get("brand") or "").casefold()
+        candidates = [r for r in seen.values() if r["name"].casefold() == name]
+        row = next((r for r in candidates if (r.get("brand") or "").casefold() == brand), None) or \
+            (candidates[0] if candidates else None)
+    if row is None:
+        return False
+    changed = food.get("ref_id") != row["id"]
+    food.update(ref_id=row["id"], source=row["source"], name=row["name"], brand=row.get("brand") or "")
+    if row.get("kind") == "supplement":
+        food["kind"] = "supplement"
+    for m in MACROS:
+        true = row.get(f"{m}_100g") or 0.0
+        if abs((food.get(f"base_{m}_100g") or 0) - true) > 0.05:
+            changed = True
+        food[f"base_{m}_100g"] = true
+        food[f"final_{m}"] = round(true * (food.get("amount_g") or 0) / 100, 2)
+    return changed
+
+
+def transcribe(audio: bytes, mime_type: str) -> str:
+    from google.genai import types
+    response = get_client().models.generate_content(
+        model=config.FOOD_LLM_MODEL,
+        contents=[
+            types.Part.from_bytes(data=audio, mime_type=mime_type),
+            "Trascrivi fedelmente questo audio in italiano. È la descrizione di un pasto: "
+            "rispondi solo con il testo trascritto, senza commenti.",
+        ],
+        config=types.GenerateContentConfig(temperature=0.0),
+    )
+    return (response.text or "").strip()

@@ -1,47 +1,46 @@
-import secrets
-from contextlib import asynccontextmanager
 import tempfile
+import threading
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, UploadFile
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import analysis, config
+from . import analysis, config, food
 from .db import get_engine, get_session
+from .deps import require_token
+from .food.routes import router as food_router
 from .ingest import IngestIn, ingest
 from .models import BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample
+from .timeutil import iso, local
+
+
+def _warmup_food():
+    try:
+        from .food.search import get_encoder
+        get_encoder()
+    except Exception as e:
+        print(f"[food] modello di embedding non caricato: {e}")
+
 
 @asynccontextmanager
 async def lifespan(_app):
     get_engine()
+    if food.enabled():
+        threading.Thread(target=_warmup_food, daemon=True).start()
     yield
 
 
 app = FastAPI(title="Health Tracker", lifespan=lifespan)
+app.include_router(food_router)
 
 
 # ---------- utilità ----------
-
-def require_token(authorization: str = Header(default="")):
-    if not config.INGEST_TOKEN:
-        raise HTTPException(503, "INGEST_TOKEN non configurato sul server")
-    expected = f"Bearer {config.INGEST_TOKEN}"
-    if not secrets.compare_digest(authorization.encode(), expected.encode()):
-        raise HTTPException(401, "Token non valido")
-
-
-def iso(dt: datetime | None) -> str | None:
-    return None if dt is None else dt.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def local(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc).astimezone(config.LOCAL_TZ)
-
 
 def pace(distance_m, duration_s):
     return duration_s * 1000 / distance_m if distance_m and duration_s else None
@@ -94,7 +93,7 @@ def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
 
 @app.get("/api/config")
 def get_config():
-    return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ)}
+    return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled()}
 
 
 @app.get("/api/runs")

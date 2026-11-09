@@ -3,3 +3,7 @@ uvicorn==0.54.0
 sqlmodel==0.0.48
 python-multipart==0.0.33
 tzdata
+# pasti: ricerca su TiDB + Gemini
+google-genai==2.20.0
+pymysql==1.2.3
+fastembed==0.9.1

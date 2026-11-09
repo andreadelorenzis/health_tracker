@@ -60,6 +60,56 @@ class RoutePoint(SQLModel, table=True):
     alt: float | None = None
 
 
+class Meal(SQLModel, table=True):
+    """Un pasto confermato dalla dashboard. eaten_at in UTC (naive)."""
+    id: int | None = Field(default=None, primary_key=True)
+    eaten_at: NaiveDatetime = Field(index=True)
+    meal_type: str | None = None             # colazione | pranzo | cena | spuntino
+    raw_text: str = ""                       # frase originale scritta o dettata
+    source: str = "dashboard"
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class MealItem(SQLModel, table=True):
+    """Un alimento o integratore di un pasto. I valori final_* sono ricalcolati dal server."""
+    id: int | None = Field(default=None, primary_key=True)
+    meal_id: int = Field(foreign_key="meal.id", index=True, ondelete="CASCADE")
+    kind: str = "food"                       # food | supplement
+    source: str = "db"                       # db (TiDB) | catalog (catalogo personale)
+    ref_id: str | None = None                # barcode / id FDC / "catalog:<id>"
+    name: str
+    brand: str | None = None
+    amount: float                            # quantità come detta dall'utente
+    unit: str = "g"                          # g | mg | ml | capsule | UI ...
+    amount_g: float = 0                      # grammi usati per i calcoli
+    estimated_amount: bool = False           # grammi stimati da "1 banana", "2 fette"...
+    base_calories_100g: float = 0
+    base_protein_100g: float = 0
+    base_carbs_100g: float = 0
+    base_fat_100g: float = 0
+    base_fiber_100g: float = 0
+    calories: float = 0
+    protein: float = 0
+    carbs: float = 0
+    fat: float = 0
+    fiber: float = 0
+
+
+class CatalogItem(SQLModel, table=True):
+    """Catalogo personale: integratori e alimenti abituali, cercati prima di TiDB."""
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    aliases: str = ""                        # separati da virgola
+    kind: str = "supplement"                 # food | supplement
+    default_unit: str = "g"
+    calories_100g: float = 0
+    protein_100g: float = 0
+    carbs_100g: float = 0
+    fat_100g: float = 0
+    fiber_100g: float = 0
+    notes: str = ""                          # es. "1 capsula ≈ 1 g", lo legge anche l'AI
+
+
 class BestEffort(SQLModel, table=True):
     """Miglior tempo su una distanza dentro una corsa (precalcolato all'ingest)."""
     id: int | None = Field(default=None, primary_key=True)

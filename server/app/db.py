@@ -1,4 +1,4 @@
-from sqlalchemy import event
+from sqlalchemy import event, inspect
 from sqlmodel import Session, SQLModel, create_engine
 
 from . import config
@@ -21,7 +21,12 @@ def get_engine():
             cur.close()
 
         from . import models  # noqa: F401  (registra le tabelle)
+        new_catalog = not inspect(_engine).has_table("catalogitem")
         SQLModel.metadata.create_all(_engine)
+        if new_catalog:
+            from .food.catalog import seed_catalog
+            with Session(_engine) as s:
+                seed_catalog(s)
     return _engine
 
 
