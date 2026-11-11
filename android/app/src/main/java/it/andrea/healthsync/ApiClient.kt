@@ -12,13 +12,13 @@ class ApiException(val code: Int, message: String) : Exception(message)
 /** Client HTTP minimale verso il server FastAPI (niente librerie esterne). */
 class ApiClient(private val baseUrl: String, private val token: String) {
 
-    /** Fine dell'ultima corsa che il server ha ricevuto da Health Connect (null = nessuna). */
-    fun lastSync(): Instant? {
-        val json = JSONObject(request("GET", "/api/ingest/last-sync?source=health_connect", null))
+    /** Fine dell'ultima attività che il server ha ricevuto da questa fonte (null = nessuna). */
+    fun lastSync(source: String = SOURCE): Instant? {
+        val json = JSONObject(request("GET", "/api/ingest/last-sync?source=$source", null))
         return if (json.isNull("last_end_time")) null else Instant.parse(json.getString("last_end_time"))
     }
 
-    /** Invia un batch di corse. Ritorna la risposta {created, updated, merged}. */
+    /** Invia un batch di attività. Ritorna la risposta {created, updated, merged}. */
     fun postRuns(runs: JSONArray): JSONObject =
         JSONObject(request("POST", "/api/ingest/runs", JSONObject().put("runs", runs).toString()))
 

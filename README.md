@@ -3,10 +3,10 @@
 Dashboard personale per i dati del Samsung Galaxy Watch 7, in esecuzione sulla LAN di casa.
 
 ```
-Watch → Samsung Health → Health Connect (telefono) → app HealthSync → server (Docker sul PC) → dashboard
+Watch → Samsung Health (telefono) → app HealthSync → server (Docker sul PC) → dashboard
 ```
 
-Per lo storico completo si importa una volta l'export ZIP di Samsung Health, perché Health Connect di base legge solo gli ultimi 30 giorni.
+L'app legge direttamente da Samsung Health con il Samsung Health Data SDK. Health Connect non si usa: su telefoni non Samsung, Samsung Health spesso non gli passa nessun dato. Lo storico completo si carica una volta con l'export ZIP di Samsung Health; l'app sincronizza poi gli ultimi giorni.
 
 ## Struttura
 
@@ -30,7 +30,7 @@ La dashboard è su **http://<ip-del-pc>:8090** (la porta si cambia con `HOST_POR
 - Il container ha `restart: unless-stopped`, quindi riparte da solo quando parte Docker. Per far partire Docker all'avvio del PC: `sudo systemctl enable docker`.
 - Se il firewall `ufw` è attivo: `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`.
 - Conviene assegnare al PC un **IP fisso** dal router (prenotazione DHCP), così l'URL nell'app non cambia.
-- Il server risponde solo quando il PC è avviato su **Linux**. Se il PC è su Windows o spento, l'app riprova più tardi, e i dati non si perdono perché restano su Health Connect.
+- Il server risponde solo quando il PC è avviato su **Linux**. Se il PC è su Windows o spento, l'app riprova più tardi, e i dati non si perdono perché restano su Samsung Health.
 
 ## Import dello storico (export Samsung Health)
 
@@ -50,17 +50,29 @@ In alternativa puoi caricarlo via HTTP:
 curl -H "Authorization: Bearer $INGEST_TOKEN" -F file=@export.zip http://localhost:8090/api/import/samsung-export
 ```
 
-L'import si può ripetere senza creare duplicati. Una corsa che arriva sia dall'export sia da Health Connect viene unita in una sola, se l'orario di inizio coincide entro ±60 s.
+L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri allenamenti) e si può ripetere senza creare duplicati. Un'attività che arriva sia dall'export sia dall'app viene unita in una sola, se inizio e fine coincidono entro ±60 s.
 
 ## App Android (HealthSync)
 
-1. Apri la cartella `android/` con Android Studio. Se ti propone di aggiornare AGP o le dipendenze, accetta pure.
-2. Compila e installa sul telefono: Run ▶ con il debug USB attivo, oppure *Build → Build APK(s)*.
-3. Nell'app:
-   - **Concedi permessi**: il dialog di Health Connect. Abilita tutto, anche "percorsi", "in background" e "cronologia".
+1. **Samsung Health Data SDK**: scaricalo da [developer.samsung.com](https://developer.samsung.com/health/data/overview.html) (serve un account Samsung) e copia `samsung-health-data-api-1.1.0.aar` in `android/app/libs/`. Il file è escluso da git per la licenza Samsung. Con una versione diversa, aggiorna il nome in `android/app/build.gradle.kts`.
+2. **Modalità sviluppatore di Samsung Health**: Samsung Health → Impostazioni → Informazioni su Samsung Health → Modalità sviluppatore (Samsung Health Data SDK) → attiva la lettura dati. Senza, Samsung Health rifiuta l'accesso: un'app personale non approvata da Samsung funziona solo così.
+3. Apri la cartella `android/` con Android Studio. Se ti propone di aggiornare AGP o le dipendenze, accetta pure.
+4. Compila e installa sul telefono: Run ▶ con il debug USB attivo, oppure *Build → Build APK(s)*.
+5. Nell'app:
+   - **Concedi permessi**: la schermata di Samsung Health. Abilita gli allenamenti e i relativi percorsi (per le mappe).
    - **Server**: URL `http://<ip-pc>:8090` e il token `INGEST_TOKEN` del file `.env`, poi *Prova connessione*.
-   - **Sincronizza ora** per la prima sincronizzazione. Dopo, la sincronizzazione parte da sola ogni ora quando il telefono è su Wi-Fi.
-4. In Samsung Health verifica che la condivisione con Health Connect sia attiva: Impostazioni → Health Connect.
+   - **Sincronizza ora** per la prima sincronizzazione (ultimi 30 giorni). Dopo, la sincronizzazione parte da sola ogni ora quando il telefono è su Wi-Fi.
+
+## Attività
+
+La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** continua a mostrare solo le corse, e solo le corse contano per i record personali.
+
+- **Grafico**: il tempo di allenamento con i tab **Giorni** (14 giorni), **Settimane** (12) e **Mesi** (12), con le frecce per andare indietro nel tempo. La linea tratteggiata è la media, l'etichetta "max" è il periodo con più allenamento.
+- **Metriche**: il tempo totale e, sotto, distanza, calorie, durata media di un allenamento e numero di sessioni.
+- **Filtri**: toccando una barra si vedono solo le attività di quel giorno, settimana o mese. Il menu a tendina filtra per tipo e mostra solo i tipi presenti nei dati.
+- **Calendario** (icona in alto a destra): un mese alla volta, con il colore più intenso nei giorni con più allenamento. Toccando un giorno se ne vedono le attività. Il pulsante **Oggi** torna al giorno corrente.
+
+Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuove dall'app HealthSync.
 
 ## Pasti
 
@@ -86,7 +98,9 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 | POST | `/api/ingest/runs` | Batch di corse (token richiesto) |
 | GET | `/api/ingest/last-sync` | Fine dell'ultima corsa ricevuta (token) |
 | POST | `/api/import/samsung-export` | Upload dello ZIP (token) |
-| GET | `/api/runs`, `/api/runs/{id}` | Lista corse e dettaglio (FC, velocità, GPS, splits, best effort) |
+| GET | `/api/runs`, `/api/runs/{id}` | Lista corse (solo corsa e tapis roulant) e dettaglio di qualsiasi attività (FC, velocità, GPS, splits, best effort) |
+| GET | `/api/activities?start=&end=&type=` | Tutte le attività, di ogni tipo |
+| GET | `/api/activities/types` | Tipi di attività presenti nei dati, con il conteggio |
 | GET | `/api/stats/summary?period=week\|month\|year` | Totali per periodo |
 | GET | `/api/stats/records`, `/api/stats/trend` | Record personali e andamento |
 | POST | `/api/food/analyze` | Analisi AI di un pasto, stream NDJSON di passi e risultato (token) |

@@ -8,12 +8,20 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# tipi che contano come corsa: solo questi finiscono nella pagina Corse, nei record e nei best effort
+RUN_TYPES = ("running", "treadmill")
+
+
 class Run(SQLModel, table=True):
-    """Una corsa. I datetime sono salvati in UTC (naive)."""
+    """Un'attività (corsa, camminata, altro allenamento...). I datetime sono salvati in UTC (naive).
+
+    La tabella si chiama ancora "run" per compatibilità con i DB esistenti.
+    """
     id: int | None = Field(default=None, primary_key=True)
     start_time: NaiveDatetime = Field(index=True)
     end_time: NaiveDatetime
-    exercise_type: str = "running"          # running | treadmill
+    exercise_type: str = "running"          # running | treadmill | walking | hiking | cycling | swimming | strength | yoga | elliptical | other
+    auto_detected: bool = False             # rilevata in automatico dall'orologio (es. camminata)
     title: str | None = None
     distance_m: float | None = None
     duration_s: float | None = None

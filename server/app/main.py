@@ -16,8 +16,8 @@ from .db import get_engine, get_session
 from .deps import require_token
 from .food.routes import router as food_router
 from .ingest import IngestIn, ingest
-from .models import BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample
-from .timeutil import iso, local
+from .models import RUN_TYPES, BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample
+from .timeutil import iso, local, to_utc_naive
 
 
 def _warmup_food():
@@ -55,8 +55,11 @@ def run_summary(r: Run) -> dict:
         "pace_s_per_km": pace(r.distance_m, r.duration_s),
         "avg_hr": r.avg_hr, "max_hr": r.max_hr, "calories": r.calories,
         "elevation_gain_m": r.elevation_gain_m, "avg_cadence": r.avg_cadence,
-        "has_route": r.has_route,
+        "has_route": r.has_route, "auto_detected": r.auto_detected,
     }
+
+
+IS_RUN = Run.exercise_type.in_(RUN_TYPES)
 
 
 # ---------- ingest (app Android) ----------
@@ -102,7 +105,7 @@ def list_runs(
     limit: int = Query(100, le=2000), offset: int = 0,
     session: Session = Depends(get_session),
 ):
-    q = select(Run).order_by(Run.start_time.desc())
+    q = select(Run).where(IS_RUN).order_by(Run.start_time.desc())
     if start:
         q = q.where(Run.start_time >= datetime.combine(start, datetime.min.time()))
     if end:
@@ -157,8 +160,8 @@ def _bucket(d: date, period: str) -> date:
 def stats_summary(period: Literal["week", "month", "year"] = "week",
                   count: int = Query(12, ge=1, le=520),
                   session: Session = Depends(get_session)):
-    """Totali per periodo (ultimi `count` periodi, inclusi quelli vuoti) + totali correnti."""
-    runs = session.exec(select(Run)).all()
+    """Totali per periodo (ultimi `count` periodi, inclusi quelli vuoti) + totali correnti. Solo corse."""
+    runs = session.exec(select(Run).where(IS_RUN)).all()
     agg = defaultdict(lambda: {"distance_m": 0.0, "duration_s": 0.0, "runs": 0})
     for r in runs:
         b = agg[_bucket(local(r.start_time).date(), period)]
@@ -200,13 +203,13 @@ def stats_records(session: Session = Depends(get_session)):
     records = []
     for d in analysis.BEST_EFFORT_DISTANCES:
         best = session.exec(select(BestEffort, Run).join(Run, Run.id == BestEffort.run_id)
-                            .where(BestEffort.distance_m == d)
+                            .where(BestEffort.distance_m == d, IS_RUN)
                             .order_by(BestEffort.estimated, BestEffort.time_s)).first()
         if best:
             e, r = best
             records.append({"distance_m": d, "time_s": e.time_s, "estimated": e.estimated,
                             "run_id": r.id, "date": local(r.start_time).date().isoformat()})
-    longest = session.exec(select(Run).order_by(Run.distance_m.desc())).first()
+    longest = session.exec(select(Run).where(IS_RUN).order_by(Run.distance_m.desc())).first()
     return {
         "best_efforts": records,
         "longest_run": run_summary(longest) if longest else None,
@@ -216,10 +219,40 @@ def stats_records(session: Session = Depends(get_session)):
 @app.get("/api/stats/trend")
 def stats_trend(session: Session = Depends(get_session)):
     """Una riga per corsa (ordine cronologico) per i grafici di andamento."""
-    runs = session.exec(select(Run).order_by(Run.start_time)).all()
+    runs = session.exec(select(Run).where(IS_RUN).order_by(Run.start_time)).all()
     return [{"id": r.id, "date": local(r.start_time).date().isoformat(),
              "distance_m": r.distance_m, "pace_s_per_km": pace(r.distance_m, r.duration_s),
              "avg_hr": r.avg_hr} for r in runs]
+
+
+# ---------- attività (tutti i tipi) ----------
+
+@app.get("/api/activities")
+def list_activities(
+    start: date | None = None, end: date | None = None, type: str | None = None,
+    session: Session = Depends(get_session),
+):
+    """Tutte le attività nell'intervallo di date locali [start, end], le più recenti prima.
+
+    Le aggregazioni per giorno/settimana/mese le fa la dashboard: i dati sono pochi.
+    """
+    q = select(Run).order_by(Run.start_time.desc())
+    if start:
+        q = q.where(Run.start_time >= to_utc_naive(datetime.combine(start, datetime.min.time())))
+    if end:
+        q = q.where(Run.start_time < to_utc_naive(datetime.combine(end + timedelta(days=1), datetime.min.time())))
+    if type:
+        q = q.where(Run.exercise_type == type)
+    return {"activities": [run_summary(r) for r in session.exec(q).all()]}
+
+
+@app.get("/api/activities/types")
+def activity_types(session: Session = Depends(get_session)):
+    """Tipi di attività presenti nei dati, per il filtro della dashboard."""
+    rows = session.exec(select(Run.exercise_type, func.count()).group_by(Run.exercise_type)
+                        .order_by(func.count().desc())).all()
+    first = session.exec(select(func.min(Run.start_time))).first()
+    return {"types": [{"type": t, "count": n} for t, n in rows], "first": iso(first)}
 
 
 # la dashboard statica va montata per ultima, così non oscura /api

@@ -24,8 +24,26 @@ from sqlmodel import Session
 
 from ..ingest import HrIn, RouteIn, RunIn, SpeedIn, upsert_run
 
-RUNNING_TYPES = {1002: "running"}     # 1002 = corsa (Samsung Health exercise_type)
-TREADMILL_HINTS = ("treadmill",)
+# exercise_type di Samsung Health -> tipo usato dal server (gli stessi nomi li manda l'app Android).
+# Codici non elencati -> "other". 10001-10099 sono esercizi di forza (pesi, corpo libero).
+SAMSUNG_TYPES = {
+    0: "other",            # "Altro allenamento" / personalizzato
+    1001: "walking",
+    1002: "running",
+    11007: "cycling",
+    13001: "hiking",
+    14001: "swimming",
+    9002: "yoga",
+    15005: "elliptical",
+}
+AUTO_SOURCE_TYPE = "4"     # source_type 4 = rilevato in automatico dall'orologio
+
+
+def samsung_type(code: int) -> str:
+    if code in SAMSUNG_TYPES:
+        return SAMSUNG_TYPES[code]
+    return "strength" if 10001 <= code <= 10099 else "other"
+
 PREFIXES = ("com.samsung.health.exercise.", "com.samsung.shealth.exercise.")
 
 
@@ -114,8 +132,6 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
         etype = int(float(row.get("exercise_type") or 0))
     except ValueError:
         return None
-    if etype not in RUNNING_TYPES:
-        return None
     uuid = row.get("datauuid")
     start, end = _dt(row.get("start_time")), _dt(row.get("end_time"))
     if not uuid or not start:
@@ -144,7 +160,9 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
     return RunIn(
         external_id=f"samsung:{uuid}", source="samsung_export",
         start_time=start, end_time=end,
-        exercise_type="running",
+        exercise_type=samsung_type(etype),
+        auto_detected=row.get("source_type") == AUTO_SOURCE_TYPE,
+        title=row.get("title") or None,
         distance_m=_num(row.get("distance")),
         calories=_num(row.get("calorie")),
         elevation_gain_m=_num(row.get("altitude_gain")),
@@ -175,9 +193,25 @@ def read_runs(path: Path) -> list[RunIn]:
     return runs
 
 
+def _split_bad_merges(session: Session) -> int:
+    """Elimina le attività in cui la vecchia dedup aveva fuso due sessioni diverse dello stesso export
+    (es. una corsa annullata dopo 5 s e quella vera). L'import che segue le ricrea separate."""
+    from sqlalchemy import func
+    from sqlmodel import select
+    from ..models import Run, RunSource
+    bad = session.exec(select(RunSource.run_id).where(RunSource.source == "samsung_export")
+                       .group_by(RunSource.run_id).having(func.count() > 1)).all()
+    for run_id in bad:
+        session.delete(session.get(Run, run_id))
+    session.flush()
+    return len(bad)
+
+
 def import_export(session: Session, path: Path) -> dict:
     runs = read_runs(path)
     counts = {"found": len(runs), "created": 0, "updated": 0, "merged": 0}
+    if fixed := _split_bad_merges(session):
+        counts["split"] = fixed
     for r in runs:
         _, status = upsert_run(session, r)
         counts[status] += 1
@@ -194,7 +228,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.dry_run:
         runs = read_runs(args.path)
-        print(f"Trovate {len(runs)} corse")
+        from collections import Counter
+        print(f"Trovate {len(runs)} attività: " +
+              ", ".join(f"{t} {n}" for t, n in Counter(r.exercise_type for r in runs).most_common()))
         for r in runs[:20]:
             print(f"  {r.start_time:%Y-%m-%d %H:%M}  {(r.distance_m or 0)/1000:6.2f} km  "
                   f"hr={len(r.hr)} speed={len(r.speed)} gps={len(r.route)}")

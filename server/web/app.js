@@ -252,13 +252,14 @@ async function viewRun(id) {
   const ztTot = zt ? zt.reduce((a, b) => a + b, 0) : 0;
 
   $view.innerHTML = `
-    <a class="back" href="#/">← Tutte le corse</a>
-    <h1>${esc(r.title) || (r.exercise_type === "treadmill" ? "Corsa su tapis roulant" : "Corsa")}</h1>
+    ${store.get("lastList", "#/") === "#/activities"
+      ? `<a class="back" href="#/activities">← Tutte le attività</a>` : `<a class="back" href="#/">← Tutte le corse</a>`}
+    <h1>${esc(r.title) || (r.exercise_type === "treadmill" ? "Corsa su tapis roulant" : actType(r.exercise_type).label)}${r.auto_detected ? ' <span class="tag">automatica</span>' : ""}</h1>
     <p class="sub">${dateFmt.format(start)} alle ${timeFmt.format(start)} · fonte: ${r.sources.join(", ")}</p>
     <div class="grid kpis">
-      ${kpi("Distanza", km(r.distance_m), "km")}
+      ${r.distance_m ? kpi("Distanza", km(r.distance_m), "km") : ""}
       ${kpi("Durata", dur(r.duration_s))}
-      ${kpi("Passo medio", pace(r.pace_s_per_km), "/km")}
+      ${r.distance_m ? kpi("Passo medio", pace(r.pace_s_per_km), "/km") : ""}
       ${kpi("FC media", r.avg_hr ? Math.round(r.avg_hr) : "–", "bpm", r.max_hr ? `max ${Math.round(r.max_hr)}` : "")}
       ${r.avg_cadence ? kpi("Cadenza", Math.round(r.avg_cadence), "spm") : ""}
       ${r.elevation_gain_m ? kpi("Dislivello", Math.round(r.elevation_gain_m), "m") : ""}
@@ -316,7 +317,8 @@ async function viewRun(id) {
 
   if (r.speed.length) {
     // passo in s/km, asse invertito (più in alto = più veloce); scarta le soste
-    const pts = r.speed.filter(([, v]) => v > 1.2).map(([x, v]) => ({ x, y: 1000 / v }));
+    const minSpeed = isRunType(r.exercise_type) ? 1.2 : 0.4;   // m/s: sotto è una sosta
+    const pts = r.speed.filter(([, v]) => v > minSpeed).map(([x, v]) => ({ x, y: 1000 / v }));
     chart("pace", {
       type: "line",
       data: { datasets: [{ data: pts, borderColor: accent, borderWidth: 1.5, pointRadius: 0, tension: 0.3 }] },
@@ -362,6 +364,324 @@ async function viewRun(id) {
       }),
     });
   }
+}
+
+// ---------- attività ----------
+// Tutte le sessioni (corse, camminate automatiche, allenamenti...). I dati sono pochi: li scarichiamo
+// una volta e aggreghiamo qui per giorno/settimana/mese e per il calendario.
+const ACT_TYPES = {
+  running: { label: "Corsa", icon: "🏃" },
+  treadmill: { label: "Tapis roulant", icon: "🏃" },
+  walking: { label: "Camminata", icon: "🚶" },
+  hiking: { label: "Escursione", icon: "🥾" },
+  cycling: { label: "Ciclismo", icon: "🚴" },
+  swimming: { label: "Nuoto", icon: "🏊" },
+  strength: { label: "Allenamento di forza", icon: "🏋️" },
+  yoga: { label: "Yoga", icon: "🧘" },
+  elliptical: { label: "Ellittica", icon: "⚙️" },
+  other: { label: "Altro allenamento", icon: "💪" },
+};
+const actType = (t) => ACT_TYPES[t] || { label: t, icon: "💪" };
+const isRunType = (t) => t === "running" || t === "treadmill";
+
+// date come chiavi "YYYY-MM-DD" (ora locale), calcoli in UTC per non soffrire dell'ora legale
+const keyOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const kDate = (k) => new Date(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)));
+const kStr = (d) => d.toISOString().slice(0, 10);
+const addDays = (k, n) => { const d = kDate(k); d.setUTCDate(d.getUTCDate() + n); return kStr(d); };
+const addMonths = (k, n) => { const d = kDate(k); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); return kStr(d); };
+const weekStart = (k) => addDays(k, -((kDate(k).getUTCDay() + 6) % 7));
+const monthStart = (k) => k.slice(0, 8) + "01";
+const utcFmt = (opts) => new Intl.DateTimeFormat("it-IT", { ...opts, timeZone: "UTC" });
+const F = {
+  wdDay: utcFmt({ weekday: "short", day: "numeric" }),
+  dayMonth: utcFmt({ day: "numeric", month: "short" }),
+  dayMonthYear: utcFmt({ day: "numeric", month: "short", year: "numeric" }),
+  monthYear: utcFmt({ month: "short", year: "2-digit" }),
+  monthLong: utcFmt({ month: "long", year: "numeric" }),
+  full: utcFmt({ weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+};
+
+const PERIODS = {
+  day: { n: 14, label: "Giorni", bucket: (k) => k, step: (k, n) => addDays(k, n),
+         tick: (k) => F.wdDay.format(kDate(k)), title: (k) => F.full.format(kDate(k)) },
+  week: { n: 12, label: "Settimane", bucket: weekStart, step: (k, n) => addDays(k, 7 * n),
+          tick: (k) => F.dayMonth.format(kDate(k)),
+          title: (k) => `${F.dayMonth.format(kDate(k))} – ${F.dayMonthYear.format(kDate(addDays(k, 6)))}` },
+  month: { n: 12, label: "Mesi", bucket: monthStart, step: addMonths,
+           tick: (k) => F.monthYear.format(kDate(k)), title: (k) => F.monthLong.format(kDate(k)) },
+};
+
+// durata "leggibile": 42 min, 1 h 05 min
+function hm(s) {
+  const m = Math.round((s || 0) / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
+}
+
+// stato della vista, conservato nella sessione (tab, filtro, modalità)
+const actState = {
+  mode: store.get("actMode", "chart"), period: store.get("actPeriod", "day"), type: store.get("actType", ""),
+  offset: 0, selected: null, calMonth: null, calDay: null,
+};
+let actData = null;   // { list: [...attività con .key], types: [...] }
+let actChart = null;
+
+async function viewActivities() {
+  actChart = null;                                          // eventuale grafico vecchio già distrutto da cleanup()
+  const [acts, types] = await Promise.all([api("/api/activities"), api("/api/activities/types")]);
+  actData = {
+    list: acts.activities.map((a) => ({ ...a, key: a.local_start.slice(0, 10) })),
+    types: types.types,
+  };
+  if (actState.type && !actData.types.some((t) => t.type === actState.type)) actState.type = "";
+  renderActivities();
+}
+
+function actFiltered() {
+  return actState.type ? actData.list.filter((a) => a.exercise_type === actState.type) : actData.list;
+}
+
+function actTotals(list) {
+  const t = { duration: 0, distance: 0, calories: 0, sessions: list.length };
+  for (const a of list) { t.duration += a.duration_s || 0; t.distance += a.distance_m || 0; t.calories += a.calories || 0; }
+  return t;
+}
+
+function metricsHtml(list, caption) {
+  const t = actTotals(list);
+  return `<div class="act-metrics">
+    <div class="muted act-caption">${esc(caption)}</div>
+    <div class="act-total">${hm(t.duration)}</div>
+    <div class="act-sub">
+      <div><span>Distanza</span><b>${km(t.distance)} km</b></div>
+      <div><span>Calorie</span><b>${n0(t.calories)} kcal</b></div>
+      <div><span>Media allenamento</span><b>${t.sessions ? hm(t.duration / t.sessions) : "–"}</b></div>
+      <div><span>Sessioni</span><b>${t.sessions}</b></div>
+    </div></div>`;
+}
+
+function activityListHtml(list, emptyText = "Nessuna attività in questo periodo") {
+  if (!list.length) return `<p class="muted act-empty">${esc(emptyText)}</p>`;
+  const days = new Map();
+  for (const a of list) (days.get(a.key) || days.set(a.key, []).get(a.key)).push(a);
+  return [...days].map(([k, items]) => `
+    <div class="act-day">
+      <div class="act-day-head"><b>${F.full.format(kDate(k))}</b><span class="muted">${hm(actTotals(items).duration)}</span></div>
+      ${items.map((a) => {
+        const t = actType(a.exercise_type);
+        const bits = [hm(a.duration_s), a.distance_m ? `${km(a.distance_m)} km` : "", a.calories ? `${n0(a.calories)} kcal` : ""].filter(Boolean);
+        return `<a class="act-item" href="#/run/${a.id}">
+          <span class="act-icon">${t.icon}</span>
+          <span class="act-main"><b>${esc(a.title || t.label)}</b>${a.auto_detected ? ' <span class="tag">automatica</span>' : ""}
+            <span class="muted">${timeFmt.format(new Date(a.start_time))}</span></span>
+          <span class="act-bits">${bits.join(" · ")}</span></a>`;
+      }).join("")}
+    </div>`).join("");
+}
+
+const CAL_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>`;
+const CHART_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`;
+
+function renderActivities() {
+  if (actChart) { actChart.destroy(); charts = charts.filter((c) => c !== actChart); actChart = null; }
+  if (!actData.list.length) {
+    $view.innerHTML = `<h1>Attività</h1><div class="card empty">Nessuna attività. Reimporta l'export di Samsung Health
+      o sincronizza l'app aggiornata per vedere anche camminate e allenamenti.</div>`;
+    return;
+  }
+  const cal = actState.mode === "calendar";
+  $view.innerHTML = `
+    <div class="act-top">
+      <h1>Attività</h1>
+      <div class="act-tools">
+        <select class="field" id="act-type" aria-label="Tipo di attività">
+          <option value="">Tutte le attività</option>
+          ${actData.types.map((t) => `<option value="${esc(t.type)}" ${t.type === actState.type ? "selected" : ""}>${actType(t.type).icon} ${esc(actType(t.type).label)} (${t.count})</option>`).join("")}
+        </select>
+        <button class="btn icon-btn" id="act-mode" title="${cal ? "Vista grafico" : "Vista calendario"}" aria-label="${cal ? "Vista grafico" : "Vista calendario"}">${cal ? CHART_ICON : CAL_ICON}</button>
+      </div>
+    </div>
+    <div id="act-body"></div>`;
+  document.getElementById("act-type").onchange = (e) => {
+    actState.type = e.target.value; store.set("actType", actState.type); actState.selected = null; renderActivities();
+  };
+  document.getElementById("act-mode").onclick = () => {
+    actState.mode = cal ? "chart" : "calendar"; store.set("actMode", actState.mode); renderActivities();
+  };
+  cal ? renderCalendar() : renderActChart();
+}
+
+// ----- vista grafico -----
+function renderActChart() {
+  const P = PERIODS[actState.period];
+  const today = keyOf(new Date());
+  const last = P.step(P.bucket(today), -actState.offset * P.n);
+  const buckets = Array.from({ length: P.n }, (_, i) => P.step(last, i - P.n + 1));
+  const from = buckets[0], to = P.step(last, 1);           // [from, to)
+  const inWindow = actFiltered().filter((a) => a.key >= from && a.key < to);
+  const sums = new Map(buckets.map((b) => [b, 0]));
+  for (const a of inWindow) { const b = P.bucket(a.key); sums.set(b, sums.get(b) + (a.duration_s || 0)); }
+  const values = buckets.map((b) => sums.get(b) / 60);     // minuti
+  // la media conta i periodi fino a oggi, ma non quelli precedenti alla prima attività registrata
+  const firstKey = actData.list.length ? P.bucket(actData.list[actData.list.length - 1].key) : today;
+  const pastCount = buckets.filter((b) => b <= today && b >= firstKey).length || 1;
+  const max = Math.max(...values), avg = values.reduce((x, y) => x + y, 0) / pastCount;
+
+  const sel = actState.selected && buckets.includes(actState.selected) ? actState.selected : null;
+  const shown = sel ? inWindow.filter((a) => P.bucket(a.key) === sel) : inWindow;
+  const rangeLabel = `${F.dayMonth.format(kDate(from))} – ${F.dayMonthYear.format(kDate(addDays(to, -1)))}`;
+
+  document.getElementById("act-body").innerHTML = `
+    <div class="card">
+      <div class="seg act-tabs" role="tablist">
+        ${Object.entries(PERIODS).map(([k, p]) => `<button role="tab" data-period="${k}" aria-pressed="${k === actState.period}">${p.label}</button>`).join("")}
+      </div>
+      ${metricsHtml(shown, sel ? P.title(sel) : rangeLabel)}
+      <div class="act-nav">
+        <button class="btn small" id="act-prev" aria-label="Periodo precedente">‹</button>
+        <span class="muted">Max <b>${hm(max * 60)}</b> · Media <b>${hm(avg * 60)}</b></span>
+        <button class="btn small" id="act-next" aria-label="Periodo successivo" ${actState.offset === 0 ? "disabled" : ""}>›</button>
+      </div>
+      <div class="chart"><canvas id="act-chart"></canvas></div>
+      ${sel ? `<div class="act-filter"><span class="chip">${esc(P.title(sel))}</span><button class="btn small ghost" id="act-clear">✕ tutto il periodo</button></div>` : ""}
+    </div>
+    <div class="card section">${activityListHtml(shown)}</div>`;
+
+  document.querySelectorAll("[data-period]").forEach((b) => b.onclick = () => {
+    actState.period = b.dataset.period; store.set("actPeriod", actState.period);
+    actState.offset = 0; actState.selected = null; renderActChart();
+  });
+  document.getElementById("act-prev").onclick = () => { actState.offset++; actState.selected = null; renderActChart(); };
+  document.getElementById("act-next").onclick = () => { actState.offset = Math.max(0, actState.offset - 1); actState.selected = null; renderActChart(); };
+  const clear = document.getElementById("act-clear");
+  if (clear) clear.onclick = () => { actState.selected = null; renderActChart(); };
+
+  if (actChart) { actChart.destroy(); charts = charts.filter((c) => c !== actChart); }
+  const accent = css("--accent");
+  actChart = chart("act-chart", {
+    type: "bar",
+    data: {
+      labels: buckets.map(P.tick),
+      datasets: [{
+        data: values, borderRadius: 6, maxBarThickness: 34,
+        backgroundColor: buckets.map((b, i) => (sel && b !== sel ? accent + "44" : values[i] === max && max > 0 ? accent : accent + "bb")),
+      }],
+    },
+    plugins: [avgMaxLines],
+    options: baseChartOptions({
+      onClick: (_e, els) => {
+        if (!els.length) return;
+        const b = buckets[els[0].index];
+        actState.selected = actState.selected === b ? null : b;
+        renderActChart();
+      },
+      onHover: (e, els) => { e.native.target.style.cursor = els.length ? "pointer" : "default"; },
+      interaction: { mode: "index", intersect: false },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: css("--muted"), maxRotation: 0, autoSkipPadding: 8 } },
+        y: { beginAtZero: true, grid: { color: css("--grid") }, border: { display: false },
+             ticks: { color: css("--muted"), stepSize: niceStep(max), callback: (v) => (v >= 60 ? `${+(v / 60).toFixed(1)} h` : `${v} min`) } },
+      },
+      plugins: {
+        legend: { display: false },
+        avgMaxLines: { avg, max },
+        tooltip: { displayColors: false, callbacks: {
+          title: (i) => P.title(buckets[i[0].dataIndex]),
+          label: (i) => {
+            const b = buckets[i.dataIndex];
+            const n = inWindow.filter((a) => P.bucket(a.key) === b).length;
+            return `${hm(values[i.dataIndex] * 60)} · ${n} ${n === 1 ? "sessione" : "sessioni"}`;
+          },
+        } },
+      },
+    }),
+  });
+}
+
+// passo dell'asse in minuti "tondi" (15 min, 30 min, 1 h, 2 h...) per avere al massimo ~5 tacche
+function niceStep(maxMin) {
+  return [5, 10, 15, 30, 60, 120, 180, 240, 360, 600, 1200, 2400, 6000].find((s) => maxMin / s <= 5) || 12000;
+}
+
+// plugin: linea tratteggiata della media ed etichetta del massimo
+const avgMaxLines = {
+  id: "avgMaxLines",
+  afterDatasetsDraw(c, _args, opts) {
+    const { ctx, chartArea: a, scales: { y } } = c;
+    const muted = css("--muted"), text = css("--text");
+    ctx.save();
+    ctx.font = "600 11px system-ui, sans-serif";
+    if (opts.avg > 0) {
+      const py = y.getPixelForValue(opts.avg);
+      ctx.strokeStyle = muted; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
+      ctx.setLineDash([]);
+      const label = `media ${hm(opts.avg * 60)}`;
+      const w = ctx.measureText(label).width + 8;
+      ctx.fillStyle = css("--surface"); ctx.fillRect(a.right - w, py - 15, w, 13);
+      ctx.fillStyle = muted; ctx.textAlign = "right"; ctx.fillText(label, a.right - 4, py - 5);
+    }
+    if (opts.max > 0) {
+      const meta = c.getDatasetMeta(0);
+      const i = c.data.datasets[0].data.indexOf(opts.max);
+      const bar = meta.data[i];
+      if (bar) {
+        ctx.fillStyle = text; ctx.textAlign = "center";
+        ctx.fillText(`max ${hm(opts.max * 60)}`, Math.min(Math.max(bar.x, a.left + 30), a.right - 30), Math.max(bar.y - 6, a.top + 10));
+      }
+    }
+    ctx.restore();
+  },
+};
+
+// ----- vista calendario -----
+function renderCalendar() {
+  const today = keyOf(new Date());
+  actState.calMonth ||= monthStart(today);
+  if (actState.calDay === null) actState.calDay = today;
+  const m = actState.calMonth, next = addMonths(m, 1);
+  const inMonth = actFiltered().filter((a) => a.key >= m && a.key < next);
+  const perDay = new Map();
+  for (const a of inMonth) perDay.set(a.key, (perDay.get(a.key) || 0) + (a.duration_s || 0));
+  const maxDay = Math.max(0, ...perDay.values());
+  const level = (s) => (!s ? 0 : Math.min(4, Math.ceil((s / maxDay) * 4)));
+
+  const lead = (kDate(m).getUTCDay() + 6) % 7;            // celle vuote prima del giorno 1 (lunedì = 0)
+  const nDays = (kDate(next) - kDate(m)) / 86400000;
+  const cells = Array(lead).fill(`<div></div>`);
+  for (let d = 0; d < nDays; d++) {
+    const k = addDays(m, d), s = perDay.get(k) || 0;
+    const cls = [`lv${level(s)}`, k === today ? "today" : "", k === actState.calDay ? "sel" : "", k > today ? "future" : ""].join(" ");
+    cells.push(`<button class="cal-cell ${cls}" data-day="${k}" title="${F.full.format(kDate(k))}${s ? " · " + hm(s) : ""}">${d + 1}</button>`);
+  }
+  const dayList = actState.calDay && actState.calDay >= m && actState.calDay < next
+    ? inMonth.filter((a) => a.key === actState.calDay) : null;
+
+  document.getElementById("act-body").innerHTML = `
+    <div class="card">
+      <div class="act-nav cal-nav">
+        <button class="btn small" id="cal-prev" aria-label="Mese precedente">‹</button>
+        <b class="cal-title">${F.monthLong.format(kDate(m))}</b>
+        <button class="btn small" id="cal-next" aria-label="Mese successivo">›</button>
+        <button class="btn small" id="cal-today">Oggi</button>
+      </div>
+      ${metricsHtml(inMonth, `Totale di ${F.monthLong.format(kDate(m))}`)}
+      <div class="cal">
+        ${["lun", "mar", "mer", "gio", "ven", "sab", "dom"].map((d) => `<div class="cal-wd">${d}</div>`).join("")}
+        ${cells.join("")}
+      </div>
+      <div class="cal-legend muted">meno <i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i> più</div>
+    </div>
+    <div class="card section">
+      ${dayList ? activityListHtml(dayList, `Nessuna attività ${actState.calDay === today ? "oggi" : "il " + F.dayMonth.format(kDate(actState.calDay))}`)
+                : `<p class="muted act-empty">Tocca un giorno per vederne le attività</p>`}
+    </div>`;
+
+  const go = (month, day = null) => { actState.calMonth = month; actState.calDay = day ?? ""; renderCalendar(); };
+  document.getElementById("cal-prev").onclick = () => go(addMonths(m, -1));
+  document.getElementById("cal-next").onclick = () => go(addMonths(m, 1));
+  document.getElementById("cal-today").onclick = () => go(monthStart(today), today);
+  document.querySelectorAll("[data-day]").forEach((b) => b.onclick = () => { actState.calDay = b.dataset.day; renderCalendar(); });
 }
 
 // ---------- pasti ----------
@@ -783,12 +1103,16 @@ async function route() {
   cleanup();
   const h = location.hash || "#/";
   const m = h.match(/^#\/run\/(\d+)/);
-  const section = h.startsWith("#/food") ? "food" : "home";   // #/trend (vecchia pagina Andamento) ora è nella home
+  // #/trend (vecchia pagina Andamento) ora è nella home; il dettaglio resta sotto la sezione da cui lo si è aperto
+  const section = h.startsWith("#/food") ? "food" : h.startsWith("#/activities") ? "activities"
+    : m && store.get("lastList", "#/") === "#/activities" ? "activities" : "home";
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === section));
   $view.innerHTML = `<p class="muted">Caricamento…</p>`;
   try {
+    if (!m) store.set("lastList", section === "activities" ? "#/activities" : section === "food" ? "#/food" : "#/");
     if (m) await viewRun(m[1]);
     else if (section === "food") await viewFood();
+    else if (section === "activities") await viewActivities();
     else await viewHome();
     window.scrollTo(0, 0);
   } catch (err) {

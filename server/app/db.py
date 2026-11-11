@@ -23,11 +23,29 @@ def get_engine():
         from . import models  # noqa: F401  (registra le tabelle)
         new_catalog = not inspect(_engine).has_table("catalogitem")
         SQLModel.metadata.create_all(_engine)
+        _add_missing_columns(_engine)
         if new_catalog:
             from .food.catalog import seed_catalog
             with Session(_engine) as s:
                 seed_catalog(s)
     return _engine
+
+
+def _add_missing_columns(engine):
+    """Migrazione minima: create_all non aggiunge colonne a tabelle esistenti, lo facciamo noi."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                ddl = col.type.compile(engine.dialect)
+                default = col.default.arg if col.default is not None and not callable(col.default.arg) else None
+                extra = f" NOT NULL DEFAULT {int(default) if isinstance(default, bool) else repr(default)}"                     if default is not None else ""
+                conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{extra}')
 
 
 def reset_engine(url: str | None = None):

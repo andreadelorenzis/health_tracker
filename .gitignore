@@ -32,6 +32,9 @@ android/.idea/
 *.iml
 *.apk
 *.aab
+# Samsung Health Data SDK: licenza Samsung, si scarica da developer.samsung.com
+android/samsung-health-data-sdk-*/
+android/app/libs/*.aar
 # chiavi di firma
 *.jks
 *.keystore

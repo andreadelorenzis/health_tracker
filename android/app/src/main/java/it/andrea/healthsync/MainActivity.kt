@@ -1,10 +1,12 @@
 package it.andrea.healthsync
 
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -37,13 +39,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.work.WorkInfo
+import com.samsung.android.sdk.health.data.HealthDataService
+import com.samsung.android.sdk.health.data.error.ErrorCode
+import com.samsung.android.sdk.health.data.error.HealthDataException
+import com.samsung.android.sdk.health.data.error.ResolvablePlatformException
+import com.samsung.android.sdk.health.data.permission.Permission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+
+private const val SAMSUNG_HEALTH_PACKAGE = "com.sec.android.app.shealth"
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -63,34 +72,71 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Messaggio comprensibile per gli errori più comuni del Samsung Health Data SDK. */
+private fun describe(e: HealthDataException): String = when (e.errorCode) {
+    ErrorCode.ERR_PLATFORM_NOT_INSTALLED -> "Samsung Health non è installato."
+    ErrorCode.ERR_OLD_VERSION_PLATFORM -> "Samsung Health va aggiornato (serve la 6.30.2 o successiva)."
+    ErrorCode.ERR_PLATFORM_DISABLED -> "Samsung Health è disattivato."
+    ErrorCode.ERR_PLATFORM_NOT_INITIALIZED -> "Apri Samsung Health almeno una volta e completa la configurazione."
+    ErrorCode.ERR_INVALID_CALLER, ErrorCode.ERR_ACCESS_CONTROL ->
+        "Samsung Health rifiuta l'accesso: attiva la modalità sviluppatore (lettura dati) in " +
+            "Samsung Health → Impostazioni → Informazioni su Samsung Health."
+    else -> "Errore Samsung Health (${e.errorCode}): ${e.errorMessage}"
+}
+
 @Composable
 fun MainScreen() {
     val context = LocalContext.current
+    val activity = context as Activity
     val prefs = remember { Prefs(context) }
     val scope = rememberCoroutineScope()
+    val store = remember { HealthDataService.getStore(context.applicationContext) }
 
     var url by remember { mutableStateOf(prefs.serverUrl) }
     var token by remember { mutableStateOf(prefs.token) }
     var testResult by remember { mutableStateOf("") }
-    var granted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var granted by remember { mutableStateOf<Set<Permission>>(emptySet()) }
+    var shError by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(prefs.status) }
     var statusAt by remember { mutableStateOf(prefs.statusAt) }
 
-    val sdkStatus = remember { HealthConnectClient.getSdkStatus(context) }
-    val hcAvailable = sdkStatus == HealthConnectClient.SDK_AVAILABLE
-    val client = remember { if (hcAvailable) HealthConnectClient.getOrCreate(context) else null }
+    fun refreshPermissions() {
+        scope.launch {
+            try {
+                granted = store.getGrantedPermissions(SHD_PERMISSIONS)
+                shError = ""
+            } catch (e: HealthDataException) {
+                shError = describe(e)
+            }
+        }
+    }
 
-    val permLauncher = rememberLauncherForActivityResult(
-        PermissionController.createRequestPermissionResultContract()
-    ) { granted = it }
+    fun requestPermissions() {
+        scope.launch {
+            try {
+                store.requestPermissions(SHD_PERMISSIONS, activity)
+            } catch (e: ResolvablePlatformException) {
+                // es. Samsung Health da aggiornare o condizioni da accettare: Samsung mostra la sua schermata
+                if (e.hasResolution) e.resolve(activity) else shError = describe(e)
+            } catch (e: HealthDataException) {
+                shError = describe(e)
+            }
+            refreshPermissions()
+        }
+    }
 
-    LaunchedEffect(client) {
-        client?.let { granted = it.permissionController.getGrantedPermissions() }
+    // rilegge i permessi ogni volta che torni nell'app (es. dopo averli cambiati in Samsung Health)
+    LifecycleResumeEffect(store) {
+        refreshPermissions()
+        onPauseOrDispose { }
     }
 
     // aggiorna lo stato quando il job "sincronizza ora" cambia
     val workInfos by SyncWorker.nowWorkFlow(context).collectAsState(initial = emptyList())
-    val running = workInfos.any { !it.state.isFinished }
+    // RUNNING = sta sincronizzando; ENQUEUED/BLOCKED = in attesa (di rete o del nuovo tentativo dopo un errore)
+    val pending = workInfos.firstOrNull { !it.state.isFinished }
+    val running = pending?.state == WorkInfo.State.RUNNING
+    val waiting = pending != null && !running
     LaunchedEffect(workInfos) {
         status = prefs.status
         statusAt = prefs.statusAt
@@ -102,27 +148,25 @@ fun MainScreen() {
     ) {
         Text("HealthSync", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Invia le corse da Health Connect al tuo Health Tracker in LAN.",
+            "Invia le attività (corse, camminate, allenamenti) da Samsung Health al tuo Health Tracker in LAN.",
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        // --- Health Connect ---
+        // --- Samsung Health ---
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. Health Connect", style = MaterialTheme.typography.titleMedium)
-                if (!hcAvailable) {
-                    Text("Health Connect non è disponibile o va aggiornato.")
-                    Button(onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("market://details?id=com.google.android.apps.healthdata")))
-                    }) { Text("Installa / aggiorna") }
-                } else {
-                    val base = HC_PERMISSIONS.filterNot { it.contains("BACKGROUND") || it.contains("HISTORY") || it.contains("ROUTES") }
-                    Text("Permessi base: ${base.count { it in granted }}/${base.size}")
-                    PermLine("Percorsi GPS", "android.permission.health.READ_EXERCISE_ROUTES" in granted)
-                    PermLine("Lettura in background", "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" in granted)
-                    PermLine("Storico (oltre 30 giorni)", "android.permission.health.READ_HEALTH_DATA_HISTORY" in granted)
-                    Button(onClick = { permLauncher.launch(HC_PERMISSIONS) }) { Text("Concedi permessi") }
+                Text("1. Samsung Health", style = MaterialTheme.typography.titleMedium)
+                PermLine("Allenamenti", PERM_EXERCISE in granted)
+                PermLine("Percorsi GPS", PERM_ROUTE in granted)
+                if (shError.isNotEmpty()) Text(shError, color = MaterialTheme.colorScheme.error)
+                Text(
+                    "Serve la modalità sviluppatore di Samsung Health (lettura dati): " +
+                        "Samsung Health → Impostazioni → Informazioni su Samsung Health.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { requestPermissions() }) { Text("Concedi permessi") }
+                    OutlinedButton(onClick = { openSamsungHealth(context) }) { Text("Apri Samsung Health") }
                 }
             }
         }
@@ -152,7 +196,7 @@ fun MainScreen() {
                         scope.launch {
                             testResult = try {
                                 val last = withContext(Dispatchers.IO) { ApiClient(prefs.serverUrl, prefs.token).lastSync() }
-                                "Connesso ✓  ultima corsa ricevuta: ${last ?: "nessuna"}"
+                                "Connesso ✓  ultima attività ricevuta: ${last ?: "nessuna"}"
                             } catch (e: Exception) {
                                 "Errore: ${e.message}"
                             }
@@ -169,15 +213,30 @@ fun MainScreen() {
                 Text("3. Sincronizzazione", style = MaterialTheme.typography.titleMedium)
                 Text("Automatica ogni ora quando sei su Wi-Fi.", style = MaterialTheme.typography.bodySmall)
                 Button(enabled = !running, onClick = { SyncWorker.syncNow(context) }) {
-                    Text(if (running) "Sincronizzazione in corso…" else "Sincronizza ora")
+                    Text(when {
+                        running -> "Sincronizzazione in corso…"
+                        waiting -> "Riprova ora"
+                        else -> "Sincronizza ora"
+                    })
                 }
                 Text(status)
+                if (waiting) Text("Nuovo tentativo automatico tra qualche minuto.", style = MaterialTheme.typography.bodySmall)
                 if (statusAt > 0) Text(
                     DateFormat.getDateTimeInstance().format(Date(statusAt)),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
+    }
+}
+
+private fun openSamsungHealth(context: Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage(SAMSUNG_HEALTH_PACKAGE)
+        ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$SAMSUNG_HEALTH_PACKAGE"))
+    try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "Samsung Health non trovato", Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -6,7 +6,7 @@ from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from . import analysis
-from .models import BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample, utcnow
+from .models import RUN_TYPES, BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample, utcnow
 
 DEDUP_WINDOW = timedelta(seconds=60)
 
@@ -40,6 +40,7 @@ class RunIn(BaseModel):
     start_time: datetime
     end_time: datetime
     exercise_type: str = "running"
+    auto_detected: bool | None = None
     title: str | None = None
     distance_m: float | None = None
     calories: float | None = None
@@ -57,18 +58,19 @@ class IngestIn(BaseModel):
     runs: list[RunIn]
 
 
-SCALARS = ["exercise_type", "title", "distance_m", "calories", "elevation_gain_m",
+SCALARS = ["exercise_type", "auto_detected", "title", "distance_m", "calories", "elevation_gain_m",
            "steps", "duration_s", "avg_hr", "max_hr"]
 
 
-def _find_existing(session: Session, r: RunIn, start: datetime) -> Run | None:
+def _find_existing(session: Session, r: RunIn, start: datetime, end: datetime) -> Run | None:
     src = session.exec(select(RunSource).where(RunSource.external_id == r.external_id)).first()
     if src:
         return session.get(Run, src.run_id)
-    # stesso allenamento arrivato da un'altra fonte?
+    # stesso allenamento arrivato da un'altra fonte? Devono coincidere inizio E fine: una sessione
+    # avviata e annullata dopo pochi secondi non va fusa con quella vera che parte subito dopo.
     return session.exec(
-        select(Run).where(Run.start_time >= start - DEDUP_WINDOW,
-                          Run.start_time <= start + DEDUP_WINDOW)
+        select(Run).where(Run.start_time >= start - DEDUP_WINDOW, Run.start_time <= start + DEDUP_WINDOW,
+                          Run.end_time >= end - DEDUP_WINDOW, Run.end_time <= end + DEDUP_WINDOW)
     ).first()
 
 
@@ -79,7 +81,7 @@ def _has(session, model, run_id) -> bool:
 def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
     """Inserisce o aggiorna una corsa. Ritorna (run, 'created'|'updated'|'merged')."""
     start, end = to_utc_naive(r.start_time), to_utc_naive(r.end_time)
-    run = _find_existing(session, r, start)
+    run = _find_existing(session, r, start, end)
     same_source_id = run is not None and session.exec(
         select(RunSource).where(RunSource.external_id == r.external_id)).first() is not None
 
@@ -141,6 +143,8 @@ def recompute(session: Session, run: Run):
         run.distance_m = pts[-1][1]
 
     session.exec(delete(BestEffort).where(BestEffort.run_id == run.id))
+    if run.exercise_type not in RUN_TYPES:
+        return                                   # niente best effort per camminate & co.
     efforts = analysis.best_efforts(pts)
     for d, t in efforts.items():
         session.add(BestEffort(run_id=run.id, distance_m=d, time_s=t))

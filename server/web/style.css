@@ -180,6 +180,53 @@ details.card[open] > summary { margin-bottom: 12px; }
 .modal p { margin: 0; font-size: 0.88rem; }
 .modal code { background: var(--accent-soft); color: var(--accent); padding: 1px 5px; border-radius: 6px; }
 
+/* ---------- attività ---------- */
+.act-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.act-top h1 { margin: 0; }
+.act-tools { display: flex; gap: 8px; align-items: center; }
+.act-tools select { max-width: 62vw; }
+.icon-btn { display: inline-grid; place-items: center; padding: 7px 9px; }
+.act-tabs { display: flex; width: 100%; }
+.act-tabs button { flex: 1; padding: 6px 0; }
+.act-metrics { text-align: center; margin: 14px 0 6px; }
+.act-caption { font-size: 0.82rem; }
+.act-total { font-size: 2.2rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.act-sub { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+.act-sub div { display: grid; gap: 1px; }
+.act-sub span { font-size: 0.75rem; color: var(--muted); }
+.act-sub b { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.act-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 12px 0 6px; font-size: 0.85rem; }
+.act-nav .btn.small { font-size: 1.05rem; line-height: 1; padding: 5px 12px; }
+.act-filter { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.act-empty { text-align: center; margin: 10px 0; }
+.act-day + .act-day { margin-top: 14px; }
+.act-day-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.act-day-head b::first-letter { text-transform: uppercase; }
+.act-item { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--border); border-radius: 8px; }
+.act-item:last-child { border-bottom: 0; }
+.act-item:hover { background: var(--accent-soft); }
+.act-icon { font-size: 1.3rem; text-align: center; }
+.act-main { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; min-width: 0; }
+.act-bits { font-size: 0.85rem; font-variant-numeric: tabular-nums; text-align: right; }
+
+.cal-nav { justify-content: flex-start; margin-top: 0; }
+.cal-title { flex: 1; text-align: center; font-size: 1rem; }
+.cal-title::first-letter { text-transform: uppercase; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 12px; }
+.cal-wd { text-align: center; font-size: 0.72rem; color: var(--muted); font-weight: 600; padding-bottom: 2px; }
+.cal-cell { aspect-ratio: 1; border: 0; border-radius: 9px; font: inherit; font-size: 0.85rem; font-variant-numeric: tabular-nums; cursor: pointer; color: var(--text); background: var(--bg); }
+.cal-cell.future { opacity: 0.45; }
+.cal-cell.today { outline: 2px solid var(--muted); outline-offset: -2px; font-weight: 700; }
+.cal-cell.sel { outline: 2px solid var(--text); outline-offset: 1px; font-weight: 700; }
+.lv0 { background: var(--bg); }
+.lv1 { background: color-mix(in srgb, var(--accent) 25%, var(--surface)); }
+.lv2 { background: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+.lv3 { background: color-mix(in srgb, var(--accent) 70%, var(--surface)); }
+.lv4 { background: var(--accent); }
+.cal-cell.lv3, .cal-cell.lv4 { color: #fff; }
+.cal-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 0.75rem; margin-top: 10px; }
+.cal-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid var(--border); }
+
 @media (max-width: 600px) {
   .kpi .value { font-size: 1.3rem; }
   .hide-sm { display: none; }
@@ -188,4 +235,9 @@ details.card[open] > summary { margin-bottom: 12px; }
   .topbar { gap: 8px; }
   .brand { white-space: nowrap; }
   nav a { padding: 6px 9px; }
+  .act-sub { grid-template-columns: repeat(2, 1fr); row-gap: 10px; }
+  .act-total { font-size: 1.9rem; }
+  .act-item { grid-template-columns: 28px 1fr; }
+  .act-bits { grid-column: 2; text-align: left; color: var(--muted); }
+  .brand { font-size: 0.95rem; }
 }
