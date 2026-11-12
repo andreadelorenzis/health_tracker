@@ -1,0 +1,309 @@
+"""Agent loop indipendente dal provider.
+
+  messaggio utente → modello → tool di lettura eseguiti subito → modello → ... → risposta
+                                └ tool di scrittura: anteprima + STOP, finché l'utente non conferma
+
+Tutto ciò che succede viene passato a `emit(evento)`: la route lo manda in streaming alla dashboard.
+"""
+import json
+import threading
+from collections import defaultdict
+from datetime import datetime
+from typing import Callable
+
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import func
+from sqlmodel import Session, select
+
+from .. import config
+from ..db import get_engine
+from ..errors import ServiceError
+from ..models import AgentAction, AgentConversation, AgentMessage, utcnow
+from . import registry
+from .tools import TOOLS, ToolError, allowed
+from .tools import write as write_tools
+from .types import Msg, ProviderError
+
+MAX_ITERATIONS = 10          # chiamate al modello per ogni messaggio dell'utente
+MAX_WRITES = 5               # azioni di scrittura proposte per ogni messaggio
+MAX_RESULT_CHARS = 30_000    # oltre, il risultato di un tool viene troncato
+
+Emit = Callable[[dict], None]
+_locks: dict[int, threading.Lock] = defaultdict(threading.Lock)
+
+
+def system_prompt() -> str:
+    now = datetime.now(config.LOCAL_TZ)
+    days = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+    return f"""Sei l'assistente di Health Tracker, la dashboard personale di salute dell'utente: corse e altri
+allenamenti registrati dal Galaxy Watch, pasti e integratori. Rispondi in italiano, in modo diretto e conciso.
+
+Oggi è {days[now.weekday()]} {now:%d/%m/%Y}, ore {now:%H:%M} (fuso {config.LOCAL_TZ}).
+
+Regole:
+- Ogni numero che citi deve venire da un tool. Non inventare dati; se mancano, dillo.
+- Preferisci i tool specifici (list_activities, running_summary, daily_nutrition...). Usa query_sql solo quando
+  non bastano, e chiama describe_schema prima se non conosci le colonne.
+- Unità nei dati: distanze in metri, durate in secondi, passo in secondi al km, FC in bpm. Nelle risposte usa
+  km, min:sec e min/km.
+- Le date che passi ai tool sono giorni o orari LOCALI dell'utente.
+- Modifiche ai dati: chiama direttamente il tool di scrittura, senza chiedere prima conferma a parole. L'utente
+  vede un'anteprima e conferma o rifiuta con un clic. Se rifiuta, non riprovare la stessa azione: chiedi cosa
+  vuole cambiare. Una modifica per chiamata; per trovare gli id usa prima i tool di lettura.
+- Non puoi fare operazioni in blocco: se l'utente chiede di modificare molti record, proponine pochi alla volta.
+"""
+
+
+# ---------- persistenza ----------
+
+def _history(s: Session, conv_id: int) -> list[Msg]:
+    rows = s.exec(select(AgentMessage).where(AgentMessage.conversation_id == conv_id)
+                  .order_by(AgentMessage.seq)).all()
+    return [Msg.from_dict(json.loads(r.data)) for r in rows]
+
+
+def _append(s: Session, conv_id: int, msg: Msg, history: list[Msg] | None = None):
+    seq = s.exec(select(func.coalesce(func.max(AgentMessage.seq), 0))
+                 .where(AgentMessage.conversation_id == conv_id)).one() + 1
+    s.add(AgentMessage(conversation_id=conv_id, seq=seq, data=json.dumps(msg.to_dict(), ensure_ascii=False)))
+    if conv := s.get(AgentConversation, conv_id):
+        conv.updated_at = utcnow()
+        s.add(conv)
+    s.commit()
+    if history is not None:
+        history.append(msg)
+
+
+def action_public(a: AgentAction) -> dict:
+    preview = json.loads(a.preview or "{}")
+    result = json.loads(a.result) if a.result else None
+    return {
+        "id": a.id, "conversation_id": a.conversation_id, "tool": a.tool, "status": a.status,
+        "title": preview.get("title", a.tool), "details": preview.get("details") or [],
+        "error": result.get("error") if isinstance(result, dict) else None,
+        "can_undo": a.status == "approved" and bool(a.undo),
+        "created_at": a.created_at.isoformat() + "Z",
+        "decided_at": a.decided_at.isoformat() + "Z" if a.decided_at else None,
+    }
+
+
+def _jsonable(value):
+    data = jsonable_encoder(value)
+    text = json.dumps(data, ensure_ascii=False)
+    if len(text) > MAX_RESULT_CHARS:
+        return {"truncated": True, "note": "Risultato troppo lungo: restringi l'intervallo o usa un limite",
+                "partial_json": text[:MAX_RESULT_CHARS]}
+    return data
+
+
+def _summary(result) -> str:
+    if isinstance(result, dict):
+        if "error" in result:
+            return result["error"]
+        for k, label in (("row_count", "righe"), ("count", "risultati")):
+            if k in result:
+                return f"{result[k]} {label}" + (" (troncato)" if result.get("truncated") else "")
+        for k, v in result.items():
+            if isinstance(v, list):
+                return f"{len(v)} {k}"
+    return "ok"
+
+
+def _args_label(args: dict) -> str:
+    text = ", ".join(f"{k}={v!r}" for k, v in args.items())
+    return text if len(text) <= 160 else text[:157] + "…"
+
+
+# ---------- loop ----------
+
+def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: Emit):
+    provider = registry.get_provider(entry)
+    tools = {t.name: t for t in allowed(entry.tool_set, entry.allow_write)}
+    specs = [t.spec() for t in tools.values()]
+    history = _history(s, conv.id)
+    writes = 0
+    step = lambda icon, text, level="info": emit({"type": "step", "icon": icon, "text": text, "level": level})
+
+    for _ in range(MAX_ITERATIONS):
+        turn = provider.complete(system_prompt(), history, specs)
+        _append(s, conv.id, Msg(role="assistant", text=turn.text, tool_calls=turn.tool_calls, meta=turn.meta),
+                history)
+        if turn.usage:
+            emit({"type": "usage", **turn.usage})
+        if turn.text:
+            emit({"type": "text", "text": turn.text})
+        if not turn.tool_calls:
+            if not turn.text:
+                emit({"type": "text", "text": "(il modello non ha risposto"
+                      + (f": {turn.meta['finish_reason']}" if turn.meta.get("finish_reason") else "") + ")"})
+            emit({"type": "done", "conversation_id": conv.id})
+            return
+
+        pending = []
+        for call in turn.tool_calls:
+            t = tools.get(call.name)
+            result = None
+            if t is None:
+                result = {"error": f"Tool '{call.name}' inesistente o non permesso a questo modello"}
+                step("⛔", result["error"], "error")
+            elif t.kind == "read":
+                step("🔧", f"{t.name}({_args_label(call.args)})")
+                try:
+                    result = _jsonable(t.fn(s, t.validate(call.args)))
+                    step("📄", f"{t.name}: {_summary(result)}")
+                except (ToolError, ServiceError) as e:
+                    s.rollback()
+                    result = {"error": str(e)}
+                    step("⚠️", f"{t.name}: {e}", "warn")
+                except Exception as e:  # un bug in un tool non deve far cadere la chat
+                    s.rollback()
+                    print(f"[agent] errore in {t.name}: {e!r}", flush=True)
+                    result = {"error": f"Errore interno del tool: {e}"}
+                    step("❌", f"{t.name}: {e}", "error")
+            elif writes >= MAX_WRITES:
+                result = {"error": f"Limite di {MAX_WRITES} modifiche per messaggio raggiunto"}
+                step("⛔", result["error"], "warn")
+            else:
+                step("✏️", f"{t.name}({_args_label(call.args)})")
+                try:
+                    args = t.validate(call.args)
+                    preview = t.preview(s, args, step)
+                    action = AgentAction(
+                        conversation_id=conv.id, tool_call_id=call.id, tool=t.name, model_id=entry.id,
+                        args=json.dumps(jsonable_encoder({"args": args.model_dump(), "frozen": preview.args or {}}),
+                                        ensure_ascii=False),
+                        preview=json.dumps(jsonable_encoder({"title": preview.title, "details": preview.details}),
+                                           ensure_ascii=False))
+                    s.add(action)
+                    s.commit()
+                    s.refresh(action)
+                    writes += 1
+                    pending.append(action)
+                    emit({"type": "pending", "action": action_public(action)})
+                    continue                     # la risposta al modello arriva alla conferma
+                except (ToolError, ServiceError) as e:
+                    s.rollback()
+                    result = {"error": str(e)}
+                    step("⚠️", f"{t.name}: {e}", "warn")
+            _append(s, conv.id, Msg(role="tool", tool_call_id=call.id, name=call.name, result=result,
+                                    meta=call.meta), history)
+        if pending:
+            emit({"type": "done", "conversation_id": conv.id, "awaiting": [a.id for a in pending]})
+            return
+
+    emit({"type": "error", "detail": f"Interrotto dopo {MAX_ITERATIONS} passaggi senza una risposta finale"})
+
+
+def _guard(fn):
+    """Errori del provider o inattesi diventano un evento "error" invece di rompere lo stream."""
+    def wrapper(*args, emit: Emit, **kw):
+        try:
+            return fn(*args, emit=emit, **kw)
+        except (ProviderError, ServiceError) as e:
+            emit({"type": "error", "detail": str(e)})
+        except Exception as e:
+            print(f"[agent] errore: {e!r}", flush=True)
+            emit({"type": "error", "detail": f"Errore interno: {e}"})
+    return wrapper
+
+
+def _reject_pending(s: Session, conv_id: int, reason: str):
+    for a in s.exec(select(AgentAction).where(AgentAction.conversation_id == conv_id,
+                                              AgentAction.status == "pending")).all():
+        a.status, a.decided_at = "rejected", utcnow()
+        a.result = json.dumps({"error": reason}, ensure_ascii=False)
+        s.add(a)
+        s.commit()
+        _append(s, conv_id, Msg(role="tool", tool_call_id=a.tool_call_id, name=a.tool,
+                                result={"error": reason}, meta=_call_meta(s, conv_id, a.tool_call_id)))
+
+
+def _call_meta(s: Session, conv_id: int, call_id: str) -> dict:
+    """Meta della tool call originale (es. l'id di Gemini), da ripetere nella risposta."""
+    for m in reversed(_history(s, conv_id)):
+        for c in m.tool_calls:
+            if c.id == call_id:
+                return c.meta
+    return {}
+
+
+@_guard
+def chat(conversation_id: int | None, model_id: str | None, text: str, *, emit: Emit):
+    entry = registry.get_model(model_id)
+    with Session(get_engine()) as s:
+        conv = s.get(AgentConversation, conversation_id) if conversation_id else None
+        if conversation_id and conv is None:
+            raise ServiceError(f"Conversazione {conversation_id} non trovata")
+        if conv is None:
+            conv = AgentConversation(model_id=entry.id, title=text.strip()[:80])
+            s.add(conv)
+            s.commit()
+            s.refresh(conv)
+        emit({"type": "start", "conversation_id": conv.id, "model": entry.label})
+        with _locks[conv.id]:
+            conv.model_id = entry.id             # si può cambiare modello a metà conversazione
+            s.add(conv)
+            _reject_pending(s, conv.id, "L'utente ha scritto un nuovo messaggio invece di confermare")
+            _append(s, conv.id, Msg(role="user", text=text.strip()))
+            _run(s, conv, entry, emit)
+
+
+@_guard
+def confirm(conversation_id: int, action_id: int, approve: bool, *, emit: Emit):
+    with Session(get_engine()) as s:
+        conv = s.get(AgentConversation, conversation_id)
+        if conv is None:
+            raise ServiceError(f"Conversazione {conversation_id} non trovata")
+        with _locks[conv.id]:
+            action = s.get(AgentAction, action_id)
+            if action is None or action.conversation_id != conv.id:
+                raise ServiceError("Azione non trovata in questa conversazione")
+            if action.status != "pending":
+                raise ServiceError(f"Azione già {action.status}")
+            emit({"type": "start", "conversation_id": conv.id})
+
+            if approve:
+                stored = json.loads(action.args)
+                t = TOOLS[action.tool]
+                try:
+                    out = t.fn(s, t.validate(stored["args"]), stored.get("frozen") or {})
+                    result = _jsonable(out.result)
+                    action.status, action.undo = "approved", json.dumps(out.undo or {}, ensure_ascii=False)
+                except (ToolError, ServiceError) as e:
+                    s.rollback()
+                    result, action.status = {"error": str(e)}, "failed"
+                except Exception as e:
+                    s.rollback()
+                    print(f"[agent] errore eseguendo {action.tool}: {e!r}", flush=True)
+                    result, action.status = {"error": f"Errore interno: {e}"}, "failed"
+            else:
+                result, action.status = {"error": "L'utente ha rifiutato questa azione"}, "rejected"
+            action.decided_at = utcnow()
+            action.result = json.dumps(jsonable_encoder(result), ensure_ascii=False)
+            s.add(action)
+            s.commit()
+            s.refresh(action)
+            emit({"type": "action", "action": action_public(action)})
+            _append(s, conv.id, Msg(role="tool", tool_call_id=action.tool_call_id, name=action.tool,
+                                    result=result, meta=_call_meta(s, conv.id, action.tool_call_id)))
+
+            still = s.exec(select(AgentAction.id).where(AgentAction.conversation_id == conv.id,
+                                                        AgentAction.status == "pending")).all()
+            if still:
+                emit({"type": "done", "conversation_id": conv.id, "awaiting": list(still)})
+                return
+            _run(s, conv, registry.get_model(conv.model_id), emit)
+
+
+def undo_action(s: Session, action_id: int) -> dict:
+    action = s.get(AgentAction, action_id)
+    if action is None:
+        raise ServiceError("Azione non trovata")
+    if action.status != "approved" or not action.undo or action.undo == "{}":
+        raise ServiceError("Questa azione non si può annullare")
+    write_tools.undo(s, json.loads(action.undo))
+    action.status = "undone"
+    s.add(action)
+    s.commit()
+    s.refresh(action)
+    return action_public(action)

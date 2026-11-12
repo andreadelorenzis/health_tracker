@@ -91,6 +91,40 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 - **Integratori**: si gestiscono nel **catalogo personale**, in fondo alla pagina, con unità (g, mg, capsule, UI), macro facoltative e note come "1 capsula ≈ 1 g". Vengono salvati come voci di tipo integratore e riassunti per giorno.
 - **Privacy**: i testi e gli audio dei pasti vengono inviati a Google (Gemini). Lo storico resta nel database locale.
 
+## Assistente
+
+La sezione **Assistente** (`#/ai`) è una chat con l'IA sui tuoi dati: corse, attività, pasti, integratori.
+
+- **Domande**: il modello usa dei tool per leggere il database. Ci sono tool specifici (attività, riepiloghi di corsa, record, pasti, totali giornalieri, catalogo, ricerca alimenti) e un tool `query_sql` per le domande che non rientrano. Sotto ogni risposta si vedono i passi fatti e i token usati.
+- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**. In fondo alla pagina c'è il registro delle modifiche, con **Annulla modifica**.
+
+### Sicurezza
+- `query_sql` gira su una connessione SQLite aperta in sola lettura. Accetta solo una SELECT alla volta, con un filtro che blocca scritture, `ATTACH`, `PRAGMA` ed estensioni, un timeout di 3 s e al massimo 200 righe.
+- I tool di scrittura toccano un record per chiamata, con al massimo 5 modifiche per messaggio, e validano i valori con gli stessi limiti delle API.
+- Alla conferma il server esegue gli argomenti che ha salvato lui, cioè quelli mostrati nella card, non quelli che arrivano dal browser.
+- Ogni modifica viene registrata nella tabella `agentaction` con lo stato precedente del dato, ed è da lì che si annulla.
+- Le API `/api/agent/*` richiedono `INGEST_TOKEN`, perché anche una sola domanda consuma credito del provider.
+- **Privacy**: le domande e i dati letti dai tool vengono inviati al provider del modello (Google, per Gemini).
+
+### Modelli
+Senza configurazione c'è solo Gemini, con `GEMINI_API_KEY` e il modello `AGENT_MODEL` del file `.env`. Per scegliere fra più modelli crea `data/agent_models.json`:
+
+```json
+[
+  {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.1-flash-lite",
+   "api_key_env": "GEMINI_API_KEY"},
+  {"id": "gemini-pro", "label": "Gemini Pro (sola lettura)", "provider": "gemini", "model": "<modello>",
+   "api_key_env": "GEMINI_API_KEY", "allow_write": false}
+]
+```
+
+- `api_key_env`: il **nome** della variabile del `.env` che contiene la chiave. La chiave non va mai nel JSON.
+- `allow_write: false`: il modello non riceve i tool di scrittura.
+- `tool_set: "simple"`: niente SQL, solo i tool specifici. Serve ai modelli piccoli.
+- `options`: parametri del provider, per esempio `{"temperature": 0.2}`.
+
+Per aggiungere un provider, per esempio un adapter OpenAI-compatibile per Ollama, LM Studio o DeepSeek, servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
+
 ## API
 
 | Metodo | Percorso | Note |
@@ -106,9 +140,17 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 | POST | `/api/food/analyze` | Analisi AI di un pasto, stream NDJSON di passi e risultato (token) |
 | POST | `/api/food/transcribe` | Trascrizione di un audio (token) |
 | GET/POST | `/api/meals` | Storico pasti / salvataggio di un pasto confermato (token per POST) |
-| DELETE | `/api/meals/{id}` | Elimina un pasto (token) |
 | GET | `/api/meals/daily?days=30` | Totali giornalieri e integratori |
 | GET/POST/DELETE | `/api/food/catalog` | Catalogo personale (token per POST/DELETE) |
+| GET/PATCH/DELETE | `/api/meals/{id}` | Dettaglio, modifica (data/tipo), eliminazione di un pasto (token per PATCH/DELETE) |
+| POST | `/api/meals/{id}/items` | Aggiunge voci a un pasto (token) |
+| PATCH/DELETE | `/api/meal-items/{id}` | Corregge la quantità o elimina una voce (token) |
+| POST | `/api/activities` | Attività inserita a mano (token) |
+| PATCH/DELETE | `/api/activities/{id}` | Cambia tipo o titolo, oppure elimina un'attività (token) |
+| GET | `/api/agent/models` | Modelli dell'assistente disponibili (token) |
+| POST | `/api/agent/chat`, `/api/agent/confirm` | Chat e conferma delle modifiche, stream NDJSON (token) |
+| GET/DELETE | `/api/agent/conversations[/{id}]` | Conversazioni salvate (token) |
+| GET/POST | `/api/agent/actions`, `/api/agent/actions/{id}/undo` | Registro delle modifiche e annullamento (token) |
 | POST | `/api/log_meal` | Compatibilità con la vecchia app di test di food_tracker: niente token e niente salvataggio |
 
 La documentazione interattiva è su `http://<ip-pc>:8090/docs`.

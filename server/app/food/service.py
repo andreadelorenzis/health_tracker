@@ -1,0 +1,305 @@
+"""Logica dei pasti e del catalogo personale, condivisa da route HTTP e tool dell'agente."""
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlmodel import Session, select
+
+from .. import config
+from ..errors import NotFound, ServiceError
+from ..models import CatalogItem, Meal, MealItem
+from ..timeutil import iso, local, to_utc_naive
+
+MACROS = ("calories", "protein", "carbs", "fat", "fiber")
+
+
+# ---------- schemi di input ----------
+
+class MealItemIn(BaseModel):
+    kind: str = "food"
+    source: str = "db"
+    ref_id: str | None = None
+    name: str = Field(min_length=1, max_length=200)
+    brand: str | None = None
+    amount: float = Field(ge=0, le=100000)
+    unit: str = "g"
+    amount_g: float = Field(ge=0, le=10000)
+    estimated_amount: bool = False
+    base_calories_100g: float | None = Field(0, ge=0, le=1000)
+    base_protein_100g: float | None = Field(0, ge=0, le=100)
+    base_carbs_100g: float | None = Field(0, ge=0, le=100)
+    base_fat_100g: float | None = Field(0, ge=0, le=100)
+    base_fiber_100g: float | None = Field(0, ge=0, le=100)
+
+
+class MealIn(BaseModel):
+    eaten_at: datetime | None = None         # senza fuso = ora locale
+    meal_type: str | None = None
+    raw_text: str = ""
+    source: str = "dashboard"
+    items: list[MealItemIn] = Field(min_length=1, max_length=50)
+
+
+class CatalogIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    aliases: str = ""
+    kind: str = "supplement"
+    default_unit: str = "g"
+    calories_100g: float = Field(0, ge=0, le=1000)
+    protein_100g: float = Field(0, ge=0, le=100)
+    carbs_100g: float = Field(0, ge=0, le=100)
+    fat_100g: float = Field(0, ge=0, le=100)
+    fiber_100g: float = Field(0, ge=0, le=100)
+    notes: str = ""
+
+
+# ---------- pasti ----------
+
+def _totals(items) -> dict:
+    return {m: round(sum(getattr(i, m) or 0 for i in items), 1) for m in MACROS}
+
+
+def meal_dict(meal: Meal, items: list[MealItem]) -> dict:
+    return {
+        "id": meal.id, "eaten_at": iso(meal.eaten_at), "local_time": local(meal.eaten_at).isoformat(),
+        "meal_type": meal.meal_type, "raw_text": meal.raw_text, "source": meal.source,
+        "items": [i.model_dump(exclude={"meal_id"}) for i in items],
+        "totals": _totals(items),
+    }
+
+
+def _apply_finals(item: MealItem):
+    """I valori finali li ricalcola il server: non ci fidiamo dei conti del modello."""
+    for m in MACROS:
+        base = getattr(item, f"base_{m}_100g") or 0
+        setattr(item, f"base_{m}_100g", base)
+        setattr(item, m, round(base * item.amount_g / 100, 2))
+
+
+def _build_item(meal_id: int, it: MealItemIn) -> MealItem:
+    item = MealItem(meal_id=meal_id, **it.model_dump())
+    _apply_finals(item)
+    return item
+
+
+def _items(session: Session, meal_id: int) -> list[MealItem]:
+    return list(session.exec(select(MealItem).where(MealItem.meal_id == meal_id).order_by(MealItem.id)).all())
+
+
+def get_meal(session: Session, meal_id: int) -> dict:
+    meal = session.get(Meal, meal_id)
+    if not meal:
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    return meal_dict(meal, _items(session, meal_id))
+
+
+def create_meal(session: Session, payload: MealIn) -> dict:
+    eaten = to_utc_naive(payload.eaten_at) if payload.eaten_at else to_utc_naive(datetime.now(config.LOCAL_TZ))
+    meal = Meal(eaten_at=eaten, meal_type=payload.meal_type, raw_text=payload.raw_text.strip(),
+                source=payload.source)
+    session.add(meal)
+    session.flush()
+    for it in payload.items:
+        session.add(_build_item(meal.id, it))
+    session.commit()
+    return get_meal(session, meal.id)
+
+
+def update_meal(session: Session, meal_id: int, eaten_at: datetime | None = None,
+                meal_type: str | None = None) -> dict:
+    meal = session.get(Meal, meal_id)
+    if not meal:
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    if eaten_at is not None:
+        meal.eaten_at = to_utc_naive(eaten_at)
+    if meal_type is not None:
+        meal.meal_type = meal_type
+    session.add(meal)
+    session.commit()
+    return get_meal(session, meal_id)
+
+
+def delete_meal(session: Session, meal_id: int) -> dict:
+    meal = session.get(Meal, meal_id)
+    if not meal:
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    session.delete(meal)
+    session.commit()
+    return {"deleted": meal_id}
+
+
+def add_meal_items(session: Session, meal_id: int, items: list[MealItemIn]) -> dict:
+    if not session.get(Meal, meal_id):
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    for it in items:
+        session.add(_build_item(meal_id, it))
+    session.commit()
+    return get_meal(session, meal_id)
+
+
+def get_meal_item(session: Session, item_id: int) -> MealItem:
+    item = session.get(MealItem, item_id)
+    if not item:
+        raise NotFound(f"Voce {item_id} non trovata")
+    return item
+
+
+def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
+                     amount: float | None = None, unit: str | None = None) -> dict:
+    item = get_meal_item(session, item_id)
+    if amount_g is not None:
+        item.amount_g = amount_g
+        item.estimated_amount = False
+        if amount is None and item.unit == "g":
+            item.amount = amount_g
+    if amount is not None:
+        item.amount = amount
+    if unit is not None:
+        item.unit = unit
+    _apply_finals(item)
+    session.add(item)
+    session.commit()
+    return get_meal(session, item.meal_id)
+
+
+def delete_meal_item(session: Session, item_id: int) -> dict:
+    """Elimina una voce; se era l'ultima elimina anche il pasto."""
+    item = get_meal_item(session, item_id)
+    meal_id = item.meal_id
+    session.delete(item)
+    session.commit()
+    if not _items(session, meal_id):
+        delete_meal(session, meal_id)
+        return {"deleted_item": item_id, "deleted_meal": meal_id}
+    return get_meal(session, meal_id)
+
+
+def meal_snapshot(session: Session, meal_id: int) -> dict:
+    """Copia completa (pasto + voci) per poter annullare una modifica."""
+    meal = session.get(Meal, meal_id)
+    if not meal:
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    return {"meal": meal.model_dump(mode="json"),
+            "items": [i.model_dump(mode="json") for i in _items(session, meal_id)]}
+
+
+def restore_meal(session: Session, snap: dict) -> dict:
+    """Riporta il pasto esattamente com'era nello snapshot (stessi id)."""
+    meal_id = snap["meal"]["id"]
+    if existing := session.get(Meal, meal_id):
+        session.delete(existing)
+        session.flush()
+    session.add(Meal.model_validate(snap["meal"]))
+    session.flush()
+    for it in snap["items"]:
+        session.add(MealItem.model_validate(it))
+    session.commit()
+    return get_meal(session, meal_id)
+
+
+def day_bounds(start: date | None, end: date | None):
+    """Giorni locali -> limiti UTC naive."""
+    lo = to_utc_naive(datetime.combine(start, datetime.min.time())) if start else None
+    hi = to_utc_naive(datetime.combine(end + timedelta(days=1), datetime.min.time())) if end else None
+    return lo, hi
+
+
+def load_meals(session: Session, start: date | None, end: date | None, limit: int | None = None):
+    lo, hi = day_bounds(start, end)
+    q = select(Meal).order_by(Meal.eaten_at.desc())
+    if lo:
+        q = q.where(Meal.eaten_at >= lo)
+    if hi:
+        q = q.where(Meal.eaten_at < hi)
+    if limit:
+        q = q.limit(limit)
+    meals = session.exec(q).all()
+    by_meal = defaultdict(list)
+    if meals:
+        for i in session.exec(select(MealItem).where(MealItem.meal_id.in_([m.id for m in meals]))
+                              .order_by(MealItem.id)).all():
+            by_meal[i.meal_id].append(i)
+    return meals, by_meal
+
+
+def list_meals(session: Session, start: date | None = None, end: date | None = None,
+               limit: int | None = 300) -> list[dict]:
+    meals, by_meal = load_meals(session, start, end, limit)
+    return [meal_dict(m, by_meal[m.id]) for m in meals]
+
+
+def meals_daily(session: Session, days: int = 30) -> list[dict]:
+    """Totali per giorno (locale), inclusi i giorni vuoti, più gli integratori presi."""
+    today = datetime.now(config.LOCAL_TZ).date()
+    first = today - timedelta(days=days - 1)
+    meals, by_meal = load_meals(session, first, today)
+    agg = {first + timedelta(days=n): {"meals": 0, **{m: 0.0 for m in MACROS}, "supp": defaultdict(float)}
+           for n in range(days)}
+    for meal in meals:
+        d = agg.get(local(meal.eaten_at).date())
+        if d is None:
+            continue
+        d["meals"] += 1
+        for i in by_meal[meal.id]:
+            for m in MACROS:
+                d[m] += getattr(i, m) or 0
+            if i.kind == "supplement":
+                d["supp"][(i.name, i.unit)] += i.amount
+    out = []
+    for day, d in agg.items():
+        supp = d.pop("supp")
+        out.append({"date": day.isoformat(), **{k: (round(v, 1) if k in MACROS else v) for k, v in d.items()},
+                    "supplements": [{"name": n, "unit": u, "amount": round(a, 2)} for (n, u), a in supp.items()]})
+    return out
+
+
+# ---------- catalogo personale ----------
+
+def list_catalog(session: Session) -> list[dict]:
+    items = session.exec(select(CatalogItem).order_by(CatalogItem.kind.desc(), CatalogItem.name)).all()
+    return [i.model_dump() for i in items]
+
+
+def get_catalog_item(session: Session, item_id: int) -> CatalogItem:
+    item = session.get(CatalogItem, item_id)
+    if not item:
+        raise NotFound(f"Voce di catalogo {item_id} non trovata")
+    return item
+
+
+def add_catalog_item(session: Session, payload: CatalogIn) -> dict:
+    item = CatalogItem(**payload.model_dump())
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item.model_dump()
+
+
+def update_catalog_item(session: Session, item_id: int, changes: dict) -> dict:
+    item = get_catalog_item(session, item_id)
+    try:
+        data = CatalogIn(**{**item.model_dump(exclude={"id"}), **changes})   # rivalida tutto
+    except ValidationError as e:
+        raise ServiceError(f"Valori non validi: {e.errors()[0]['loc']} {e.errors()[0]['msg']}")
+    for k, v in data.model_dump().items():
+        setattr(item, k, v)
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item.model_dump()
+
+
+def delete_catalog_item(session: Session, item_id: int) -> dict:
+    session.delete(get_catalog_item(session, item_id))
+    session.commit()
+    return {"deleted": item_id}
+
+
+def restore_catalog_item(session: Session, snap: dict) -> dict:
+    if existing := session.get(CatalogItem, snap["id"]):
+        session.delete(existing)
+        session.flush()
+    item = CatalogItem.model_validate(snap)
+    session.add(item)
+    session.commit()
+    return item.model_dump()

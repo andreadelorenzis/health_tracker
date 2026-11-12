@@ -1,0 +1,382 @@
+"""Tool di scrittura: ognuno ha una preview (card di conferma) e restituisce come annullarlo.
+
+Regole: un solo record per chiamata, niente operazioni in blocco, validazione Pydantic con limiti.
+"""
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+from sqlmodel import Session
+
+from ... import activities, food
+from ...activities import ExerciseType, ManualActivityIn
+from ...food import service as meals
+from ...food.service import CatalogIn, MealIn, MealItemIn
+from ...models import Meal
+from ...timeutil import local, to_utc_naive
+from .registry import Preview, ToolError, WriteResult, tool
+
+MealType = Literal["colazione", "pranzo", "cena", "spuntino"]
+
+
+# ---------- formattazione per le anteprime ----------
+
+def _dt(d: datetime | None) -> str:
+    """Datetime in input dall'utente/modello (senza fuso = ora locale)."""
+    if d is None:
+        return "adesso"
+    return local(to_utc_naive(d)).strftime("%d/%m/%Y %H:%M")
+
+
+def _utc_dt(d: datetime) -> str:
+    """Datetime UTC naive come nel DB."""
+    return local(d).strftime("%d/%m/%Y %H:%M")
+
+
+def _item_line(i) -> str:
+    g = lambda k: i[k] if isinstance(i, dict) else getattr(i, k)
+    amount = f"{g('amount'):g} {g('unit')}"
+    if g("unit") != "g" and g("amount_g"):
+        amount += f" ({g('amount_g'):g} g)"
+    kcal = (g("base_calories_100g") or 0) * (g("amount_g") or 0) / 100
+    est = " · stimato" if g("estimated_amount") else ""
+    brand = f" · {g('brand')}" if g("brand") else ""
+    return f"{g('name')}{brand} — {amount}{est} · {kcal:.0f} kcal"
+
+
+def _meal_title(m: dict) -> str:
+    return f"{m['meal_type'] or 'pasto'} del {_utc_dt(datetime.fromisoformat(m['eaten_at'].replace('Z', '')))}"
+
+
+def _activity_line(a: dict) -> str:
+    parts = [a["exercise_type"], _utc_dt(datetime.fromisoformat(a["start_time"].replace("Z", "")))]
+    if a.get("distance_m"):
+        parts.append(f"{a['distance_m'] / 1000:.2f} km")
+    if a.get("duration_s"):
+        parts.append(f"{a['duration_s'] / 60:.0f} min")
+    if a.get("title"):
+        parts.append(f"«{a['title']}»")
+    return " · ".join(parts)
+
+
+def _analyze(text: str, emit) -> list[dict]:
+    """Interpreta una frase con il motore dei pasti (Gemini + catalogo + TiDB) e valida le voci."""
+    if not food.enabled():
+        raise ToolError("Il motore dei pasti non è configurato (GEMINI_API_KEY e TIDB_* nel .env)")
+    from ...food.llm import analyze_meal
+    try:
+        found = analyze_meal(text, lambda icon, msg, level="info": emit(icon, msg, level))
+    except Exception as e:
+        raise ToolError(f"Analisi del pasto non riuscita: {e}") from e
+    if not found:
+        raise ToolError("Nessun alimento riconosciuto nel testo")
+    return [MealItemIn.model_validate(f).model_dump() for f in found]
+
+
+# ---------- pasti ----------
+
+class LogMealIn(BaseModel):
+    text: str = Field(min_length=3, max_length=1000,
+                      description="Il pasto in linguaggio naturale con le quantità, es. '80 g di pasta e una mela'")
+    eaten_at: datetime | None = Field(None, description="Quando, ora locale ISO (YYYY-MM-DDTHH:MM). Default adesso")
+    meal_type: MealType | None = None
+
+
+def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
+    items = _analyze(a.text, emit)
+    kcal = sum((i["base_calories_100g"] or 0) * i["amount_g"] / 100 for i in items)
+    return Preview(title=f"Registra {a.meal_type or 'un pasto'} ({_dt(a.eaten_at)}) · {kcal:.0f} kcal",
+                   details=[_item_line(i) for i in items], args={"items": items})
+
+
+@tool("write", preview=_preview_log_meal)
+def log_meal(session: Session, a: LogMealIn, frozen: dict):
+    """Registra un nuovo pasto a partire dalla descrizione in linguaggio naturale. Il motore dei pasti
+    trova gli alimenti e calcola i valori; l'utente vede l'anteprima e conferma."""
+    m = meals.create_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type, raw_text=a.text,
+                                          source="assistant", items=frozen["items"]))
+    return WriteResult(m, {"kind": "delete_meal", "id": m["id"]})
+
+
+class AddToMealIn(BaseModel):
+    meal_id: int
+    text: str = Field(min_length=3, max_length=1000, description="Cosa aggiungere, es. '6 g di creatina'")
+
+
+def _preview_add_to_meal(session: Session, a: AddToMealIn, emit) -> Preview:
+    m = meals.get_meal(session, a.meal_id)
+    items = _analyze(a.text, emit)
+    return Preview(title=f"Aggiungi {len(items)} voci al {_meal_title(m)}",
+                   details=[f"+ {_item_line(i)}" for i in items], args={"items": items})
+
+
+@tool("write", preview=_preview_add_to_meal)
+def add_to_meal(session: Session, a: AddToMealIn, frozen: dict):
+    """Aggiunge alimenti o integratori a un pasto esistente (descritti in linguaggio naturale)."""
+    snap = meals.meal_snapshot(session, a.meal_id)
+    m = meals.add_meal_items(session, a.meal_id, [MealItemIn(**i) for i in frozen["items"]])
+    return WriteResult(m, {"kind": "restore_meal", "snapshot": snap})
+
+
+class UpdateMealIn(BaseModel):
+    meal_id: int
+    eaten_at: datetime | None = Field(None, description="Nuova data/ora, ora locale ISO")
+    meal_type: MealType | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.eaten_at is None and self.meal_type is None:
+            raise ValueError("indica almeno eaten_at o meal_type")
+        return self
+
+
+def _preview_update_meal(session: Session, a: UpdateMealIn, emit) -> Preview:
+    m = meals.get_meal(session, a.meal_id)
+    lines = []
+    if a.eaten_at:
+        lines.append(f"Data/ora: {_utc_dt(datetime.fromisoformat(m['eaten_at'].replace('Z', '')))} → {_dt(a.eaten_at)}")
+    if a.meal_type:
+        lines.append(f"Tipo: {m['meal_type'] or '—'} → {a.meal_type}")
+    return Preview(title=f"Modifica il {_meal_title(m)}", details=lines)
+
+
+@tool("write", preview=_preview_update_meal)
+def update_meal(session: Session, a: UpdateMealIn, frozen: dict):
+    """Cambia data/ora o tipo (colazione, pranzo, cena, spuntino) di un pasto."""
+    snap = meals.meal_snapshot(session, a.meal_id)
+    return WriteResult(meals.update_meal(session, a.meal_id, a.eaten_at, a.meal_type),
+                       {"kind": "restore_meal", "snapshot": snap})
+
+
+class UpdateItemIn(BaseModel):
+    item_id: int = Field(description="Id della voce del pasto (da list_meals)")
+    amount_g: float | None = Field(None, ge=0, le=5000, description="Nuovi grammi")
+    amount: float | None = Field(None, ge=0, le=100000, description="Nuova quantità nell'unità della voce")
+    unit: str | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.amount_g is None and self.amount is None:
+            raise ValueError("indica amount_g o amount")
+        return self
+
+
+def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
+    item = meals.get_meal_item(session, a.item_id)
+    after = item.model_copy(update={k: v for k, v in
+                                    {"amount_g": a.amount_g, "amount": a.amount, "unit": a.unit,
+                                     "estimated_amount": False if a.amount_g is not None else item.estimated_amount}.items()
+                                    if v is not None})
+    if a.amount_g is not None and a.amount is None and item.unit == "g":
+        after.amount = a.amount_g
+    return Preview(title=f"Modifica «{item.name}» nel pasto {item.meal_id}",
+                   details=[f"Prima: {_item_line(item)}", f"Dopo: {_item_line(after)}"])
+
+
+@tool("write", preview=_preview_update_item)
+def update_meal_item(session: Session, a: UpdateItemIn, frozen: dict):
+    """Corregge la quantità di una voce di un pasto. I valori nutrizionali vengono ricalcolati."""
+    item = meals.get_meal_item(session, a.item_id)
+    snap = meals.meal_snapshot(session, item.meal_id)
+    return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit),
+                       {"kind": "restore_meal", "snapshot": snap})
+
+
+class ItemIdIn(BaseModel):
+    item_id: int = Field(description="Id della voce del pasto (da list_meals)")
+
+
+def _preview_delete_item(session: Session, a: ItemIdIn, emit) -> Preview:
+    item = meals.get_meal_item(session, a.item_id)
+    m = meals.get_meal(session, item.meal_id)
+    last = len(m["items"]) == 1
+    return Preview(title=f"Elimina «{item.name}» dal {_meal_title(m)}",
+                   details=[_item_line(item)] + (["È l'unica voce: verrà eliminato anche il pasto"] if last else []))
+
+
+@tool("write", preview=_preview_delete_item)
+def delete_meal_item(session: Session, a: ItemIdIn, frozen: dict):
+    """Elimina una voce da un pasto (se è l'ultima, elimina il pasto)."""
+    item = meals.get_meal_item(session, a.item_id)
+    snap = meals.meal_snapshot(session, item.meal_id)
+    return WriteResult(meals.delete_meal_item(session, a.item_id), {"kind": "restore_meal", "snapshot": snap})
+
+
+class MealIdIn(BaseModel):
+    meal_id: int
+
+
+def _preview_delete_meal(session: Session, a: MealIdIn, emit) -> Preview:
+    m = meals.get_meal(session, a.meal_id)
+    return Preview(title=f"Elimina il {_meal_title(m)} · {m['totals']['calories']:.0f} kcal",
+                   details=[_item_line(i) for i in m["items"]])
+
+
+@tool("write", preview=_preview_delete_meal)
+def delete_meal(session: Session, a: MealIdIn, frozen: dict):
+    """Elimina un pasto con tutte le sue voci."""
+    snap = meals.meal_snapshot(session, a.meal_id)
+    return WriteResult(meals.delete_meal(session, a.meal_id), {"kind": "restore_meal", "snapshot": snap})
+
+
+# ---------- catalogo personale ----------
+
+def _catalog_lines(c: dict) -> list[str]:
+    macro = ", ".join(f"{k} {c[f'{k}_100g']:g}" for k in ("calories", "protein", "carbs", "fat", "fiber")
+                      if c.get(f"{k}_100g"))
+    return [f"Tipo: {c['kind']} · unità: {c['default_unit']}", f"Per 100 g: {macro or 'nessun valore'}"] + \
+        ([f"Alias: {c['aliases']}"] if c.get("aliases") else []) + ([f"Note: {c['notes']}"] if c.get("notes") else [])
+
+
+def _preview_add_catalog(session: Session, a: CatalogIn, emit) -> Preview:
+    return Preview(title=f"Aggiungi «{a.name}» al catalogo personale", details=_catalog_lines(a.model_dump()))
+
+
+@tool("write", preview=_preview_add_catalog)
+def add_catalog_item(session: Session, a: CatalogIn, frozen: dict):
+    """Aggiunge un integratore o un alimento abituale al catalogo personale (valori per 100 g;
+    kind 'supplement' o 'food'; notes per le conversioni, es. '1 capsula ≈ 1 g')."""
+    item = meals.add_catalog_item(session, a)
+    return WriteResult(item, {"kind": "delete_catalog", "id": item["id"]})
+
+
+class UpdateCatalogIn(BaseModel):
+    item_id: int
+    name: str | None = Field(None, min_length=1, max_length=200)
+    aliases: str | None = None
+    kind: Literal["food", "supplement"] | None = None
+    default_unit: str | None = None
+    calories_100g: float | None = Field(None, ge=0, le=1000)
+    protein_100g: float | None = Field(None, ge=0, le=100)
+    carbs_100g: float | None = Field(None, ge=0, le=100)
+    fat_100g: float | None = Field(None, ge=0, le=100)
+    fiber_100g: float | None = Field(None, ge=0, le=100)
+    notes: str | None = None
+
+    def changes(self) -> dict:
+        return self.model_dump(exclude={"item_id"}, exclude_none=True)
+
+
+def _preview_update_catalog(session: Session, a: UpdateCatalogIn, emit) -> Preview:
+    item = meals.get_catalog_item(session, a.item_id)
+    if not a.changes():
+        raise ToolError("Nessun campo da modificare")
+    return Preview(title=f"Modifica «{item.name}» nel catalogo",
+                   details=[f"{k}: {getattr(item, k)!r} → {v!r}" for k, v in a.changes().items()])
+
+
+@tool("write", preview=_preview_update_catalog)
+def update_catalog_item(session: Session, a: UpdateCatalogIn, frozen: dict):
+    """Modifica i campi di una voce del catalogo personale (solo quelli indicati)."""
+    snap = meals.get_catalog_item(session, a.item_id).model_dump()
+    return WriteResult(meals.update_catalog_item(session, a.item_id, a.changes()),
+                       {"kind": "restore_catalog", "snapshot": snap})
+
+
+class CatalogIdIn(BaseModel):
+    item_id: int
+
+
+def _preview_delete_catalog(session: Session, a: CatalogIdIn, emit) -> Preview:
+    item = meals.get_catalog_item(session, a.item_id).model_dump()
+    return Preview(title=f"Elimina «{item['name']}» dal catalogo", details=_catalog_lines(item))
+
+
+@tool("write", preview=_preview_delete_catalog)
+def delete_catalog_item(session: Session, a: CatalogIdIn, frozen: dict):
+    """Elimina una voce dal catalogo personale (i pasti già salvati non cambiano)."""
+    snap = meals.get_catalog_item(session, a.item_id).model_dump()
+    return WriteResult(meals.delete_catalog_item(session, a.item_id), {"kind": "restore_catalog", "snapshot": snap})
+
+
+# ---------- attività ----------
+
+def _preview_add_activity(session: Session, a: ManualActivityIn, emit) -> Preview:
+    lines = [f"Inizio: {_dt(a.start_time)}", f"Durata: {a.duration_s / 60:.0f} min"]
+    if a.distance_m:
+        lines.append(f"Distanza: {a.distance_m / 1000:.2f} km")
+    if a.calories:
+        lines.append(f"Calorie: {a.calories:.0f}")
+    if a.avg_hr:
+        lines.append(f"FC media: {a.avg_hr:.0f}")
+    return Preview(title=f"Aggiungi un'attività: {a.exercise_type}" + (f" «{a.title}»" if a.title else ""),
+                   details=lines)
+
+
+@tool("write", preview=_preview_add_activity)
+def add_activity(session: Session, a: ManualActivityIn, frozen: dict):
+    """Aggiunge a mano un'attività fatta senza orologio (start_time in ora locale, durata in secondi,
+    distanza in metri)."""
+    run = activities.add_manual_activity(session, a)
+    return WriteResult(run, {"kind": "delete_activity", "id": run["id"]})
+
+
+class UpdateActivityIn(BaseModel):
+    activity_id: int
+    title: str | None = Field(None, max_length=200, description="Nuovo titolo ('' per toglierlo)")
+    exercise_type: ExerciseType | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.title is None and self.exercise_type is None:
+            raise ValueError("indica title o exercise_type")
+        return self
+
+
+def _preview_update_activity(session: Session, a: UpdateActivityIn, emit) -> Preview:
+    run = activities.run_summary(activities.get_run(session, a.activity_id))
+    lines = [_activity_line(run)]
+    if a.exercise_type:
+        lines.append(f"Tipo: {run['exercise_type']} → {a.exercise_type}")
+    if a.title is not None:
+        lines.append(f"Titolo: {run['title'] or '—'} → {a.title or '—'}")
+    return Preview(title=f"Modifica l'attività {a.activity_id}", details=lines)
+
+
+@tool("write", preview=_preview_update_activity)
+def update_activity(session: Session, a: UpdateActivityIn, frozen: dict):
+    """Cambia il titolo o il tipo di un'attività (es. una camminata registrata come corsa)."""
+    run = activities.get_run(session, a.activity_id)
+    undo = {"kind": "update_activity", "id": run.id, "title": run.title or "", "exercise_type": run.exercise_type}
+    return WriteResult(activities.update_activity(session, a.activity_id, a.title, a.exercise_type), undo)
+
+
+class ActivityIdIn(BaseModel):
+    activity_id: int
+
+
+def _preview_delete_activity(session: Session, a: ActivityIdIn, emit) -> Preview:
+    run = activities.run_summary(activities.get_run(session, a.activity_id))
+    return Preview(title=f"Elimina l'attività {a.activity_id}",
+                   details=[_activity_line(run), "Verranno eliminati anche FC, GPS e best effort"])
+
+
+@tool("write", preview=_preview_delete_activity)
+def delete_activity(session: Session, a: ActivityIdIn, frozen: dict):
+    """Elimina un'attività con i suoi dati (FC, GPS, best effort)."""
+    snap = activities.activity_snapshot(session, a.activity_id)
+    return WriteResult(activities.delete_activity(session, a.activity_id),
+                       {"kind": "restore_activity", "snapshot": snap})
+
+
+# ---------- annullamento ----------
+
+def _undo_delete_meal(session, u):
+    if session.get(Meal, u["id"]):
+        meals.delete_meal(session, u["id"])
+    return {"deleted": u["id"]}
+
+
+UNDO = {
+    "delete_meal": _undo_delete_meal,
+    "restore_meal": lambda s, u: meals.restore_meal(s, u["snapshot"]),
+    "delete_catalog": lambda s, u: meals.delete_catalog_item(s, u["id"]),
+    "restore_catalog": lambda s, u: meals.restore_catalog_item(s, u["snapshot"]),
+    "delete_activity": lambda s, u: activities.delete_activity(s, u["id"]),
+    "restore_activity": lambda s, u: activities.restore_activity(s, u["snapshot"]),
+    "update_activity": lambda s, u: activities.update_activity(s, u["id"], u["title"], u["exercise_type"]),
+}
+
+
+def undo(session: Session, spec: dict):
+    return UNDO[spec["kind"]](session, spec)

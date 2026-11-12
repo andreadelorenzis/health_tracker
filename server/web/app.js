@@ -745,6 +745,23 @@ async function authFetch(path, opts = {}, retry = true) {
 }
 const postJson = (path, body) => authFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+// legge una risposta NDJSON (una riga JSON per evento) man mano che arriva
+async function readNdjson(response, handle) {
+  const reader = response.body.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) handle(JSON.parse(line));
+    }
+  }
+}
+
 const MACROS = ["calories", "protein", "carbs", "fat", "fiber"];
 const MEAL_TYPES = ["colazione", "pranzo", "spuntino", "cena"];
 const n0 = (v) => (v == null ? "–" : Math.round(v).toLocaleString("it-IT"));
@@ -867,9 +884,7 @@ async function analyzeMeal() {
   addStep($steps, { icon: "⏳", text: "Invio al server…" });
   try {
     const r = await postJson("/api/food/analyze", { query: text });
-    const reader = r.body.getReader(), dec = new TextDecoder();
-    let buf = "";
-    const handle = (ev) => {
+    await readNdjson(r, (ev) => {
       if (ev.type === "step") addStep($steps, ev);
       else if (ev.type === "error") addStep($steps, { icon: "❌", text: ev.detail, level: "error", t: ev.t });
       else if (ev.type === "result") {
@@ -877,18 +892,7 @@ async function analyzeMeal() {
         foodDraft = { text, items: ev.foods.map(draftItem) };
         renderPreview();
       }
-    };
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (line) handle(JSON.parse(line));
-      }
-    }
+    });
   } catch (e) {
     addStep($steps, { icon: "❌", text: e.message, level: "error" });
   } finally {
@@ -1097,6 +1101,264 @@ async function viewFood() {
   });
 }
 
+// ---------- assistente ----------
+const AGENT_CONV = "agentConv", AGENT_MODEL = "agentModel";
+const agent = { busy: false, tokens: 0 };
+const ACTION_STATUS = { pending: "in attesa", approved: "fatto", rejected: "rifiutato", failed: "non riuscito", undone: "annullato" };
+const AGENT_EXAMPLES = [
+  "Quanti km ho corso questo mese rispetto al mese scorso?",
+  "Come sta andando il mio passo medio nelle ultime 8 settimane?",
+  "Quante proteine ho mangiato in media negli ultimi 7 giorni?",
+  "Aggiungi 6 g di creatina a colazione di oggi",
+];
+
+// markdown minimo: grassetto, codice, elenchi, a capo (sempre dopo l'escape)
+function md(text) {
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const out = [];
+  let list = null;
+  for (const raw of String(text).split("\n")) {
+    const li = raw.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
+    if (li) { (list ||= []).push(`<li>${inline(li[1])}</li>`); continue; }
+    if (list) { out.push(`<ul>${list.join("")}</ul>`); list = null; }
+    const h = raw.match(/^#{1,4}\s+(.*)/);
+    out.push(h ? `<p><b>${inline(h[1])}</b></p>` : raw.trim() ? `<p>${inline(raw)}</p>` : "");
+  }
+  if (list) out.push(`<ul>${list.join("")}</ul>`);
+  return out.join("");
+}
+
+function actionCardHtml(a) {
+  return `<div class="action-card ${a.status}" data-action="${a.id}" data-conv="${a.conversation_id}">
+    <div class="action-head"><b>✏️ ${esc(a.title)}</b><span class="tag">${ACTION_STATUS[a.status] || a.status}</span></div>
+    ${a.details.length ? `<ul>${a.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${a.error && a.status === "failed" ? `<p class="err">${esc(a.error)}</p>` : ""}
+    ${a.status === "pending" ? `<div class="actions"><button class="btn" data-reject>Annulla</button><button class="btn primary" data-approve>Conferma</button></div>` : ""}
+    ${a.can_undo ? `<div class="actions"><button class="btn small" data-undo>Annulla modifica</button></div>` : ""}
+  </div>`;
+}
+
+function bindActionCard($card) {
+  const id = Number($card.dataset.action), conv = Number($card.dataset.conv);
+  const decide = (approve) => agentStream("/api/agent/confirm", { conversation_id: conv, action_id: id, approve }, $card);
+  $card.querySelector("[data-approve]")?.addEventListener("click", () => decide(true));
+  $card.querySelector("[data-reject]")?.addEventListener("click", () => decide(false));
+  $card.querySelector("[data-undo]")?.addEventListener("click", async () => {
+    if (!(await modal({ title: "Annullare questa modifica?", html: "Il dato torna com'era prima della conferma.", ok: "Annulla modifica" }))) return;
+    try {
+      const a = await (await postJson(`/api/agent/actions/${id}/undo`, {})).json();
+      replaceCard($card, a);
+      loadActionLog();
+    } catch (e) { alertBox("Non riuscito", e.message); }
+  });
+}
+function replaceCard($card, a) {
+  const tmp = document.createElement("div");
+  tmp.innerHTML = actionCardHtml(a);
+  const $new = tmp.firstElementChild;
+  $card.replaceWith($new);
+  bindActionCard($new);
+  return $new;
+}
+
+function appendChat(html) {
+  const $chat = document.getElementById("chat");
+  $chat.querySelector(".chat-empty")?.remove();
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  const el = div.firstElementChild;
+  $chat.appendChild(el);
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return el;
+}
+
+// un "turno" dell'assistente: passi (richiudibili) + testi + card delle azioni, riempito dallo stream
+function newTurn(after) {
+  const html = `<div class="msg assistant"><details class="turn-steps" open><summary>Passi</summary><div class="steps running"></div></details><div class="turn-body"></div></div>`;
+  if (!after) return appendChat(html);
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  after.after(div.firstElementChild);
+  return after.nextElementSibling;
+}
+
+async function agentStream(path, body, $afterCard = null) {
+  if (agent.busy) return;
+  agent.busy = true;
+  setAgentBusy(true);
+  const $turn = newTurn($afterCard);
+  const $steps = $turn.querySelector(".steps"), $body = $turn.querySelector(".turn-body");
+  const $details = $turn.querySelector("details");
+  let nSteps = 0, tokens = 0;
+  const step = (ev) => { nSteps++; addStep($steps, ev); };
+  if ($afterCard) $afterCard.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  try {
+    const r = await postJson(path, body);
+    await readNdjson(r, (ev) => {
+      if (ev.type === "start") { store.set(AGENT_CONV, ev.conversation_id); }
+      else if (ev.type === "step") step(ev);
+      else if (ev.type === "usage") tokens += (ev.input || 0) + (ev.output || 0);
+      else if (ev.type === "text") $body.insertAdjacentHTML("beforeend", `<div class="bubble">${md(ev.text)}</div>`);
+      else if (ev.type === "pending") {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = actionCardHtml(ev.action);
+        $body.appendChild(tmp.firstElementChild);
+        bindActionCard($body.lastElementChild);
+      } else if (ev.type === "action") {
+        const $old = document.querySelector(`[data-action="${ev.action.id}"]`);
+        if ($old) replaceCard($old, ev.action);
+        loadActionLog();
+      } else if (ev.type === "error") $body.insertAdjacentHTML("beforeend", `<div class="bubble err">❌ ${esc(ev.detail)}</div>`);
+      $turn.scrollIntoView({ block: "end", behavior: "smooth" });
+    });
+  } catch (e) {
+    $body.insertAdjacentHTML("beforeend", `<div class="bubble err">❌ ${esc(e.message)}</div>`);
+    if ($afterCard) $afterCard.querySelectorAll("button").forEach((b) => (b.disabled = false));
+  } finally {
+    $steps.classList.remove("running");
+    $details.querySelector("summary").textContent = nSteps ? `${nSteps} passi${tokens ? ` · ${tokens.toLocaleString("it-IT")} token` : ""}` : "Nessun passo";
+    if (!nSteps) $details.hidden = true;
+    else $details.open = false;
+    agent.busy = false;
+    setAgentBusy(false);
+    loadConversations();
+  }
+}
+
+function setAgentBusy(b) {
+  const $send = document.getElementById("agent-send");
+  if ($send) { $send.disabled = b; $send.textContent = b ? "…" : "Invia"; }
+}
+
+function renderConversation(conv) {
+  const $chat = document.getElementById("chat");
+  $chat.innerHTML = "";
+  if (!conv || !conv.messages.length) {
+    $chat.innerHTML = `<div class="chat-empty">
+      <p class="muted">Chiedi qualcosa sui tuoi allenamenti e sui pasti. Le modifiche ai dati chiedono sempre conferma.</p>
+      <div class="chips">${AGENT_EXAMPLES.map((q) => `<button class="chip example">${esc(q)}</button>`).join("")}</div></div>`;
+    $chat.querySelectorAll(".example").forEach((b) => b.addEventListener("click", () => {
+      document.getElementById("agent-text").value = b.textContent;
+      sendAgent();
+    }));
+    return;
+  }
+  for (const m of conv.messages) {
+    if (m.role === "user") { appendChat(`<div class="msg user"><div class="bubble">${esc(m.text)}</div></div>`); continue; }
+    const tools = m.tools.length ? `<div class="tools-used">🔧 ${m.tools.map((t) => esc(t.name)).join(", ")}</div>` : "";
+    if (m.text || tools) appendChat(`<div class="msg assistant">${tools}${m.text ? `<div class="bubble">${md(m.text)}</div>` : ""}</div>`);
+  }
+  // azioni ancora da decidere (o appena decise) in fondo alla chat
+  for (const a of conv.actions.filter((x) => x.status === "pending")) {
+    const $card = appendChat(`<div class="msg assistant">${actionCardHtml(a)}</div>`).firstElementChild;
+    bindActionCard($card);
+  }
+}
+
+async function loadConversations() {
+  const $sel = document.getElementById("agent-conv");
+  if (!$sel) return;
+  try {
+    const { conversations } = await (await authFetch("/api/agent/conversations")).json();
+    const cur = store.get(AGENT_CONV, "");
+    $sel.innerHTML = `<option value="">＋ Nuova chat</option>` + conversations.map((c) =>
+      `<option value="${c.id}"${String(c.id) === cur ? " selected" : ""}>${esc(c.title || `Chat ${c.id}`)}</option>`).join("");
+  } catch (_) {}
+}
+
+async function loadActionLog() {
+  const $log = document.getElementById("action-log");
+  if (!$log) return;
+  try {
+    const { actions } = await (await authFetch("/api/agent/actions?limit=30")).json();
+    const done = actions.filter((a) => a.status !== "pending");
+    $log.innerHTML = done.length ? done.map(actionCardHtml).join("") : `<p class="muted">Nessuna modifica fatta dall'assistente.</p>`;
+    $log.querySelectorAll("[data-action]").forEach(bindActionCard);
+  } catch (e) { $log.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+
+async function openConversation(id) {
+  store.set(AGENT_CONV, id || "");
+  if (!id) { renderConversation(null); return; }
+  try {
+    const conv = await (await authFetch(`/api/agent/conversations/${id}`)).json();
+    renderConversation(conv);
+    const $model = document.getElementById("agent-model");
+    if ($model && [...$model.options].some((o) => o.value === conv.model_id)) $model.value = conv.model_id;
+  } catch (e) {
+    store.set(AGENT_CONV, "");
+    renderConversation(null);
+  }
+}
+
+function sendAgent() {
+  const $text = document.getElementById("agent-text");
+  const text = $text.value.trim();
+  if (!text || agent.busy) return;
+  $text.value = "";
+  appendChat(`<div class="msg user"><div class="bubble">${esc(text)}</div></div>`);
+  const conv = store.get(AGENT_CONV, "");
+  agentStream("/api/agent/chat", {
+    message: text, conversation_id: conv ? Number(conv) : null,
+    model_id: document.getElementById("agent-model").value || null,
+  });
+}
+
+async function viewAgent() {
+  $view.innerHTML = `
+    <h1>Assistente</h1>
+    <p class="sub">Domande sui tuoi dati e modifiche guidate. Ogni modifica va confermata e si può annullare.</p>
+    <div class="agent-bar">
+      <select class="field" id="agent-model" title="Modello"></select>
+      <select class="field" id="agent-conv" title="Conversazione"><option value="">＋ Nuova chat</option></select>
+      <button class="btn" id="agent-new" title="Nuova chat">＋</button>
+      <button class="btn ghost" id="agent-del" title="Elimina questa chat">🗑</button>
+    </div>
+    <div class="card chat-card">
+      <div id="chat" class="chat"></div>
+      <form id="agent-form" class="ask">
+        <textarea id="agent-text" class="field" rows="2" placeholder="Es. quanti km ho corso a ottobre?"></textarea>
+        <button class="btn primary" id="agent-send">Invia</button>
+      </form>
+    </div>
+    <details class="card section" id="action-box">
+      <summary><b>Modifiche fatte dall'assistente</b></summary>
+      <div id="action-log" class="action-log"><p class="muted">Caricamento…</p></div>
+    </details>`;
+
+  const $model = document.getElementById("agent-model");
+  try {
+    const { models, default: def } = await (await authFetch("/api/agent/models")).json();
+    $model.innerHTML = models.map((m) => `<option value="${esc(m.id)}"${m.available ? "" : " disabled"}>${esc(m.label)}${m.available ? "" : ` — ${esc(m.problem)}`}${m.allow_write ? "" : " (sola lettura)"}</option>`).join("");
+    const saved = store.get(AGENT_MODEL, "");
+    $model.value = models.some((m) => m.id === saved && m.available) ? saved : def || "";
+    if (!models.some((m) => m.available)) {
+      document.getElementById("chat").insertAdjacentHTML("beforebegin", `<div class="notice">Nessun modello disponibile: imposta <code>GEMINI_API_KEY</code> nel file <code>.env</code>.</div>`);
+    }
+  } catch (e) {
+    $view.querySelector(".chat-card").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    return;
+  }
+  $model.addEventListener("change", () => store.set(AGENT_MODEL, $model.value));
+
+  document.getElementById("agent-form").addEventListener("submit", (e) => { e.preventDefault(); sendAgent(); });
+  document.getElementById("agent-text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAgent(); }
+  });
+  document.getElementById("agent-conv").addEventListener("change", (e) => openConversation(e.target.value));
+  document.getElementById("agent-new").addEventListener("click", () => { document.getElementById("agent-conv").value = ""; openConversation(""); });
+  document.getElementById("agent-del").addEventListener("click", async () => {
+    const id = store.get(AGENT_CONV, "");
+    if (!id || !(await confirmBox("Eliminare questa chat? Il registro delle modifiche resta."))) return;
+    try { await authFetch(`/api/agent/conversations/${id}`, { method: "DELETE" }); } catch (_) {}
+    await openConversation("");
+    loadConversations();
+  });
+
+  await Promise.all([openConversation(store.get(AGENT_CONV, "")), loadConversations(), loadActionLog()]);
+  document.getElementById("agent-text").focus();
+}
+
 // ---------- router ----------
 async function route() {
   routeSeq++;
@@ -1104,13 +1366,14 @@ async function route() {
   const h = location.hash || "#/";
   const m = h.match(/^#\/run\/(\d+)/);
   // #/trend (vecchia pagina Andamento) ora è nella home; il dettaglio resta sotto la sezione da cui lo si è aperto
-  const section = h.startsWith("#/food") ? "food" : h.startsWith("#/activities") ? "activities"
+  const section = h.startsWith("#/ai") ? "ai" : h.startsWith("#/food") ? "food" : h.startsWith("#/activities") ? "activities"
     : m && store.get("lastList", "#/") === "#/activities" ? "activities" : "home";
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === section));
   $view.innerHTML = `<p class="muted">Caricamento…</p>`;
   try {
-    if (!m) store.set("lastList", section === "activities" ? "#/activities" : section === "food" ? "#/food" : "#/");
+    if (!m && section !== "ai") store.set("lastList", section === "activities" ? "#/activities" : section === "food" ? "#/food" : "#/");
     if (m) await viewRun(m[1]);
+    else if (section === "ai") await viewAgent();
     else if (section === "food") await viewFood();
     else if (section === "activities") await viewActivities();
     else await viewHome();

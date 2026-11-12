@@ -118,6 +118,41 @@ class CatalogItem(SQLModel, table=True):
     notes: str = ""                          # es. "1 capsula ≈ 1 g", lo legge anche l'AI
 
 
+class AgentConversation(SQLModel, table=True):
+    """Una chat con l'assistente. I messaggi sono nel formato neutro (agent/types.py)."""
+    id: int | None = Field(default=None, primary_key=True)
+    model_id: str
+    title: str = ""
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class AgentMessage(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: int = Field(foreign_key="agentconversation.id", index=True, ondelete="CASCADE")
+    seq: int
+    data: str                                # JSON del Msg neutro
+
+
+class AgentAction(SQLModel, table=True):
+    """Audit di ogni scrittura proposta dall'assistente: argomenti, esito e come annullarla.
+
+    Niente FK verso la conversazione: il log resta anche se la chat viene cancellata.
+    """
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: int = Field(index=True)
+    tool_call_id: str
+    tool: str
+    args: str                                # JSON degli argomenti validati (quelli mostrati all'utente)
+    preview: str = ""                        # JSON dell'anteprima mostrata nella card di conferma
+    status: str = "pending"                  # pending | approved | rejected | failed | undone
+    result: str = ""                         # JSON del risultato restituito al modello
+    undo: str = ""                           # JSON {"kind": ..., ...} per annullare
+    model_id: str = ""
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    decided_at: NaiveDatetime | None = None
+
+
 class BestEffort(SQLModel, table=True):
     """Miglior tempo su una distanza dentro una corsa (precalcolato all'ingest)."""
     id: int | None = Field(default=None, primary_key=True)
