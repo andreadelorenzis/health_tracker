@@ -1464,7 +1464,8 @@ async function viewAgent() {
   $view.innerHTML = `
     <h1>Assistente</h1>
     <p class="sub">Domande sui tuoi dati e modifiche guidate. Ogni modifica va confermata e si può annullare.</p>
-    <div class="agent-bar">
+    <div class="card" id="coach-card"><p class="muted">Caricamento…</p></div>
+    <div class="agent-bar section">
       <select class="field" id="agent-model" title="Modello"></select>
       <select class="field" id="agent-conv" title="Conversazione"><option value="">＋ Nuova chat</option></select>
       <button class="btn" id="agent-new" title="Nuova chat">＋</button>
@@ -1511,6 +1512,7 @@ async function viewAgent() {
     loadConversations();
   });
 
+  mountCoachCard(document.getElementById("coach-card"), { compact: true });
   await Promise.all([openConversation(store.get(AGENT_CONV, "")), loadConversations(), loadActionLog()]);
   document.getElementById("agent-text").focus();
 }

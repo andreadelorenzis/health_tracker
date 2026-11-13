@@ -142,6 +142,27 @@ Il provider `openai_compat` parla con qualsiasi server compatibile con le API di
 
 Per un provider con un'API diversa servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
 
+### Report del coach
+Ogni settimana l'assistente scrive un report della settimana conclusa (corsa, altri allenamenti, alimentazione, recupero, tre consigli), usando solo i tool di lettura. Lo trovi in cima alla pagina Assistente, con l'elenco dei report passati e il pulsante **Rigenera**.
+
+Il server non è sempre acceso, quindi non c'è un orario fisso: il report viene scritto al primo avvio utile dopo lunedì alle 06:00, e poi il server ricontrolla ogni ora. `COACH_MODEL_ID` sceglie il modello; `COACH_AUTO=false` spegne la generazione automatica.
+
+## Server MCP
+
+Il server espone su `http://<ip-pc>:8090/mcp` un server [MCP](https://modelcontextprotocol.io) **in sola lettura**: gli stessi tool di lettura dell'assistente (attività, riepiloghi, record, pasti, catalogo, `query_sql`...), utilizzabili da client esterni come Claude Code, Claude Desktop o LM Studio. Non c'è nessun tool di scrittura.
+
+1. Scegli un token e mettilo nel file `.env` come `MCP_TOKEN` (diverso da `INGEST_TOKEN`), poi riavvia il container. Senza `MCP_TOKEN` il server MCP è spento.
+2. Registralo nel client:
+   - **Claude Code**: `claude mcp add --transport http health http://<ip-pc>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`
+   - **Claude Desktop** e **LM Studio** (`mcp.json`), dove il client accetta server HTTP con header:
+     ```json
+     {"mcpServers": {"health": {"url": "http://<ip-pc>:8090/mcp", "headers": {"Authorization": "Bearer <MCP_TOKEN>"}}}}
+     ```
+     Se il client accetta solo server locali, usa il ponte `npx mcp-remote http://<ip-pc>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"` come comando.
+3. Prova: `npx @modelcontextprotocol/inspector --cli http://<ip-pc>:8090/mcp --transport http --method tools/list --header "Authorization: Bearer <MCP_TOKEN>"`.
+
+Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa attraverso un client che supporta MCP, come LM Studio o Open WebUI. Per l'accesso da Internet servono HTTPS e, per i connettori web, OAuth: qui non sono configurati, il server è pensato per la LAN.
+
 ## API
 
 | Metodo | Percorso | Note |
@@ -168,6 +189,9 @@ Per un provider con un'API diversa servono un modulo in `server/app/agent/provid
 | POST | `/api/agent/chat`, `/api/agent/confirm` | Chat e conferma delle modifiche, stream NDJSON (token) |
 | GET/DELETE | `/api/agent/conversations[/{id}]` | Conversazioni salvate (token) |
 | GET/POST | `/api/agent/actions`, `/api/agent/actions/{id}/undo` | Registro delle modifiche e annullamento (token) |
+| GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
+| POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |
+| POST | `/mcp` | Server MCP in sola lettura (token `MCP_TOKEN`) |
 | POST | `/api/log_meal` | Compatibilità con la vecchia app di test di food_tracker: niente token e niente salvataggio |
 
 La documentazione interattiva è su `http://<ip-pc>:8090/docs`.

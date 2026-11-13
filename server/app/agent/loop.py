@@ -116,6 +116,57 @@ def _args_label(args: dict) -> str:
 
 # ---------- loop ----------
 
+def _exec_read(s: Session, t, call, step) -> dict | list:
+    """Esegue un tool di lettura; gli errori diventano un risultato {"error": ...} per il modello."""
+    step("🔧", f"{t.name}({_args_label(call.args)})")
+    try:
+        result = _jsonable(t.fn(s, t.validate(call.args)))
+        step("📄", f"{t.name}: {_summary(result)}")
+    except (ToolError, ServiceError) as e:
+        s.rollback()
+        result = {"error": str(e)}
+        step("⚠️", f"{t.name}: {e}", "warn")
+    except Exception as e:  # un bug in un tool non deve far cadere la chat
+        s.rollback()
+        print(f"[agent] errore in {t.name}: {e!r}", flush=True)
+        result = {"error": f"Errore interno del tool: {e}"}
+        step("❌", f"{t.name}: {e}", "error")
+    return result
+
+
+def run_readonly(entry: registry.ModelEntry, system: str, prompt: str, on_step=None) -> tuple[str, dict]:
+    """Una richiesta autonoma con i soli tool di lettura: niente conversazione salvata, niente scritture.
+
+    La usa il report del coach. Ritorna (testo finale, uso dei token).
+    """
+    provider = registry.get_provider(entry)
+    tools = {t.name: t for t in allowed(entry.tool_set, allow_write=False)}
+    specs = [t.spec() for t in tools.values()]
+    step = on_step or (lambda *a, **k: None)
+    history = [Msg(role="user", text=prompt)]
+    usage = {"input": 0, "output": 0}
+    with Session(get_engine()) as s:
+        for _ in range(MAX_ITERATIONS):
+            turn = provider.complete(system, history, specs)
+            history.append(Msg(role="assistant", text=turn.text, tool_calls=turn.tool_calls, meta=turn.meta))
+            for k in usage:
+                usage[k] += turn.usage.get(k, 0)
+            if not turn.tool_calls:
+                if not turn.text:
+                    raise ProviderError("il modello non ha risposto")
+                return turn.text, usage
+            for call in turn.tool_calls:
+                t = tools.get(call.name)
+                if call.meta.get("args_error"):
+                    result = {"error": call.meta["args_error"]}
+                elif t is None:
+                    result = {"error": f"Tool '{call.name}' inesistente o non permesso"}
+                else:
+                    result = _exec_read(s, t, call, step)
+                history.append(Msg(role="tool", tool_call_id=call.id, name=call.name, result=result, meta=call.meta))
+    raise ProviderError(f"interrotto dopo {MAX_ITERATIONS} passaggi senza una risposta finale")
+
+
 def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: Emit):
     provider = registry.get_provider(entry)
     tools = {t.name: t for t in allowed(entry.tool_set, entry.allow_write)}
@@ -150,19 +201,7 @@ def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: 
                 result = {"error": f"Tool '{call.name}' inesistente o non permesso a questo modello"}
                 step("⛔", result["error"], "error")
             elif t.kind == "read":
-                step("🔧", f"{t.name}({_args_label(call.args)})")
-                try:
-                    result = _jsonable(t.fn(s, t.validate(call.args)))
-                    step("📄", f"{t.name}: {_summary(result)}")
-                except (ToolError, ServiceError) as e:
-                    s.rollback()
-                    result = {"error": str(e)}
-                    step("⚠️", f"{t.name}: {e}", "warn")
-                except Exception as e:  # un bug in un tool non deve far cadere la chat
-                    s.rollback()
-                    print(f"[agent] errore in {t.name}: {e!r}", flush=True)
-                    result = {"error": f"Errore interno del tool: {e}"}
-                    step("❌", f"{t.name}: {e}", "error")
+                result = _exec_read(s, t, call, step)
             elif writes >= MAX_WRITES:
                 result = {"error": f"Limite di {MAX_WRITES} modifiche per messaggio raggiunto"}
                 step("⛔", result["error"], "warn")

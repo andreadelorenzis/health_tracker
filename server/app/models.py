@@ -153,6 +153,16 @@ class AgentAction(SQLModel, table=True):
     decided_at: NaiveDatetime | None = None
 
 
+class CoachReport(SQLModel, table=True):
+    """Report settimanale scritto dall'assistente. week_start = lunedì della settimana (data locale ISO)."""
+    id: int | None = Field(default=None, primary_key=True)
+    week_start: str = Field(unique=True, index=True)
+    model_id: str = ""
+    content: str = ""                        # markdown
+    usage: str = ""                          # JSON {"input": n, "output": n}
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 class BestEffort(SQLModel, table=True):
     """Miglior tempo su una distanza dentro una corsa (precalcolato all'ingest)."""
     id: int | None = Field(default=None, primary_key=True)

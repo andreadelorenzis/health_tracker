@@ -8,11 +8,12 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, config, food
+from . import activities, coach, config, food, mcp_server
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -36,12 +37,15 @@ async def lifespan(_app):
     get_engine()
     if food.enabled():
         threading.Thread(target=_warmup_food, daemon=True).start()
-    yield
+    coach.start_scheduler()
+    async with mcp_server.endpoint.lifespan():
+        yield
 
 
 app = FastAPI(title="Health Tracker", lifespan=lifespan)
 app.include_router(food_router)
 app.include_router(agent_router)
+app.include_router(coach.router)
 
 
 @app.exception_handler(ServiceError)
@@ -158,6 +162,10 @@ def update_activity(run_id: int, payload: ActivityPatch, session: Session = Depe
 def delete_activity(run_id: int, session: Session = Depends(get_session)):
     return activities.delete_activity(session, run_id)
 
+
+# server MCP in sola lettura (token MCP_TOKEN); il percorso è esatto, con o senza barra finale
+app.router.routes.append(Route("/mcp", endpoint=mcp_server.endpoint))
+app.router.routes.append(Route("/mcp/", endpoint=mcp_server.endpoint))
 
 # la dashboard statica va montata per ultima, così non oscura /api
 app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")

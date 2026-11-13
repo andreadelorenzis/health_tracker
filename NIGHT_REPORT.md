@@ -8,8 +8,8 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 |---|---|---|
 | 1 | Fix piccoli e modifica dei pasti nella UI | fatto |
 | 2 | Adapter OpenAI-compatibile + Ollama | fatto |
-| 3 | Server MCP in sola lettura | non iniziato |
-| 4 | Report settimanale del coach | non iniziato |
+| 3 | Server MCP in sola lettura | fatto |
+| 4 | Report settimanale del coach | fatto |
 | 5 | Import completo, Sonno, Altri dati | non iniziato |
 | 6 | Dashboard personalizzabile | non iniziato |
 | 7 | Workout tracker | non iniziato |
@@ -24,6 +24,9 @@ Tutte facoltative; sono descritte in `.env.example`.
 |---|---|---|
 | `MIN_ACTIVITY_S` | `60` | Le attività più corte restano nel DB ma non compaiono in liste e statistiche |
 | `DASHBOARD_NO_TOKEN` | `false` | `true`: dalla rete di casa la dashboard non chiede il token |
+| `MCP_TOKEN` | vuoto | Token del server MCP; vuoto = MCP spento |
+| `COACH_MODEL_ID` | vuoto | Modello del report del coach (vuoto = il primo disponibile) |
+| `COACH_AUTO` | `true` | `false`: niente report automatico il lunedì |
 
 ## 1. Fix piccoli e modifica dei pasti
 - **Tab**: ordine Attività · Corse · Pasti · Assistente. La pagina Corse è su `#/runs`; `#/` apre Attività (diventerà la Dashboard al punto 6). Sul telefono il menu scorre in orizzontale.
@@ -43,8 +46,23 @@ Tutte facoltative; sono descritte in `.env.example`.
 - Su Linux Ollama deve ascoltare su tutte le interfacce (`OLLAMA_HOST=0.0.0.0`), altrimenti il container non lo raggiunge.
 - **Da sapere**: un modello così piccolo va bene per domande semplici con i tool specifici. Non gli ho dato né l'SQL né le scritture.
 
+## 3. Server MCP in sola lettura
+- `http://<ip-pc>:8090/mcp`, trasporto Streamable HTTP. Espone gli 11 tool di lettura dell'assistente con gli stessi schemi; i tool di scrittura non esistono per l'MCP (c'è un test).
+- Token dedicato `MCP_TOKEN`. Finché non lo imposti nel `.env`, `/mcp` risponde 503. `DASHBOARD_NO_TOKEN` qui non vale.
+- **Prove su copia del DB**: `initialize`, `tools/list` e `tools/call` con curl; elenco dei tool letto anche con **MCP Inspector** (`npx`, senza installazioni globali). 401 senza token.
+- Come registrarlo in Claude Code, Claude Desktop e LM Studio: README, sezione "Server MCP". Non l'ho registrato io nei tuoi client.
+- Nuova dipendenza: `mcp==2.3.0`.
+
+## 4. Report settimanale del coach
+- Card "Report del coach" in cima alla pagina Assistente: report della settimana conclusa, elenco di quelli passati, pulsante Rigenera.
+- Generazione automatica al primo avvio utile dopo lunedì alle 06:00 (il server ricontrolla ogni ora). Usa solo i tool di lettura e non salva conversazioni.
+- **Prova reale** con Gemini su copia del DB: report della settimana 2–8 novembre generato in 4 secondi, circa 6.500 token. Ha notato da solo che non ci sono corse nella settimana, 8 camminate per 21,6 km e pasti registrati solo in due giorni.
+- Variabili: `COACH_MODEL_ID` (quale modello), `COACH_AUTO=false` per spegnere l'automatismo.
+- **Da sapere**: appena fai il deploy, entro un minuto dall'avvio il server scriverà il report della settimana scorsa (una chiamata a Gemini).
+
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
+- Punti 3 e 4 in un solo commit, per lo stesso motivo (`main.py`, `config.py`).
 
 ## Prove end-to-end
 (aggiornato a fine notte)

@@ -10,6 +10,7 @@ TOKEN = "test-token"
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INGEST_TOKEN", TOKEN)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "COACH_AUTO", False)        # niente thread in background nei test
     db.reset_engine(f"sqlite:///{tmp_path / 'test.db'}")
     from app.main import app
     with TestClient(app) as c:

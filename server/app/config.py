@@ -22,6 +22,12 @@ TIDB_PASSWORD = os.environ.get("TIDB_PASSWORD", "")
 TIDB_PORT = int(os.environ.get("TIDB_PORT", "4000"))
 TIDB_SHARDS = int(os.environ.get("TIDB_SHARDS", "5"))
 
+# --- server MCP in sola lettura su /mcp: token dedicato, diverso da INGEST_TOKEN ---
+MCP_TOKEN = os.environ.get("MCP_TOKEN", "")
+
 # --- assistente IA (sezione "Assistente") ---
 AGENT_MODEL = os.environ.get("AGENT_MODEL", FOOD_LLM_MODEL)       # modello Gemini di default
 AGENT_MODELS_FILE = Path(os.environ.get("AGENT_MODELS_FILE", DATA_DIR / "agent_models.json"))
+# report settimanale del coach: modello (id del registro; vuoto = il primo disponibile) e generazione automatica
+COACH_MODEL_ID = os.environ.get("COACH_MODEL_ID", "")
+COACH_AUTO = os.environ.get("COACH_AUTO", "true").strip().lower() in ("1", "true", "yes", "on")
