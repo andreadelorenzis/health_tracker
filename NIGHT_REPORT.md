@@ -10,7 +10,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 2 | Adapter OpenAI-compatibile + Ollama | fatto |
 | 3 | Server MCP in sola lettura | fatto |
 | 4 | Report settimanale del coach | fatto |
-| 5 | Import completo, Sonno, Altri dati | non iniziato |
+| 5 | Import completo, Sonno, Altri dati | fatto |
 | 6 | Dashboard personalizzabile | non iniziato |
 | 7 | Workout tracker | non iniziato |
 | 8 | HealthSync: sonno e altri dati | non iniziato |
@@ -59,6 +59,23 @@ Tutte facoltative; sono descritte in `.env.example`.
 - **Prova reale** con Gemini su copia del DB: report della settimana 2–8 novembre generato in 4 secondi, circa 6.500 token. Ha notato da solo che non ci sono corse nella settimana, 8 camminate per 21,6 km e pasti registrati solo in due giorni.
 - Variabili: `COACH_MODEL_ID` (quale modello), `COACH_AUTO=false` per spegnere l'automatismo.
 - **Da sapere**: appena fai il deploy, entro un minuto dall'avvio il server scriverà il report della settimana scorsa (una chiamata a Gemini).
+
+## 5. Import completo, Sonno, Altri dati
+- **Import**: l'import dell'export ora prende anche sonno, metriche e righe grezze (`server/app/importers/samsung_data.py`). Stesso comando di prima; si può ripetere senza doppioni.
+- **Prova sull'export reale** (copia del DB): 24 secondi; DB da 16 a 55 MB.
+  - Sonno: 113 sonni, 5.224 fasi.
+  - Metriche: circa 212.000 valori in 24 metriche. Le più grandi: movimento 59.250, frequenza cardiaca 57.803, HRV 38.600 + 38.550, respirazione 14.586, passi ogni 10 minuti 1.501. Le giornaliere (passi, distanza, piani, calorie, tempo attivo) hanno 107 giorni.
+  - Dati grezzi: 37 dataset, circa 16.000 righe (tutti i CSV tranne preferenze, badge, social e gli allenamenti già importati).
+  - File JSON collegati: censiti per dataset nel risultato dell'import; quelli con serie utili (FC, HRV, respirazione, movimento, passi, recupero FC) sono importati come metriche. `sleep_raw_data` (dati grezzi dei sensori, 1 MB) e i dettagli degli allenamenti non sono importati come metriche.
+- **Sezione Sonno** (`#/sleep`): ultima notte, ipnogramma, 30 notti per fase, medie a 7 e 30 notti, regolarità degli orari, elenco con i pisolini.
+- **Sezione Altri dati** (`#/data`): metriche per categoria con grafico e tabella, e i dataset grezzi sfogliabili.
+- **Assistente**: 5 tool nuovi di lettura (`sleep_summary`, `list_sleep`, `list_metrics`, `metric_series`, `list_raw_datasets`), disponibili anche via MCP.
+- **Per vederli in produzione**, dopo il deploy rilancia l'import: `docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_andredelo99_20261107025693`.
+- **Da sapere**:
+  - L'export finisce il 5 novembre: finché HealthSync non sincronizza il sonno (punto 8), le ultime notti mancano e "Media 7 notti" resta vuota.
+  - Un sonno sotto le 3 ore iniziato tra le 9 e le 20 è considerato un pisolino.
+  - Peso: nell'export c'è un solo valore (74 kg, 1 ottobre).
+- **Da verificare a mano**: le pagine Sonno e Altri dati non le ho viste in un browser; ho verificato le API sui dati reali e la sintassi del JS.
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.

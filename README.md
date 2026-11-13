@@ -50,7 +50,7 @@ In alternativa puoi caricarlo via HTTP:
 curl -H "Authorization: Bearer $INGEST_TOKEN" -F file=@export.zip http://localhost:8090/api/import/samsung-export
 ```
 
-L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri allenamenti) e si può ripetere senza creare duplicati. Un'attività che arriva sia dall'export sia dall'app viene unita in una sola, se inizio e fine coincidono entro ±60 s.
+L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri allenamenti) e **tutto il resto dell'export**: sonno con le fasi, frequenza cardiaca, HRV, respirazione, passi, piani, calorie, peso, punteggio energia e ogni altro dataset. Si può ripetere senza creare duplicati. Sul mio export (80 giorni) impiega circa 25 secondi e il database cresce di circa 40 MB. Un'attività che arriva sia dall'export sia dall'app viene unita in una sola, se inizio e fine coincidono entro ±60 s.
 
 ## App Android (HealthSync)
 
@@ -75,6 +75,19 @@ Le sessioni più corte di `MIN_ACTIVITY_S` secondi (default 60: allenamenti avvi
 - **Calendario** (icona in alto a destra): un mese alla volta, con il colore più intenso nei giorni con più allenamento. Toccando un giorno se ne vedono le attività. Il pulsante **Oggi** torna al giorno corrente.
 
 Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuove dall'app HealthSync.
+
+## Sonno
+
+La sezione **Sonno** (`#/sleep`) mostra l'ultima notte registrata (durata, orari, punteggio, fasi con l'ipnogramma), le ultime 30 notti divise per fase, le medie a 7 e 30 notti, la regolarità degli orari e l'elenco di tutti i sonni, pisolini compresi. Una notte è attribuita al giorno del risveglio.
+
+## Altri dati
+
+La sezione **Altri dati** (`#/data`) raccoglie tutto quello che arriva da Samsung Health oltre ad allenamenti e sonno:
+
+- **Metriche**, raggruppate per categoria (cuore, attività, corpo, sonno e recupero): frequenza cardiaca, HRV, FC e HRV nel sonno, passi, distanza, piani, calorie, tempo attivo, peso e composizione corporea, respirazione, punteggio energia, indice AGEs e altre. Ogni metrica ha il suo grafico con il periodo a scelta (7, 30, 90 giorni, 1 anno, tutto) e la tabella dei valori.
+- **Dati grezzi**: le righe originali di tutti i file dell'export, con tutte le colonne, sfogliabili per dataset. Niente viene scartato, tranne preferenze, badge e dati social.
+
+L'assistente legge sonno e metriche con tool dedicati (`sleep_summary`, `metric_series`...) e i dati grezzi con `query_sql`.
 
 ## Pasti
 
@@ -189,6 +202,11 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | POST | `/api/agent/chat`, `/api/agent/confirm` | Chat e conferma delle modifiche, stream NDJSON (token) |
 | GET/DELETE | `/api/agent/conversations[/{id}]` | Conversazioni salvate (token) |
 | GET/POST | `/api/agent/actions`, `/api/agent/actions/{id}/undo` | Registro delle modifiche e annullamento (token) |
+| GET | `/api/sleep`, `/api/sleep/summary`, `/api/sleep/{id}` | Sonni, riepilogo per notte con le medie, dettaglio con le fasi |
+| GET | `/api/metrics`, `/api/metrics/{metrica}?start=&end=&aggregate=&fn=` | Metriche disponibili e serie di una metrica |
+| GET | `/api/raw`, `/api/raw/{dataset}` | Dataset grezzi di Samsung Health e loro righe |
+| POST | `/api/ingest/sleep`, `/api/ingest/metrics` | Sonno e metriche dall'app (token) |
+| GET | `/api/ingest/last-sync-data` | Ultimi sonni e metriche ricevuti da una fonte (token) |
 | GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
 | POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |
 | POST | `/mcp` | Server MCP in sola lettura (token `MCP_TOKEN`) |

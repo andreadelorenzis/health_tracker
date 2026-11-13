@@ -21,6 +21,7 @@ def get_engine():
             cur.close()
 
         from . import models  # noqa: F401  (registra le tabelle)
+        from .healthdata import models as _health_models  # noqa: F401
         new_catalog = not inspect(_engine).has_table("catalogitem")
         SQLModel.metadata.create_all(_engine)
         _add_missing_columns(_engine)

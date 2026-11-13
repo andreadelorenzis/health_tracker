@@ -216,6 +216,9 @@ def import_export(session: Session, path: Path) -> dict:
         _, status = upsert_run(session, r)
         counts[status] += 1
     session.commit()
+    # tutto il resto dell'export: sonno, metriche di salute e righe grezze
+    from .samsung_data import import_health_data
+    counts["health_data"] = import_health_data(session, ExportReader(path))
     return counts
 
 
@@ -236,7 +239,12 @@ def main(argv=None):
                   f"hr={len(r.hr)} speed={len(r.speed)} gps={len(r.route)}")
         return
     with Session(get_engine()) as s:
-        print(import_export(s, args.path))
+        result = import_export(s, args.path)
+    data = result.pop("health_data", {})
+    print("Attività:", result)
+    print("Sonno:", data.get("sleep"))
+    print("Metriche (righe):", data.get("metrics"))
+    print("Dataset grezzi (righe):", data.get("raw"))
 
 
 if __name__ == "__main__":

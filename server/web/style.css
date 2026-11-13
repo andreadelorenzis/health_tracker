@@ -8,6 +8,7 @@
   --accent-soft: #fff0e6;
   --grid: rgba(0, 0, 0, 0.06);
   --z1: #9bb7d4; --z2: #5fa8a0; --z3: #e3b23c; --z4: #e8590c; --z5: #c92a2a;
+  --deep: #3d5a99;
   --radius: 14px;
   color-scheme: light;
 }
@@ -233,6 +234,23 @@ details.card[open] > summary { margin-bottom: 12px; }
 .cal-cell.lv3, .cal-cell.lv4 { color: #fff; }
 .cal-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 0.75rem; margin-top: 10px; }
 .cal-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid var(--border); }
+
+/* ---------- sonno ---------- */
+.hypno { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
+.hypno-rows { display: grid; grid-template-rows: repeat(4, 1fr); font-size: 0.72rem; color: var(--muted); height: 132px; align-items: center; }
+.hypno-plot { position: relative; flex: 1; height: 132px; border-radius: 8px; background:
+  repeating-linear-gradient(to bottom, transparent 0, transparent calc(25% - 1px), var(--border) calc(25% - 1px), var(--border) 25%); }
+.hypno-plot i { position: absolute; height: 25%; border-radius: 3px; min-width: 1px; }
+.hypno-axis { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin: 4px 0 10px 62px; }
+.stage-legend .chip { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.stage-legend .chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+tr.selected td { background: var(--accent-soft); }
+tr[data-sleep], tr[data-ds] { cursor: pointer; }
+
+/* ---------- altri dati ---------- */
+.data-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.raw-link { display: flex; flex-direction: column; gap: 4px; }
+.raw-table td, .raw-table th { white-space: nowrap; font-size: 0.8rem; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- report del coach ---------- */
 .coach-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }

@@ -39,6 +39,14 @@ TABLE_NOTES = {
     "mealitem": "Voci di un pasto. kind: food|supplement. amount+unit come detto dall'utente, amount_g grammi "
                 "usati nei calcoli. base_*_100g valori per 100 g; calories/protein/carbs/fat/fiber valori finali.",
     "catalogitem": "Catalogo personale (integratori e alimenti abituali), valori per 100 g.",
+    "sleepsession": "Un sonno (notte o pisolino, is_nap). duration_min = minuti dormiti; awake/light/deep/rem_min "
+                    "minuti per fase; score 0-100; efficiency in %. La notte si attribuisce al giorno di end_time.",
+    "sleepstage": "Fasi di un sonno (stage: awake|light|deep|rem), con inizio e fine.",
+    "metric": "Metriche di salute: una riga per valore (metric, ts, value). Nomi e unità: tool list_metrics. "
+              "Per le metriche giornaliere (steps, floors, active_calories, energy_score...) ts è la mezzanotte del "
+              "giorno LOCALE: usa date(ts) senza offset. heart_rate e movement hanno moltissime righe: aggrega.",
+    "rawrecord": "Righe originali dei dataset di Samsung Health: dataset, start_time, data (JSON: usa "
+                 "json_extract(data, '$.colonna')). Elenco dei dataset: tool list_raw_datasets.",
 }
 
 

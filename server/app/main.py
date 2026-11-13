@@ -19,6 +19,7 @@ from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
 from .errors import ServiceError
 from .food.routes import router as food_router
+from .healthdata.routes import router as health_router
 from .ingest import IngestIn, ingest
 from .models import Run, RunSource
 from .timeutil import iso
@@ -46,6 +47,7 @@ app = FastAPI(title="Health Tracker", lifespan=lifespan)
 app.include_router(food_router)
 app.include_router(agent_router)
 app.include_router(coach.router)
+app.include_router(health_router)
 
 
 @app.exception_handler(ServiceError)
