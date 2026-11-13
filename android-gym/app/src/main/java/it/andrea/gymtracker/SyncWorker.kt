@@ -36,6 +36,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         try {
             val res = sync(store, api)
             prefs.setStatus(res)
+            PhoneWearService.pushTemplates(applicationContext, store)   // workout aggiornati anche sull'orologio
             Result.success()
         } catch (e: ApiException) {
             prefs.setStatus(if (e.code == 401) "Token non valido" else "Errore server: ${e.message}")

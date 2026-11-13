@@ -30,6 +30,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // logica condivisa con l'app dell'orologio (piano della sessione, archivio locale, client HTTP)
+    sourceSets["main"].java.srcDir("../shared/kotlin")
 }
 
 dependencies {
@@ -41,6 +43,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // scambio di workout e sessioni con l'app dell'orologio
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

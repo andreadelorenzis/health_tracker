@@ -106,6 +106,14 @@ Nella cartella `android-gym/` c'è un'app separata da HealthSync per allenarsi a
 
 I workout si creano e si modificano nella dashboard (o con l'assistente); l'app li scarica e basta.
 
+### App per l'orologio (Galaxy Watch, Wear OS)
+Il modulo `android-gym/wear` è la modalità workout al polso: serie corrente con obiettivo, ripetizioni e kg con +/−, ✓ per completare, Salta, +1 serie, recupero con vibrazione, elenco degli esercizi, frequenza cardiaca dal sensore dell'orologio registrata per ogni serie.
+
+- **Offline**: l'allenamento resta sull'orologio. Quando finisci lo manda all'app del telefono (Wearable Data Layer), che lo invia al server. Se il telefono non è collegato, riprova alla prossima apertura.
+- **Workout**: arrivano dal telefono a ogni sincronizzazione dell'app Palestra e all'apertura dell'app sull'orologio.
+- **Voce** (🎤): i comandi base funzionano anche offline, interpretati sull'orologio: "fatto", "salta", "dieci ripetizioni", "ottanta chili", "8 per 60", "aggiungi una serie", "salta il recupero". Le altre frasi vanno all'assistente del server passando dal telefono, solo quando il server è raggiungibile; eventuali modifiche restano da confermare nella dashboard.
+- **Installazione**: le due app devono avere lo stesso nome di pacchetto e la stessa firma (è già così con la build debug). Sull'orologio attiva Opzioni sviluppatore → Debug ADB e Debug via Wi-Fi, poi dal PC: `adb connect <ip-orologio>:<porta>` e `adb -s <ip-orologio>:<porta> install android-gym/wear/build/outputs/apk/debug/wear-debug.apk`.
+
 ## Sonno
 
 La sezione **Sonno** (`#/sleep`) mostra l'ultima notte registrata (durata, orari, punteggio, fasi con l'ipnogramma), le ultime 30 notti divise per fase, le medie a 7 e 30 notti, la regolarità degli orari e l'elenco di tutti i sonni, pisolini compresi. Una notte è attribuita al giorno del risveglio.

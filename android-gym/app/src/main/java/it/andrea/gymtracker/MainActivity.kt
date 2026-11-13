@@ -141,7 +141,7 @@ private fun Home(store: Store, open: (Screen) -> Unit) {
                     busy = true
                     scope.launch {
                         val msg = withContext(Dispatchers.IO) {
-                            runCatching { SyncWorker.sync(store, Api(prefs.serverUrl, prefs.token)) }
+                            runCatching { SyncWorker.sync(store, Api(prefs.serverUrl, prefs.token)).also { PhoneWearService.pushTemplates(ctx, store) } }
                                 .getOrElse { "Non sincronizzato: ${it.message}" }
                         }
                         prefs.setStatus(msg); status = msg; busy = false; refresh++

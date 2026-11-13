@@ -15,7 +15,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 7 | Workout tracker | fatto |
 | 8 | HealthSync: sonno e altri dati | fatto |
 | 9 | App Android Palestra | fatto |
-| 10 | App Wear OS | non iniziato |
+| 10 | App Wear OS | fatto |
 
 ## Variabili nuove per il `.env`
 Tutte facoltative; sono descritte in `.env.example`.
@@ -122,6 +122,18 @@ Tutte facoltative; sono descritte in `.env.example`.
 - **Verifiche**: `assembleDebug` riuscito; 6 unit test sulla logica (pianificazione, ordine dei superset, serie aggiunte, documento per il server).
 - **Non fatto**: misure e foto dall'app (si fanno dalla dashboard); modifica dei workout dall'app.
 - **Da verificare sul telefono**: tutto il flusso. In particolare: prima sincronizzazione a casa, allenamento con il Wi-Fi spento, invio al ritorno a casa e comparsa nella dashboard.
+
+## 10. App Wear OS
+- Modulo `android-gym/wear` (stesso pacchetto e stessa firma dell'app del telefono, come richiede il Wearable Data Layer). La logica della sessione è condivisa: `android-gym/shared/kotlin` (piano, archivio locale, comandi vocali, collegamento).
+- **Al polso**: serie corrente, +/− ripetizioni e kg, ✓ completa, Salta, +1 serie, recupero con vibrazione, elenco esercizi toccabile, Termina. FC dal sensore dell'orologio (`TYPE_HEART_RATE`, permesso sensori), con media e massima salvate in ogni serie.
+- **Offline e sincronizzazione**: sessione salvata sull'orologio; a fine allenamento va al telefono (`/gym/session`), che la salva, risponde con una conferma e la invia al server. Se il telefono non c'è, l'orologio riprova a ogni apertura. I workout arrivano dal telefono (`/gym/templates`) a ogni sincronizzazione e all'apertura dell'app.
+- **Voce**: riconoscimento vocale di sistema in italiano. Comandi base interpretati sull'orologio (`Voice.kt`, 4 unit test: numeri in lettere, "e mezzo", "8 per 60"...). Il resto va all'assistente via telefono (`PhoneWearService`), che risponde con il testo; le modifiche restano da confermare in dashboard.
+- **Verifiche**: `:wear:assembleDebug` riuscito; app del telefono ricompilata con il servizio per l'orologio; 10 unit test verdi in tutto.
+- **Scelte e limiti**:
+  - FC con il sensore di sistema invece di Health Services: nessuna dipendenza nuova; Health Services darebbe una registrazione più precisa in sessione.
+  - La corona non è collegata ai valori (si usano i pulsanti +/−).
+  - L'assistente dall'orologio non sa della sessione in corso sull'orologio (il server conosce solo quelle salvate sul server).
+- **Da verificare sull'orologio**: installazione via ADB, permesso dei sensori, arrivo dei workout dal telefono, invio della sessione, riconoscimento vocale in italiano (dipende da cosa c'è sul Galaxy Watch).
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
