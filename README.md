@@ -126,7 +126,21 @@ Senza configurazione c'è solo Gemini, con `GEMINI_API_KEY` e il modello `AGENT_
 - `tool_set: "simple"`: niente SQL, solo i tool specifici. Serve ai modelli piccoli.
 - `options`: parametri del provider, per esempio `{"temperature": 0.2}`.
 
-Per aggiungere un provider, per esempio un adapter OpenAI-compatibile per Ollama, LM Studio o DeepSeek, servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
+#### Modelli locali e altri provider
+Il provider `openai_compat` parla con qualsiasi server compatibile con le API di OpenAI: Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter. Cambiano solo `base_url` e la chiave, che per i server locali non serve.
+
+```json
+{"id": "qwen", "label": "Qwen3 1.7b (Ollama)", "provider": "openai_compat", "model": "qwen3:1.7b",
+ "base_url": "http://host.docker.internal:11434/v1", "allow_write": false, "tool_set": "simple",
+ "options": {"timeout": 300}}
+```
+
+- **Ollama**: `ollama pull qwen3:1.7b` (1,4 GB). Dal container l'host si raggiunge come `host.docker.internal`. Su Linux Ollama deve ascoltare su tutte le interfacce: imposta `OLLAMA_HOST=0.0.0.0` nel suo servizio.
+- **Provider online** (DeepSeek, OpenAI, OpenRouter): metti il loro `base_url` (per esempio `https://api.deepseek.com/v1`) e `"api_key_env": "DEEPSEEK_API_KEY"`, con la chiave nel file `.env`.
+- Ai modelli piccoli conviene dare `tool_set: "simple"` e `allow_write: false`: rispondono bene alle domande semplici, ma sbagliano facilmente SQL e modifiche.
+- In `options` vanno i parametri della richiesta (`temperature`...) e `timeout` in secondi (default 120): su CPU la prima risposta può superare il minuto.
+
+Per un provider con un'API diversa servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
 
 ## API
 

@@ -7,7 +7,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | # | Punto | Stato |
 |---|---|---|
 | 1 | Fix piccoli e modifica dei pasti nella UI | fatto |
-| 2 | Adapter OpenAI-compatibile + Ollama | non iniziato |
+| 2 | Adapter OpenAI-compatibile + Ollama | fatto |
 | 3 | Server MCP in sola lettura | non iniziato |
 | 4 | Report settimanale del coach | non iniziato |
 | 5 | Import completo, Sonno, Altri dati | non iniziato |
@@ -34,6 +34,14 @@ Tutte facoltative; sono descritte in `.env.example`.
 - **Frontend**: il router ora è una tabella di sezioni (`registerView`) e l'avvio è in `server/web/main.js`; le sezioni nuove avranno un file ciascuna.
 - Come provarlo: pagina Attività (casella "brevi"), pagina Pasti (matita su un pasto).
 - **Da verificare a mano**: l'editor dei pasti e il menu su telefono li ho controllati solo con i test delle API e il controllo di sintassi del JS, non in un browser.
+
+## 2. Adapter OpenAI-compatibile + Ollama
+- Nuovo provider `openai_compat` (`server/app/agent/providers/openai_compat.py`): un solo adattatore per Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter. La chiave è facoltativa.
+- Scaricato `qwen3:1.7b` (1,4 GB). Nessun altro modello.
+- **Prova reale** su copia del DB, con `tool_set: "simple"` e sola lettura: alla domanda "Quante corse ho fatto questa settimana e quanti km in totale?" ha chiamato `running_summary` e ha risposto 0 corse e 0 km, che è il dato giusto. Tempo: 72 secondi sulla CPU di questo PC, quasi tutto per la prima risposta (caricamento del modello).
+- Per usarlo crea `data/agent_models.json` (esempio completo nel README, sezione Assistente → Modelli locali). Dal container Ollama si raggiunge su `http://host.docker.internal:11434/v1`: ho aggiunto `extra_hosts` a `docker-compose.yml`, quindi serve `docker compose up -d` per applicarlo.
+- Su Linux Ollama deve ascoltare su tutte le interfacce (`OLLAMA_HOST=0.0.0.0`), altrimenti il container non lo raggiunge.
+- **Da sapere**: un modello così piccolo va bene per domande semplici con i tool specifici. Non gli ho dato né l'SQL né le scritture.
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.

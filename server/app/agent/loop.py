@@ -143,7 +143,10 @@ def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: 
         for call in turn.tool_calls:
             t = tools.get(call.name)
             result = None
-            if t is None:
+            if call.meta.get("args_error"):
+                result = {"error": call.meta["args_error"]}
+                step("⚠️", f"{call.name}: {result['error']}", "warn")
+            elif t is None:
                 result = {"error": f"Tool '{call.name}' inesistente o non permesso a questo modello"}
                 step("⛔", result["error"], "error")
             elif t.kind == "read":

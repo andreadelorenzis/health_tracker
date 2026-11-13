@@ -8,3 +8,6 @@ services:
     volumes:
       - ./data:/data
     env_file: .env
+    # per raggiungere dal container i modelli locali sull'host (es. Ollama su http://host.docker.internal:11434)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

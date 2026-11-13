@@ -99,6 +99,13 @@ def test_invalid_args_and_unknown_tool_go_back_to_model(client, agent):
     assert ev[-1]["type"] == "done"
 
 
+def test_broken_arguments_from_provider_go_back_to_model(client, agent):
+    bad = ToolCall(id="a", name="list_activities", args={}, meta={"args_error": "Argomenti non in JSON valido: {"})
+    p = agent(Turn(tool_calls=[bad]), Turn(text="riprovo"))
+    chat(client, "dammi le corse")
+    assert "JSON valido" in p.calls[1]["messages"][-1].result["error"]
+
+
 def test_small_model_gets_no_sql_and_no_writes(client, agent):
     p = agent(call("query_sql", sql="SELECT 1"), Turn(text="ok"))
     chat(client, "ciao", model_id="small")

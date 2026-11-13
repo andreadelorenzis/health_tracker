@@ -9,7 +9,7 @@ Le chiavi non vanno mai nel JSON: ogni voce indica il NOME della variabile d'amb
 - provider: chiave di PROVIDERS qui sotto
 - tool_set: "full" (anche query_sql) | "simple" (solo i tool specifici, per modelli piccoli)
 - allow_write: false toglie del tutto i tool di scrittura
-- base_url: per i provider che lo usano (es. un futuro openai_compat per Ollama)
+- base_url: obbligatorio per "openai_compat" (Ollama, LM Studio, DeepSeek, OpenAI...); lì la chiave è facoltativa
 """
 import json
 import os
@@ -25,8 +25,13 @@ def _gemini(entry: "ModelEntry", api_key: str):
     return GeminiProvider(model=entry.model, api_key=api_key, **entry.options)
 
 
+def _openai_compat(entry: "ModelEntry", api_key: str):
+    from .providers.openai_compat import OpenAICompatProvider
+    return OpenAICompatProvider(model=entry.model, base_url=entry.base_url, api_key=api_key, **entry.options)
+
+
 # provider -> factory(entry, api_key). Per aggiungerne uno: un modulo in providers/ e una riga qui.
-PROVIDERS: dict[str, Callable] = {"gemini": _gemini}
+PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat}
 
 
 @dataclass
@@ -51,6 +56,8 @@ class ModelEntry:
         """Perché il modello non è utilizzabile, oppure None."""
         if self.provider not in PROVIDERS:
             return f"provider '{self.provider}' non supportato"
+        if self.provider == "openai_compat" and not self.base_url:
+            return "manca base_url (es. http://host.docker.internal:11434/v1)"
         if self.api_key_env and not self.api_key():
             return f"manca {self.api_key_env} nel file .env"
         if self.provider == "gemini" and not self.api_key():
