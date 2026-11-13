@@ -29,7 +29,9 @@ async function viewDataOverview() {
     <a class="card raw-link" href="#/data/raw">
       <b>${datasets.length} dataset di Samsung Health</b>
       <span class="muted">${rawRows.toLocaleString("it-IT")} righe conservate così come sono, con tutte le colonne →</span>
-    </a>`;
+    </a>
+    <div class="card section" id="backups"><p class="muted">Caricamento…</p></div>`;
+  mountBackups(document.getElementById("backups"));
 }
 
 async function viewMetric(metric) {

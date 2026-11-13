@@ -69,6 +69,17 @@ La home (`#/`) è una dashboard di card con i dati principali: km della settiman
 
 Con **Modifica** si aggiungono card dal catalogo, si tolgono, si riordinano (trascinandole o con le frecce), si rinominano, si cambia la larghezza e, per la card "Metrica a scelta", la metrica e il periodo. **Ripristina predefinita** torna al layout iniziale. Il layout è salvato sul server, quindi telefono e PC vedono la stessa dashboard. Le card di dati non ancora presenti (per esempio il sonno prima del primo import) non compaiono.
 
+## Carico e recupero
+
+La pagina `#/load` (dalla card "Prontezza e carico" della dashboard) stima ogni giorno:
+
+- **Carico**: minuti × intensità di ogni allenamento (metodo sRPE). L'intensità è la fatica percepita della sessione di palestra se c'è, altrimenti viene dalla FC media rispetto a `HR_MAX`, altrimenti da un valore tipico per il tipo di attività (le camminate automatiche valgono poco).
+- **Rapporto acuto/cronico**: carico degli ultimi 7 giorni diviso la media settimanale delle ultime 4 settimane. Tra 0,8 e 1,3 il carico è in linea con le settimane precedenti; sopra 1,5 il rischio di sovraccarico cresce; sotto 0,8 è una fase di scarico.
+- **Prontezza** (0-100): HRV e FC nel sonno della notte rispetto alla tua media dei 30 giorni prima, più la durata del sonno rispetto a 7 ore e mezza.
+- **Avvisi**: carico molto sopra la media, prontezza bassa per più giorni, HRV sotto la media per più notti.
+
+Sono stime semplici, non dati medici. L'assistente le legge con il tool `training_load` e il report del coach le usa.
+
 ## Attività
 
 La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** (`#/runs`) mostra solo le corse, e solo le corse contano per i record personali.
@@ -139,6 +150,7 @@ La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a part
 
 Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD`. Senza queste variabili la sezione mostra lo storico, ma non analizza nuovi pasti.
 
+- **Obiettivi**: calorie, proteine (in grammi o in g per kg di peso, calcolati sull'ultimo peso registrato), carboidrati, grassi e fibre. In Pasti e nella dashboard ci sono le barre di avanzamento di oggi; un avviso segnala i giorni di palestra con meno dell'80% delle proteine. L'assistente li legge e li può impostare (con conferma).
 - **Modifica**: nello storico ogni pasto ha la matita ✏️ per cambiare data, ora, tipo e quantità, togliere voci o aggiungerne altre con una frase.
 - **Token**: al primo inserimento la dashboard chiede `INGEST_TOKEN` e lo ricorda nel browser. Con `DASHBOARD_NO_TOKEN=true` nel file `.env`, dalla rete di casa la dashboard non lo chiede più; l'app HealthSync e l'import lo usano sempre. È una comodità per la LAN, non una protezione verso Internet: dietro Docker il server può vedere tutte le richieste come interne.
 - **Voce**: su `localhost` usa la dettatura del browser. Dal telefono in HTTP apre il registratore e trascrive l'audio con Gemini, perché Chrome blocca il microfono sulle pagine non HTTPS.
@@ -198,6 +210,12 @@ Ogni settimana l'assistente scrive un report della settimana conclusa (corsa, al
 
 Il server non è sempre acceso, quindi non c'è un orario fisso: il report viene scritto al primo avvio utile dopo lunedì alle 06:00, e poi il server ricontrolla ogni ora. `COACH_MODEL_ID` sceglie il modello; `COACH_AUTO=false` spegne la generazione automatica.
 
+## Backup del database
+
+Ogni notte, dopo le 03:00 (o al primo avvio utile se il PC era spento), il server copia il database in `data/backups/` con la backup API di SQLite, quindi la copia è consistente anche mentre il server scrive. Si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane. In fondo alla pagina **Altri dati** ci sono l'elenco, **Backup adesso** e **Ripristina**: prima di ripristinare il server fa un backup dello stato attuale, così si può tornare indietro.
+
+`data/backups/` sta sullo stesso disco del database: per una protezione vera copiala ogni tanto altrove, oppure punta `BACKUP_DIR` a un altro disco montato nel container.
+
 ## Server MCP
 
 Il server espone su `http://<ip-pc>:8090/mcp` un server [MCP](https://modelcontextprotocol.io) **in sola lettura**: gli stessi tool di lettura dell'assistente (attività, riepiloghi, record, pasti, catalogo, `query_sql`...), utilizzabili da client esterni come Claude Code, Claude Desktop o LM Studio. Non c'è nessun tool di scrittura.
@@ -254,6 +272,9 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | GET | `/api/gym/progress` | Volume, muscoli, record |
 | GET/POST/DELETE | `/api/gym/measurements` | Misure corporee |
 | GET/POST/DELETE | `/api/gym/media`, `/api/gym/media/{id}/file` | Foto e video di progresso (sempre con token) |
+| GET | `/api/load?days=` | Carico, rapporto acuto/cronico, prontezza e avvisi |
+| GET/PUT | `/api/food/goals` | Obiettivi nutrizionali e avanzamento (token per PUT) |
+| GET/POST | `/api/backups`, `/api/backups/{nome}/restore` | Backup del database (token) |
 | GET/PUT/DELETE | `/api/dashboard` | Layout della dashboard (token per PUT/DELETE) |
 | GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
 | POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |

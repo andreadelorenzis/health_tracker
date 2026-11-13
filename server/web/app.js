@@ -1214,6 +1214,7 @@ async function viewFood() {
       ${kpi("Grassi", n0(today.fat), "g")}
       ${kpi("Fibre", n0(today.fiber), "g")}
     </div>
+    <div class="card" id="goals-card"><p class="muted">Caricamento…</p></div>
     ${today.supplements.length ? `<div class="card"><h2>Integratori di oggi</h2><div class="chips">
       ${today.supplements.map((s) => `<span class="chip">${esc(s.name)} ${qty(s.amount, s.unit)}</span>`).join("")}</div></div>` : ""}
     <div class="card section">
@@ -1233,6 +1234,7 @@ async function viewFood() {
   });
 
   mealsById = new Map(list.meals.map((m) => [m.id, m]));
+  mountGoals(document.getElementById("goals-card")).catch(() => {});
   bindMealButtons($view);
 
   const $cat = document.getElementById("catalog");

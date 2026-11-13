@@ -172,6 +172,7 @@ registerDashCard("assistant", {
 const DASH_DEFAULT = [
   { id: "d1", type: "run_week" }, { id: "d2", type: "active_week" }, { id: "d3", type: "sleep_last" }, { id: "d4", type: "food_today" },
   { id: "d5", type: "metric", opts: { metric: "steps", days: 14 } }, { id: "d6", type: "metric", opts: { metric: "sleeping_hr", days: 30 } },
+  { id: "d13", type: "readiness" }, { id: "d14", type: "nutrition_goals" },
   { id: "d7", type: "last_activity" }, { id: "d8", type: "protein_week" },
   { id: "d9", type: "coach" }, { id: "d10", type: "volume" }, { id: "d11", type: "records" }, { id: "d12", type: "assistant" },
 ];

@@ -2,10 +2,10 @@
 
 Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono stati toccati: le prove girano su una copia del DB.
 
-**In breve**: tutti e 10 i punti sono fatti e committati. Server: 88 test verdi (erano 51). App Android: HealthSync, app Palestra e app per l'orologio compilano; 10 unit test verdi. Tutte le pagine della dashboard sono state caricate con i dati reali in un browser simulato, senza errori. Quello che resta da verificare a mano è soprattutto su telefono e orologio (sezione "Da fare al mattino").
+**In breve**: tutti e 10 i punti sono fatti e committati. Server: 94 test verdi (erano 51). App Android: HealthSync, app Palestra e app per l'orologio compilano; 10 unit test verdi. Tutte le pagine della dashboard sono state caricate con i dati reali in un browser simulato, senza errori. Quello che resta da verificare a mano è soprattutto su telefono e orologio (sezione "Da fare al mattino").
 
 ## Da fare al mattino
-1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (16 commit), poi `git checkout main && git merge night/2026-11-13`.
+1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (18 commit), poi `git checkout main && git merge night/2026-11-13`.
 2. **`.env`**: aggiungi almeno `MCP_TOKEN` se vuoi l'MCP; le altre variabili sono facoltative (tabella sotto).
 3. **Deploy**: `docker compose up -d --build`. Applica anche `extra_hosts` per Ollama. Entro un minuto il server scrive il report del coach della settimana scorsa (una chiamata a Gemini).
 4. **Reimporta l'export** per avere sonno e metriche: `docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_andredelo99_20261107025693` (circa 25 s).
@@ -37,6 +37,8 @@ Tutte facoltative; sono descritte in `.env.example`.
 | `MCP_TOKEN` | vuoto | Token del server MCP; vuoto = MCP spento |
 | `COACH_MODEL_ID` | vuoto | Modello del report del coach (vuoto = il primo disponibile) |
 | `COACH_AUTO` | `true` | `false`: niente report automatico il lunedì |
+| `BACKUP_AUTO` | `true` | `false`: niente backup notturno del database |
+| `BACKUP_DIR` | vuoto | Cartella dei backup (vuoto = `data/backups/`) |
 
 ## 1. Fix piccoli e modifica dei pasti
 - **Tab**: ordine Attività · Corse · Pasti · Assistente. La pagina Corse è su `#/runs`; `#/` apre Attività (diventerà la Dashboard al punto 6). Sul telefono il menu scorre in orizzontale.
@@ -144,6 +146,24 @@ Tutte facoltative; sono descritte in `.env.example`.
   - La corona non è collegata ai valori (si usano i pulsanti +/−).
   - L'assistente dall'orologio non sa della sessione in corso sull'orologio (il server conosce solo quelle salvate sul server).
 - **Da verificare sull'orologio**: installazione via ADB, permesso dei sensori, arrivo dei workout dal telefono, invio della sessione, riconoscimento vocale in italiano (dipende da cosa c'è sul Galaxy Watch).
+
+## Aggiunte dopo i 10 punti (richieste alle 04:20)
+
+### Carico e recupero
+- `server/app/insights.py`: carico giornaliero (minuti × intensità), rapporto acuto/cronico con le zone (basso / ottimale / attenzione / rischio), prontezza 0-100 da HRV e FC nel sonno rispetto alla media dei 30 giorni e dal sonno, avvisi.
+- Pagina `#/load` con i grafici (fascia verde 0,8-1,3) e card "Prontezza e carico" nella dashboard predefinita. Tool `training_load` per l'assistente; il report del coach lo usa.
+- **Sui dati reali**: 13/11 rapporto 0,66 ("carico basso": l'export finisce il 5/11), prontezza 72 il 5/11 con HRV sopra la media; valori molto bassi nelle notti con 2-3 ore di sonno.
+
+### Obiettivi nutrizionali
+- Calorie, proteine in grammi o in g/kg (sul peso più recente, dalle misure o da Samsung), carboidrati, grassi, fibre. Barre di avanzamento in Pasti e nella dashboard, avviso sulle proteine sotto l'80% nei giorni di palestra (sessioni o allenamenti di forza).
+- Tool `nutrition_goals` (lettura) e `set_nutrition_goals` (scrittura con conferma e annullamento).
+
+### Backup del database
+- `server/app/backup.py`: ogni notte dopo le 03:00 (o al primo avvio utile) una copia consistente in `data/backups/`; rotazione 7 giornalieri + 4 settimanali; backup manuale e ripristino (con copia di sicurezza prima) in fondo alla pagina Altri dati.
+- **Da sapere**: i backup stanno sullo stesso disco del DB. Per una protezione vera copiali altrove o usa `BACKUP_DIR` su un altro disco.
+
+### Verifiche
+- 94 test del server verdi (6 nuovi), lint di tutto il JavaScript pulito, smoke test della dashboard superato con le pagine nuove.
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
