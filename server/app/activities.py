@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func
+from sqlalchemy import func, true
 from sqlmodel import Session, select
 
 from . import analysis, config
@@ -18,6 +18,15 @@ ExerciseType = Literal["running", "treadmill", "walking", "hiking", "cycling", "
                        "strength", "yoga", "elliptical", "other"]
 
 IS_RUN = Run.exercise_type.in_(RUN_TYPES)
+
+
+def visible(include_short: bool = False):
+    """Condizione SQL: esclude le sessioni più corte di MIN_ACTIVITY_S (avviate e annullate)."""
+    if include_short or config.MIN_ACTIVITY_S <= 0:
+        return true()
+    seconds = func.coalesce(Run.duration_s,
+                            (func.julianday(Run.end_time) - func.julianday(Run.start_time)) * 86400)
+    return seconds >= config.MIN_ACTIVITY_S
 
 
 def pace(distance_m, duration_s):
@@ -47,8 +56,8 @@ def get_run(session: Session, run_id: int) -> Run:
 # ---------- lettura ----------
 
 def list_runs(session: Session, start: date | None = None, end: date | None = None,
-              limit: int = 100, offset: int = 0) -> dict:
-    q = select(Run).where(IS_RUN).order_by(Run.start_time.desc())
+              limit: int = 100, offset: int = 0, include_short: bool = False) -> dict:
+    q = select(Run).where(IS_RUN, visible(include_short)).order_by(Run.start_time.desc())
     if start:
         q = q.where(Run.start_time >= datetime.combine(start, datetime.min.time()))
     if end:
@@ -103,7 +112,7 @@ def _bucket(d: date, period: str) -> date:
 
 def stats_summary(session: Session, period: str = "week", count: int = 12) -> dict:
     """Totali per periodo (ultimi `count` periodi, inclusi quelli vuoti) + totali correnti. Solo corse."""
-    runs = session.exec(select(Run).where(IS_RUN)).all()
+    runs = session.exec(select(Run).where(IS_RUN, visible())).all()
     agg = defaultdict(lambda: {"distance_m": 0.0, "duration_s": 0.0, "runs": 0})
     for r in runs:
         b = agg[_bucket(local(r.start_time).date(), period)]
@@ -144,13 +153,13 @@ def stats_records(session: Session) -> dict:
     records = []
     for d in analysis.BEST_EFFORT_DISTANCES:
         best = session.exec(select(BestEffort, Run).join(Run, Run.id == BestEffort.run_id)
-                            .where(BestEffort.distance_m == d, IS_RUN)
+                            .where(BestEffort.distance_m == d, IS_RUN, visible())
                             .order_by(BestEffort.estimated, BestEffort.time_s)).first()
         if best:
             e, r = best
             records.append({"distance_m": d, "time_s": e.time_s, "estimated": e.estimated,
                             "run_id": r.id, "date": local(r.start_time).date().isoformat()})
-    longest = session.exec(select(Run).where(IS_RUN).order_by(Run.distance_m.desc())).first()
+    longest = session.exec(select(Run).where(IS_RUN, visible()).order_by(Run.distance_m.desc())).first()
     return {
         "best_efforts": records,
         "longest_run": run_summary(longest) if longest else None,
@@ -158,16 +167,16 @@ def stats_records(session: Session) -> dict:
 
 
 def stats_trend(session: Session) -> list[dict]:
-    runs = session.exec(select(Run).where(IS_RUN).order_by(Run.start_time)).all()
+    runs = session.exec(select(Run).where(IS_RUN, visible()).order_by(Run.start_time)).all()
     return [{"id": r.id, "date": local(r.start_time).date().isoformat(),
              "distance_m": r.distance_m, "pace_s_per_km": pace(r.distance_m, r.duration_s),
              "avg_hr": r.avg_hr} for r in runs]
 
 
 def list_activities(session: Session, start: date | None = None, end: date | None = None,
-                    type: str | None = None, limit: int | None = None) -> list[dict]:
+                    type: str | None = None, limit: int | None = None, include_short: bool = False) -> list[dict]:
     """Attività nell'intervallo di date locali [start, end], le più recenti prima."""
-    q = select(Run).order_by(Run.start_time.desc())
+    q = select(Run).where(visible(include_short)).order_by(Run.start_time.desc())
     if start:
         q = q.where(Run.start_time >= to_utc_naive(datetime.combine(start, datetime.min.time())))
     if end:
@@ -179,8 +188,9 @@ def list_activities(session: Session, start: date | None = None, end: date | Non
     return [run_summary(r) for r in session.exec(q).all()]
 
 
-def activity_types(session: Session) -> dict:
-    rows = session.exec(select(Run.exercise_type, func.count()).group_by(Run.exercise_type)
+def activity_types(session: Session, include_short: bool = False) -> dict:
+    rows = session.exec(select(Run.exercise_type, func.count()).where(visible(include_short))
+                        .group_by(Run.exercise_type)
                         .order_by(func.count().desc())).all()
     first = session.exec(select(func.min(Run.start_time))).first()
     return {"types": [{"type": t, "count": n} for t, n in rows], "first": iso(first)}

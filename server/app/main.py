@@ -15,7 +15,7 @@ from sqlmodel import Session, select
 from . import activities, config, food
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
-from .deps import require_token
+from .deps import require_dashboard, require_token, token_required
 from .errors import ServiceError
 from .food.routes import router as food_router
 from .ingest import IngestIn, ingest
@@ -82,17 +82,18 @@ def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
 # ---------- dashboard ----------
 
 @app.get("/api/config")
-def get_config():
-    return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled()}
+def get_config(request: Request):
+    return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled(),
+            "token_required": token_required(request), "min_activity_s": config.MIN_ACTIVITY_S}
 
 
 @app.get("/api/runs")
 def list_runs(
     start: date | None = None, end: date | None = None,
-    limit: int = Query(100, le=2000), offset: int = 0,
+    limit: int = Query(100, le=2000), offset: int = 0, include_short: bool = False,
     session: Session = Depends(get_session),
 ):
-    return activities.list_runs(session, start, end, limit, offset)
+    return activities.list_runs(session, start, end, limit, offset, include_short)
 
 
 @app.get("/api/runs/{run_id}")
@@ -123,22 +124,22 @@ def stats_trend(session: Session = Depends(get_session)):
 @app.get("/api/activities")
 def list_activities(
     start: date | None = None, end: date | None = None, type: str | None = None,
-    session: Session = Depends(get_session),
+    include_short: bool = False, session: Session = Depends(get_session),
 ):
     """Tutte le attività nell'intervallo di date locali [start, end], le più recenti prima.
 
     Le aggregazioni per giorno/settimana/mese le fa la dashboard: i dati sono pochi.
     """
-    return {"activities": activities.list_activities(session, start, end, type)}
+    return {"activities": activities.list_activities(session, start, end, type, include_short=include_short)}
 
 
 @app.get("/api/activities/types")
-def activity_types(session: Session = Depends(get_session)):
+def activity_types(include_short: bool = False, session: Session = Depends(get_session)):
     """Tipi di attività presenti nei dati, per il filtro della dashboard."""
-    return activities.activity_types(session)
+    return activities.activity_types(session, include_short)
 
 
-@app.post("/api/activities", dependencies=[Depends(require_token)])
+@app.post("/api/activities", dependencies=[Depends(require_dashboard)])
 def add_activity(payload: activities.ManualActivityIn, session: Session = Depends(get_session)):
     return activities.add_manual_activity(session, payload)
 
@@ -148,12 +149,12 @@ class ActivityPatch(BaseModel):
     exercise_type: activities.ExerciseType | None = None
 
 
-@app.patch("/api/activities/{run_id}", dependencies=[Depends(require_token)])
+@app.patch("/api/activities/{run_id}", dependencies=[Depends(require_dashboard)])
 def update_activity(run_id: int, payload: ActivityPatch, session: Session = Depends(get_session)):
     return activities.update_activity(session, run_id, payload.title, payload.exercise_type)
 
 
-@app.delete("/api/activities/{run_id}", dependencies=[Depends(require_token)])
+@app.delete("/api/activities/{run_id}", dependencies=[Depends(require_dashboard)])
 def delete_activity(run_id: int, session: Session = Depends(get_session)):
     return activities.delete_activity(session, run_id)
 

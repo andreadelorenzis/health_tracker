@@ -27,7 +27,8 @@ def now(session: Session, args: NoArgs):
 TABLE_NOTES = {
     "run": "Un'attività (corse, camminate, ogni allenamento). exercise_type: running|treadmill|walking|hiking|"
            "cycling|swimming|strength|yoga|elliptical|other. Corse = running o treadmill. distance_m in metri, "
-           "duration_s in secondi (tempo attivo), avg_hr/max_hr in bpm, avg_cadence passi/min.",
+           "duration_s in secondi (tempo attivo), avg_hr/max_hr in bpm, avg_cadence passi/min. "
+           "Escludi sempre le sessioni annullate: aggiungi duration_s >= 60.",
     "runsource": "Da quale fonte è arrivata ogni attività (samsung_health, samsung_export, manual...).",
     "hrsample": "Campioni di frequenza cardiaca (bpm) durante un'attività. Molte righe: aggrega sempre.",
     "speedsample": "Campioni di velocità (m/s) durante un'attività. Molte righe: aggrega sempre.",
@@ -84,13 +85,14 @@ class ActivitiesIn(BaseModel):
     end: date | None = Field(None, description="Ultimo giorno (locale) incluso, YYYY-MM-DD")
     type: str | None = Field(None, description="Filtra per exercise_type, es. running, walking")
     limit: int = Field(50, ge=1, le=500)
+    include_short: bool = Field(False, description="Includi anche le sessioni annullate dopo pochi secondi")
 
 
 @tool("read")
 def list_activities(session: Session, args: ActivitiesIn):
     """Elenco delle attività (corse, camminate, allenamenti) in un intervallo di date, le più recenti prima.
     Distanze in metri, durate in secondi, passo in secondi al km."""
-    acts = activities.list_activities(session, args.start, args.end, args.type, args.limit)
+    acts = activities.list_activities(session, args.start, args.end, args.type, args.limit, args.include_short)
     return {"count": len(acts), "activities": acts}
 
 

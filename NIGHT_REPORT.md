@@ -1,0 +1,45 @@
+# Report della notte del 13/11/2026
+
+Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono stati toccati: le prove girano su una copia del DB.
+
+## Stato
+
+| # | Punto | Stato |
+|---|---|---|
+| 1 | Fix piccoli e modifica dei pasti nella UI | fatto |
+| 2 | Adapter OpenAI-compatibile + Ollama | non iniziato |
+| 3 | Server MCP in sola lettura | non iniziato |
+| 4 | Report settimanale del coach | non iniziato |
+| 5 | Import completo, Sonno, Altri dati | non iniziato |
+| 6 | Dashboard personalizzabile | non iniziato |
+| 7 | Workout tracker | non iniziato |
+| 8 | HealthSync: sonno e altri dati | non iniziato |
+| 9 | App Android Palestra | non iniziato |
+| 10 | App Wear OS | non iniziato |
+
+## Variabili nuove per il `.env`
+Tutte facoltative; sono descritte in `.env.example`.
+
+| Variabile | Default | A cosa serve |
+|---|---|---|
+| `MIN_ACTIVITY_S` | `60` | Le attività più corte restano nel DB ma non compaiono in liste e statistiche |
+| `DASHBOARD_NO_TOKEN` | `false` | `true`: dalla rete di casa la dashboard non chiede il token |
+
+## 1. Fix piccoli e modifica dei pasti
+- **Tab**: ordine Attività · Corse · Pasti · Assistente. La pagina Corse è su `#/runs`; `#/` apre Attività (diventerà la Dashboard al punto 6). Sul telefono il menu scorre in orizzontale.
+- **Sessioni brevi**: nascoste sotto i 60 s in liste, statistiche, record, calendario e tool dell'assistente. Nella pagina Attività c'è la casella "brevi" per rivederle. Le API di lista accettano `include_short=true`.
+- **`DASHBOARD_NO_TOKEN`**: vale solo per richieste da loopback o da reti private. Sincronizzazione (`/api/ingest/*`) e import chiedono sempre il token.
+  - Limite: dietro Docker Desktop tutte le richieste possono arrivare con l'IP interno di Docker, quindi sembrano "di casa". Va bene sulla LAN; non è una protezione verso Internet.
+- **Modifica dei pasti**: nello storico della pagina Pasti ogni pasto ha la matita ✏️. Si cambiano data, ora e tipo, le quantità, si tolgono voci e se ne aggiungono con una frase ("30 g di parmigiano"). Niente viene salvato finché non premi Salva.
+- **Frontend**: il router ora è una tabella di sezioni (`registerView`) e l'avvio è in `server/web/main.js`; le sezioni nuove avranno un file ciascuna.
+- Come provarlo: pagina Attività (casella "brevi"), pagina Pasti (matita su un pasto).
+- **Da verificare a mano**: l'editor dei pasti e il menu su telefono li ho controllati solo con i test delle API e il controllo di sintassi del JS, non in un browser.
+
+## Scelte fatte al posto tuo
+- Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
+
+## Prove end-to-end
+(aggiornato a fine notte)
+
+## Spazio disco
+- Modello Ollama `qwen3:1.7b`: 1,4 GB.

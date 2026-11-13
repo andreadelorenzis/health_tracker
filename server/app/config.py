@@ -8,6 +8,10 @@ INGEST_TOKEN = os.environ.get("INGEST_TOKEN", "")
 LOCAL_TZ = ZoneInfo(os.environ.get("TZ_NAME", "Europe/Rome"))
 HR_MAX = int(os.environ.get("HR_MAX", "190"))
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+# attività più corte di così (sessioni avviate e annullate) restano nel DB ma non compaiono da nessuna parte
+MIN_ACTIVITY_S = float(os.environ.get("MIN_ACTIVITY_S", "60"))
+# true = dalla rete di casa la dashboard non chiede il token (ingest, import e MCP lo chiedono sempre)
+DASHBOARD_NO_TOKEN = os.environ.get("DASHBOARD_NO_TOKEN", "").strip().lower() in ("1", "true", "yes", "on")
 
 # --- pasti: catalogo alimenti su TiDB (shard db1..dbN) + Gemini ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")

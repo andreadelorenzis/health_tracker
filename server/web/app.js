@@ -252,8 +252,8 @@ async function viewRun(id) {
   const ztTot = zt ? zt.reduce((a, b) => a + b, 0) : 0;
 
   $view.innerHTML = `
-    ${store.get("lastList", "#/") === "#/activities"
-      ? `<a class="back" href="#/activities">← Tutte le attività</a>` : `<a class="back" href="#/">← Tutte le corse</a>`}
+    ${store.get("lastList", "") === "#/runs"
+      ? `<a class="back" href="#/runs">← Tutte le corse</a>` : `<a class="back" href="#/activities">← Tutte le attività</a>`}
     <h1>${esc(r.title) || (r.exercise_type === "treadmill" ? "Corsa su tapis roulant" : actType(r.exercise_type).label)}${r.auto_detected ? ' <span class="tag">automatica</span>' : ""}</h1>
     <p class="sub">${dateFmt.format(start)} alle ${timeFmt.format(start)} · fonte: ${r.sources.join(", ")}</p>
     <div class="grid kpis">
@@ -421,14 +421,15 @@ function hm(s) {
 // stato della vista, conservato nella sessione (tab, filtro, modalità)
 const actState = {
   mode: store.get("actMode", "chart"), period: store.get("actPeriod", "day"), type: store.get("actType", ""),
-  offset: 0, selected: null, calMonth: null, calDay: null,
+  offset: 0, selected: null, calMonth: null, calDay: null, short: store.get("actShort", "") === "1",
 };
 let actData = null;   // { list: [...attività con .key], types: [...] }
 let actChart = null;
 
 async function viewActivities() {
   actChart = null;                                          // eventuale grafico vecchio già distrutto da cleanup()
-  const [acts, types] = await Promise.all([api("/api/activities"), api("/api/activities/types")]);
+  const q = actState.short ? "?include_short=true" : "";
+  const [acts, types] = await Promise.all([api(`/api/activities${q}`), api(`/api/activities/types${q}`)]);
   actData = {
     list: acts.activities.map((a) => ({ ...a, key: a.local_start.slice(0, 10) })),
     types: types.types,
@@ -484,7 +485,7 @@ const CHART_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" 
 
 function renderActivities() {
   if (actChart) { actChart.destroy(); charts = charts.filter((c) => c !== actChart); actChart = null; }
-  if (!actData.list.length) {
+  if (!actData.list.length && !actState.short) {
     $view.innerHTML = `<h1>Attività</h1><div class="card empty">Nessuna attività. Reimporta l'export di Samsung Health
       o sincronizza l'app aggiornata per vedere anche camminate e allenamenti.</div>`;
     return;
@@ -498,12 +499,16 @@ function renderActivities() {
           <option value="">Tutte le attività</option>
           ${actData.types.map((t) => `<option value="${esc(t.type)}" ${t.type === actState.type ? "selected" : ""}>${actType(t.type).icon} ${esc(actType(t.type).label)} (${t.count})</option>`).join("")}
         </select>
+        <label class="check" title="Mostra anche le sessioni sotto 1 minuto (avviate e annullate)"><input type="checkbox" id="act-short" ${actState.short ? "checked" : ""}> brevi</label>
         <button class="btn icon-btn" id="act-mode" title="${cal ? "Vista grafico" : "Vista calendario"}" aria-label="${cal ? "Vista grafico" : "Vista calendario"}">${cal ? CHART_ICON : CAL_ICON}</button>
       </div>
     </div>
     <div id="act-body"></div>`;
   document.getElementById("act-type").onchange = (e) => {
     actState.type = e.target.value; store.set("actType", actState.type); actState.selected = null; renderActivities();
+  };
+  document.getElementById("act-short").onchange = (e) => {
+    actState.short = e.target.checked; store.set("actShort", actState.short ? "1" : ""); route();
   };
   document.getElementById("act-mode").onclick = () => {
     actState.mode = cal ? "chart" : "calendar"; store.set("actMode", actState.mode); renderActivities();
@@ -724,16 +729,25 @@ function askToken(wrong) {
   }).finally(() => { tokenAsk = null; });
 }
 
+// configurazione del server, letta una volta: dice anche se da questa rete serve il token
+let configPromise = null;
+const appConfig = () => (configPromise ||= fetch("/api/config").then((r) => r.json()).catch(() => ({ token_required: true })));
+let tokenForced = false;                    // il server ha risposto 401 anche se diceva che il token non serviva
+
 async function authFetch(path, opts = {}, retry = true) {
+  const needed = tokenForced || (await appConfig()).token_required !== false;
   let token = getToken();
-  if (!token) {
+  if (needed && !token) {
     token = await askToken(!retry);
     if (!token) throw new Error("Token mancante");
     setToken(token);
   }
-  const r = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` } });
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const r = await fetch(path, { ...opts, headers });
   if (r.status === 401) {
     setToken("");
+    tokenForced = true;
     if (retry) return authFetch(path, opts, false);
   }
   if (!r.ok) {
@@ -954,6 +968,7 @@ function mealHtml(m) {
     <div class="meal-head">
       <b>${timeFmt.format(t)}</b>${m.meal_type ? ` <span class="tag">${esc(m.meal_type)}</span>` : ""}
       <span class="kcal">${n0(m.totals.calories)} kcal</span>
+      <button class="btn ghost small" data-edit-meal="${m.id}" title="Modifica pasto">✏️</button>
       <button class="btn ghost small" data-del-meal="${m.id}" title="Elimina pasto">🗑</button>
     </div>
     ${m.raw_text ? `<div class="meal-text">“${esc(m.raw_text)}”</div>` : ""}
@@ -962,6 +977,150 @@ function mealHtml(m) {
       ${i.kind === "supplement" ? '<span class="chip">integratore</span>' : ""}
       <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)}</span></li>`).join("")}</ul>
   </div>`;
+}
+
+// ---------- modifica di un pasto salvato ----------
+const sendJson = (method, path, body) => authFetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function gramsFor(it, amount) {
+  if (it.unit === "g") return amount;
+  if (it.unit === "mg") return amount / 1000;
+  return amount * (it.amount ? it.amount_g / it.amount : 0);
+}
+
+function openMealEditor($meal, meal) {
+  // copia di lavoro: niente viene salvato finché non si preme Salva
+  const ed = {
+    items: meal.items.map((i) => ({ ...i, newAmount: i.amount, removed: false })),
+    added: [],
+  };
+  const kcal = (it, amount) => (it.base_calories_100g || 0) * gramsFor(it, amount) / 100;
+  const original = $meal.innerHTML;
+
+  const render = () => {
+    const rows = ed.items.map((it, i) => `
+      <tr class="${it.removed ? "removed" : ""}">
+        <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""}</td>
+        <td><input class="field" type="number" min="0" step="any" value="${it.newAmount}" data-amount="${i}" ${it.removed ? "disabled" : ""}> ${esc(it.unit)}</td>
+        <td>${n0(kcal(it, it.newAmount))}</td>
+        <td><button type="button" class="btn ghost small" data-remove="${i}" title="${it.removed ? "Ripristina" : "Togli"}">${it.removed ? "↩" : "✕"}</button></td>
+      </tr>`).join("");
+    const added = ed.added.map((it, i) => `
+      <tr>
+        <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""} <span class="tag">nuovo</span></td>
+        <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-new-amount="${i}"> ${esc(it.unit)}</td>
+        <td>${n0(itemValue(it, "calories"))}</td>
+        <td><button type="button" class="btn ghost small" data-new-remove="${i}" title="Togli">✕</button></td>
+      </tr>`).join("");
+    const cur = { time: $meal.querySelector("[name=eaten_at]")?.value, type: $meal.querySelector("[name=meal_type]")?.value,
+                  text: $meal.querySelector("[name=add_text]")?.value || "" };
+    $meal.innerHTML = `<form class="meal-edit">
+      <div class="food-controls" style="margin-top:0">
+        <input class="field" type="datetime-local" name="eaten_at" value="${cur.time || localInputValue(new Date(meal.eaten_at))}" required>
+        <select class="field" name="meal_type">
+          <option value="">(nessun tipo)</option>
+          ${MEAL_TYPES.map((t) => `<option value="${t}"${t === (cur.type ?? meal.meal_type) ? " selected" : ""}>${t}</option>`).join("")}
+        </select>
+      </div>
+      <div class="table-wrap" style="margin:8px 0 0"><table class="items">
+        <thead><tr><th>Alimento</th><th>Quantità</th><th>kcal</th><th></th></tr></thead>
+        <tbody>${rows}${added}</tbody>
+      </table></div>
+      <div class="add-row">
+        <input class="field" name="add_text" placeholder="Aggiungi alimenti: es. 30 g di parmigiano" value="${esc(cur.text)}">
+        <button type="button" class="btn" data-analyze>Cerca</button>
+      </div>
+      <div class="steps" hidden></div>
+      <div class="actions">
+        <button type="button" class="btn" data-cancel>Annulla</button>
+        <button class="btn primary">Salva</button>
+      </div>
+    </form>`;
+
+    $meal.querySelectorAll("[data-amount]").forEach((inp) => inp.addEventListener("change", () => {
+      ed.items[inp.dataset.amount].newAmount = Math.max(0, Number(inp.value) || 0); render();
+    }));
+    $meal.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => {
+      const it = ed.items[b.dataset.remove]; it.removed = !it.removed; render();
+    }));
+    $meal.querySelectorAll("[data-new-amount]").forEach((inp) => inp.addEventListener("change", () => {
+      const it = ed.added[inp.dataset.newAmount];
+      const amount = Math.max(0, Number(inp.value) || 0);
+      it.amount_g = it.unit === "g" ? amount : it.unit === "mg" ? amount / 1000 : amount * it.g_per_unit;
+      it.amount = amount; render();
+    }));
+    $meal.querySelectorAll("[data-new-remove]").forEach((b) => b.addEventListener("click", () => { ed.added.splice(Number(b.dataset.newRemove), 1); render(); }));
+    $meal.querySelector("[data-cancel]").onclick = () => { $meal.innerHTML = original; bindMealButtons($meal); };
+    $meal.querySelector("[data-analyze]").onclick = analyzeMore;
+    $meal.querySelector("[name=add_text]").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); analyzeMore(); } });
+    $meal.querySelector("form").onsubmit = save;
+  };
+
+  async function analyzeMore() {
+    const $text = $meal.querySelector("[name=add_text]"), $btn = $meal.querySelector("[data-analyze]");
+    const text = $text.value.trim();
+    if (text.length < 3) { $text.focus(); return; }
+    const $steps = $meal.querySelector(".steps");
+    $btn.disabled = true; $steps.hidden = false; $steps.innerHTML = ""; $steps.classList.add("running");
+    let found = null, failed = null;
+    try {
+      const r = await postJson("/api/food/analyze", { query: text });
+      await readNdjson(r, (ev) => {
+        if (ev.type === "step") addStep($steps, ev);
+        else if (ev.type === "error") failed = ev.detail;
+        else if (ev.type === "result") found = ev.foods;
+      });
+    } catch (e) { failed = e.message; }
+    if (found && found.length) {
+      ed.added.push(...found.map(draftItem));
+      render();                                              // ridisegna: il testo cercato resta nel campo
+      $meal.querySelector("[name=add_text]").value = "";
+    } else {
+      $steps.classList.remove("running");
+      addStep($steps, { icon: "❌", text: failed || "Nessun alimento riconosciuto", level: "error" });
+      $btn.disabled = false;
+    }
+  }
+
+  async function save(e) {
+    e.preventDefault();
+    const $form = e.target, $save = $form.querySelector(".primary");
+    const kept = ed.items.filter((i) => !i.removed);
+    if (!kept.length && !ed.added.length) {
+      if (!(await modal({ title: "Eliminare il pasto?", html: "Hai tolto tutte le voci: il pasto verrà eliminato.", ok: "Elimina" }))) return;
+      try { await authFetch(`/api/meals/${meal.id}`, { method: "DELETE" }); await route(); } catch (err) { alertBox("Errore", err.message); }
+      return;
+    }
+    $save.disabled = true;
+    try {
+      await sendJson("PATCH", `/api/meals/${meal.id}`, { eaten_at: $form.eaten_at.value, meal_type: $form.meal_type.value || null });
+      // prima le aggiunte e poi le eliminazioni: il pasto non resta mai senza voci a metà salvataggio
+      if (ed.added.length) await postJson(`/api/meals/${meal.id}/items`, { items: ed.added.map(({ g_per_unit, ...it }) => it) });
+      for (const it of kept) {
+        if (it.newAmount !== it.amount) await sendJson("PATCH", `/api/meal-items/${it.id}`, { amount: it.newAmount, amount_g: gramsFor(it, it.newAmount) });
+      }
+      for (const it of ed.items.filter((i) => i.removed)) await authFetch(`/api/meal-items/${it.id}`, { method: "DELETE" });
+      await route();
+    } catch (err) {
+      $save.disabled = false;
+      alertBox("Salvataggio non riuscito", err.message);
+    }
+  }
+
+  render();
+}
+
+let mealsById = new Map();
+function bindMealButtons($root) {
+  $root.querySelectorAll("[data-del-meal]").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmBox("Eliminare questo pasto?"))) return;
+    try { await authFetch(`/api/meals/${b.dataset.delMeal}`, { method: "DELETE" }); await route(); }
+    catch (e) { alertBox("Errore", e.message); }
+  }));
+  $root.querySelectorAll("[data-edit-meal]").forEach((b) => b.addEventListener("click", () => {
+    const meal = mealsById.get(Number(b.dataset.editMeal));
+    if (meal) openMealEditor(b.closest(".meal"), meal);
+  }));
 }
 
 function historyHtml(meals) {
@@ -1065,11 +1224,8 @@ async function viewFood() {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) analyzeMeal();
   });
 
-  $view.querySelectorAll("[data-del-meal]").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmBox("Eliminare questo pasto?"))) return;
-    try { await authFetch(`/api/meals/${b.dataset.delMeal}`, { method: "DELETE" }); await route(); }
-    catch (e) { alertBox("Errore", e.message); }
-  }));
+  mealsById = new Map(list.meals.map((m) => [m.id, m]));
+  bindMealButtons($view);
 
   const $cat = document.getElementById("catalog");
   $cat.open = catalogOpen;
@@ -1360,29 +1516,43 @@ async function viewAgent() {
 }
 
 // ---------- router ----------
+// Ogni sezione si registra con il suo prefisso. I file delle altre sezioni (sleep.js, gym.js…) fanno lo stesso;
+// main.js, caricato per ultimo, avvia il router.
+const ROUTES = [];
+function registerView(prefix, section, view) {
+  ROUTES.push({ prefix, section, view });
+  ROUTES.sort((a, b) => b.prefix.length - a.prefix.length);
+}
+let homeRoute = "#/activities";             // dashboard.js la sostituisce con la Dashboard
+const LIST_ROUTES = ["#/activities", "#/runs"];
+registerView("#/activities", "activities", () => viewActivities());
+registerView("#/runs", "runs", () => viewHome());
+registerView("#/food", "food", () => viewFood());
+registerView("#/ai", "ai", () => viewAgent());
+
 async function route() {
   routeSeq++;
   cleanup();
-  const h = location.hash || "#/";
+  let h = location.hash || "#/";
+  if (h === "#/" || h === "#" || h.startsWith("#/trend")) h = homeRoute;   // #/trend: vecchia pagina Andamento
   const m = h.match(/^#\/run\/(\d+)/);
-  // #/trend (vecchia pagina Andamento) ora è nella home; il dettaglio resta sotto la sezione da cui lo si è aperto
-  const section = h.startsWith("#/ai") ? "ai" : h.startsWith("#/food") ? "food" : h.startsWith("#/activities") ? "activities"
-    : m && store.get("lastList", "#/") === "#/activities" ? "activities" : "home";
-  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === section));
+  const r = m ? null : ROUTES.find((x) => h === x.prefix || h.startsWith(x.prefix + "/") || h.startsWith(x.prefix + "?"));
+  // il dettaglio di un'attività resta sotto la lista da cui lo si è aperto
+  const section = m ? (store.get("lastList", "") === "#/runs" ? "runs" : "activities") : r ? r.section : "";
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.nav === section);
+    if (a.dataset.nav === section) a.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   $view.innerHTML = `<p class="muted">Caricamento…</p>`;
   try {
-    if (!m && section !== "ai") store.set("lastList", section === "activities" ? "#/activities" : section === "food" ? "#/food" : "#/");
     if (m) await viewRun(m[1]);
-    else if (section === "ai") await viewAgent();
-    else if (section === "food") await viewFood();
-    else if (section === "activities") await viewActivities();
-    else await viewHome();
+    else if (r) {
+      if (LIST_ROUTES.includes(r.prefix)) store.set("lastList", r.prefix);
+      await r.view(h);
+    } else $view.innerHTML = `<div class="card empty">Pagina non trovata. <a href="#/">Torna all'inizio</a></div>`;
     window.scrollTo(0, 0);
   } catch (err) {
     if (err instanceof StaleRoute) return;
     $view.innerHTML = `<div class="card empty">Errore nel caricamento: ${esc(err.message)}</div>`;
   }
 }
-window.addEventListener("hashchange", route);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", route);
-route();

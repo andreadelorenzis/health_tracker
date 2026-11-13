@@ -11,7 +11,7 @@ from sqlmodel import Session
 
 from .. import food
 from ..db import get_session
-from ..deps import require_token
+from ..deps import require_dashboard
 from . import service
 from .service import CatalogIn, MealIn, MealItemIn
 
@@ -36,7 +36,7 @@ def _check_query(q: str):
         raise HTTPException(400, "Testo troppo corto")
 
 
-@router.post("/api/food/analyze", dependencies=[Depends(require_token), Depends(require_food)])
+@router.post("/api/food/analyze", dependencies=[Depends(require_dashboard), Depends(require_food)])
 def analyze(payload: AnalyzeIn):
     """Stream NDJSON: una riga {"type":"step"} per ogni passo del motore, poi "result" o "error"."""
     _check_query(payload.query)
@@ -69,7 +69,7 @@ def analyze(payload: AnalyzeIn):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@router.post("/api/food/transcribe", dependencies=[Depends(require_token), Depends(require_food)])
+@router.post("/api/food/transcribe", dependencies=[Depends(require_dashboard), Depends(require_food)])
 def transcribe_audio(file: UploadFile):
     data = file.file.read(MAX_AUDIO_BYTES + 1)
     if not data:
@@ -102,7 +102,7 @@ def log_meal_compat(payload: AnalyzeIn):
 
 # ---------- pasti salvati ----------
 
-@router.post("/api/meals", dependencies=[Depends(require_token)])
+@router.post("/api/meals", dependencies=[Depends(require_dashboard)])
 def create_meal(payload: MealIn, session: Session = Depends(get_session)):
     return service.create_meal(session, payload)
 
@@ -128,12 +128,12 @@ class MealPatch(BaseModel):
     meal_type: str | None = None
 
 
-@router.patch("/api/meals/{meal_id}", dependencies=[Depends(require_token)])
+@router.patch("/api/meals/{meal_id}", dependencies=[Depends(require_dashboard)])
 def update_meal(meal_id: int, payload: MealPatch, session: Session = Depends(get_session)):
     return service.update_meal(session, meal_id, payload.eaten_at, payload.meal_type)
 
 
-@router.delete("/api/meals/{meal_id}", dependencies=[Depends(require_token)])
+@router.delete("/api/meals/{meal_id}", dependencies=[Depends(require_dashboard)])
 def delete_meal(meal_id: int, session: Session = Depends(get_session)):
     return service.delete_meal(session, meal_id)
 
@@ -142,7 +142,7 @@ class ItemsIn(BaseModel):
     items: list[MealItemIn] = Field(min_length=1, max_length=50)
 
 
-@router.post("/api/meals/{meal_id}/items", dependencies=[Depends(require_token)])
+@router.post("/api/meals/{meal_id}/items", dependencies=[Depends(require_dashboard)])
 def add_meal_items(meal_id: int, payload: ItemsIn, session: Session = Depends(get_session)):
     return service.add_meal_items(session, meal_id, payload.items)
 
@@ -153,12 +153,12 @@ class ItemPatch(BaseModel):
     unit: str | None = None
 
 
-@router.patch("/api/meal-items/{item_id}", dependencies=[Depends(require_token)])
+@router.patch("/api/meal-items/{item_id}", dependencies=[Depends(require_dashboard)])
 def update_meal_item(item_id: int, payload: ItemPatch, session: Session = Depends(get_session)):
     return service.update_meal_item(session, item_id, payload.amount_g, payload.amount, payload.unit)
 
 
-@router.delete("/api/meal-items/{item_id}", dependencies=[Depends(require_token)])
+@router.delete("/api/meal-items/{item_id}", dependencies=[Depends(require_dashboard)])
 def delete_meal_item(item_id: int, session: Session = Depends(get_session)):
     return service.delete_meal_item(session, item_id)
 
@@ -170,16 +170,16 @@ def list_catalog(session: Session = Depends(get_session)):
     return {"items": service.list_catalog(session)}
 
 
-@router.post("/api/food/catalog", dependencies=[Depends(require_token)])
+@router.post("/api/food/catalog", dependencies=[Depends(require_dashboard)])
 def add_catalog(payload: CatalogIn, session: Session = Depends(get_session)):
     return service.add_catalog_item(session, payload)
 
 
-@router.patch("/api/food/catalog/{item_id}", dependencies=[Depends(require_token)])
+@router.patch("/api/food/catalog/{item_id}", dependencies=[Depends(require_dashboard)])
 def update_catalog(item_id: int, payload: dict, session: Session = Depends(get_session)):
     return service.update_catalog_item(session, item_id, payload)
 
 
-@router.delete("/api/food/catalog/{item_id}", dependencies=[Depends(require_token)])
+@router.delete("/api/food/catalog/{item_id}", dependencies=[Depends(require_dashboard)])
 def delete_catalog(item_id: int, session: Session = Depends(get_session)):
     return service.delete_catalog_item(session, item_id)

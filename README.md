@@ -65,7 +65,9 @@ L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri
 
 ## Attività
 
-La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** continua a mostrare solo le corse, e solo le corse contano per i record personali.
+La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** (`#/runs`) mostra solo le corse, e solo le corse contano per i record personali.
+
+Le sessioni più corte di `MIN_ACTIVITY_S` secondi (default 60: allenamenti avviati e annullati) restano nel database ma non compaiono in liste, statistiche e record. La casella **brevi** della pagina Attività le mostra di nuovo.
 
 - **Grafico**: il tempo di allenamento con i tab **Giorni** (14 giorni), **Settimane** (12) e **Mesi** (12), con le frecce per andare indietro nel tempo. La linea tratteggiata è la media, l'etichetta "max" è il periodo con più allenamento.
 - **Metriche**: il tempo totale e, sotto, distanza, calorie, durata media di un allenamento e numero di sessioni.
@@ -86,7 +88,8 @@ La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a part
 
 Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD`. Senza queste variabili la sezione mostra lo storico, ma non analizza nuovi pasti.
 
-- **Token**: al primo inserimento la dashboard chiede `INGEST_TOKEN` e lo ricorda nel browser.
+- **Modifica**: nello storico ogni pasto ha la matita ✏️ per cambiare data, ora, tipo e quantità, togliere voci o aggiungerne altre con una frase.
+- **Token**: al primo inserimento la dashboard chiede `INGEST_TOKEN` e lo ricorda nel browser. Con `DASHBOARD_NO_TOKEN=true` nel file `.env`, dalla rete di casa la dashboard non lo chiede più; l'app HealthSync e l'import lo usano sempre. È una comodità per la LAN, non una protezione verso Internet: dietro Docker il server può vedere tutte le richieste come interne.
 - **Voce**: su `localhost` usa la dettatura del browser. Dal telefono in HTTP apre il registratore e trascrive l'audio con Gemini, perché Chrome blocca il microfono sulle pagine non HTTPS.
 - **Integratori**: si gestiscono nel **catalogo personale**, in fondo alla pagina, con unità (g, mg, capsule, UI), macro facoltative e note come "1 capsula ≈ 1 g". Vengono salvati come voci di tipo integratore e riassunti per giorno.
 - **Privacy**: i testi e gli audio dei pasti vengono inviati a Google (Gemini). Lo storico resta nel database locale.

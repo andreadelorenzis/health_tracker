@@ -9,13 +9,13 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from ..db import get_session
-from ..deps import require_token
+from ..deps import require_dashboard
 from ..errors import NotFound
 from ..models import AgentAction, AgentConversation
 from . import loop, registry
 from .types import Msg
 
-router = APIRouter(prefix="/api/agent", dependencies=[Depends(require_token)])
+router = APIRouter(prefix="/api/agent", dependencies=[Depends(require_dashboard)])
 
 
 def _stream(target, *args) -> StreamingResponse:
