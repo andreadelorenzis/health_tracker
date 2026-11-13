@@ -265,6 +265,80 @@ details.card[open] > summary { margin-bottom: 12px; }
   .dash-card.size-wide { grid-column: 1 / -1; }
 }
 
+/* ---------- palestra ---------- */
+.gym-tabs { margin: 0 0 16px; overflow-x: auto; max-width: 100%; }
+.gym-tabs a { font-size: 0.82rem; font-weight: 600; color: var(--muted); padding: 5px 12px; border-radius: 999px; white-space: nowrap; }
+.gym-tabs a[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.grid.two { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.active-session { display: grid; gap: 4px; border-color: var(--accent); background: var(--accent-soft); }
+.start-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.start-list .btn, .dash-catalog .btn { text-align: left; display: grid; gap: 2px; }
+.start-list small { color: var(--muted); font-weight: 400; }
+.bars div { display: grid; grid-template-columns: 7.5em 1fr 2em; gap: 8px; align-items: center; font-size: 0.85rem; margin: 4px 0; }
+.bars i { height: 10px; border-radius: 5px; background: var(--accent); display: block; }
+.bars b { text-align: right; font-variant-numeric: tabular-nums; }
+.tpl { margin-bottom: 12px; }
+.tpl-block { margin: 6px 0; }
+.tpl-ex { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+.tpl-row { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+.tpl-row b { flex: 1; }
+.wide-field { width: 100%; font-size: 1.05rem; font-weight: 600; margin-bottom: 8px; }
+.block-head, .ex-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.block-head .spacer, .wo-ov-head .spacer { flex: 1; }
+.mini { display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--muted); }
+.mini .field { width: 4.8em; }
+.tpl-edit-ex { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.ex-head img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.ex-head b { flex: 1; min-width: 8em; }
+.set-table input, .set-table select { width: 100%; min-width: 3.6em; padding: 4px 6px; }
+.set-table td { padding: 4px; }
+.ex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.ex-card { display: grid; gap: 4px; padding: 10px; }
+.ex-card img, .ex-noimg.big { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--bg); display: grid; place-items: center; font-size: 2rem; }
+.ex-pick { display: grid; gap: 4px; max-height: 50vh; overflow-y: auto; }
+.ex-row { display: flex; gap: 10px; align-items: center; text-align: left; font: inherit; color: inherit; background: none; border: 1px solid var(--border); border-radius: 10px; padding: 6px; cursor: pointer; }
+.ex-row:hover { border-color: var(--accent); }
+.ex-row img, .ex-noimg { width: 48px; height: 40px; object-fit: cover; border-radius: 6px; flex: none; display: grid; place-items: center; }
+.ex-row span { display: grid; }
+.ex-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.ex-images img { width: 100%; border-radius: 12px; }
+.sess-ex { margin-bottom: 14px; }
+tr.set-skipped td { color: var(--muted); text-decoration: line-through; }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.media-item { font: inherit; color: inherit; background: var(--bg); border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; display: grid; gap: 4px; }
+.media-item.picked { border-color: var(--accent); }
+.media-thumb { aspect-ratio: 3 / 4; display: grid; place-items: center; overflow: hidden; border-radius: 8px; font-size: 1.6rem; }
+.media-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.compare img { width: 100%; border-radius: 10px; }
+/* modalità workout */
+.wo-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wo-title { margin: 6px 0 12px; }
+.wo-rest { text-align: center; border-color: var(--z2); margin-bottom: 12px; }
+.wo-rest-time { font-size: 3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wo-focus { display: grid; gap: 14px; }
+.wo-ex { display: flex; gap: 14px; align-items: flex-start; }
+.wo-ex img { width: 120px; height: 96px; object-fit: cover; border-radius: 10px; cursor: pointer; flex: none; }
+.wo-ex h2 { margin: 0 0 4px; }
+.wo-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.wo-step .label { font-size: 0.8rem; color: var(--muted); }
+.wo-step > div { display: flex; gap: 6px; }
+.wo-step .btn { font-size: 1.3rem; width: 52px; padding: 8px 0; }
+.wo-step input { flex: 1; text-align: center; font-size: 1.5rem; font-weight: 700; min-width: 0; }
+.wo-buttons { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.btn.big { font-size: 1.2rem; padding: 14px; }
+.wo-more { display: flex; flex-wrap: wrap; gap: 6px; }
+.wo-block-timer { display: flex; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.wo-ov-ex { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.wo-ov-ex.current { background: var(--accent-soft); border-radius: 8px; padding: 8px; }
+.wo-ov-head { display: flex; align-items: center; gap: 6px; }
+.wo-ov-sets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.wo-pill { font: inherit; font-size: 0.78rem; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.wo-pill.done { background: color-mix(in srgb, var(--z2) 18%, transparent); border-color: var(--z2); }
+.wo-pill.skipped { color: var(--muted); text-decoration: line-through; }
+.wo-pill.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+@media (max-width: 600px) { .wo-ex img { width: 88px; height: 72px; } .bars div { grid-template-columns: 6.5em 1fr 2em; } }
+
 /* ---------- sonno ---------- */
 .hypno { display: flex; gap: 10px; align-items: stretch; margin-top: 6px; }
 .hypno-rows { display: grid; grid-template-rows: repeat(4, 1fr); font-size: 0.72rem; color: var(--muted); height: 132px; align-items: center; }

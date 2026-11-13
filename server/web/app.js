@@ -246,6 +246,13 @@ const zoneBands = {
 
 async function viewRun(id) {
   const [r, cfg] = await Promise.all([api(`/api/runs/${id}`), api("/api/config")]);
+  if (r.gym_session) setTimeout(() => {
+    const $s = document.createElement("div");
+    $s.className = "card section";
+    $s.innerHTML = `<div class="card-head"><h2>Allenamento in palestra: ${esc(r.gym_session.name)}</h2><a class="btn small" href="#/gym/history/${r.gym_session.id}">Apri</a></div>
+      <div class="grid kpis">${kpi("Serie", r.gym_session.sets_done)}${kpi("Volume", n0(r.gym_session.volume_kg), "kg")}</div>${sessionDetailHtml(r.gym_session)}`;
+    $view.querySelector("h1")?.parentElement && $view.querySelector(".grid.kpis")?.after($s);
+  });
   const hrMax = Number(localStorage.getItem("hrMax")) || cfg.hr_max;
   const start = new Date(r.start_time);
   const zt = r.hr.length ? zoneTimes(r.hr, hrMax) : null;
@@ -379,6 +386,7 @@ const ACT_TYPES = {
   strength: { label: "Allenamento di forza", icon: "🏋️" },
   yoga: { label: "Yoga", icon: "🧘" },
   elliptical: { label: "Ellittica", icon: "⚙️" },
+  workout: { label: "Palestra", icon: "🏋️" },
   other: { label: "Altro allenamento", icon: "💪" },
 };
 const actType = (t) => ACT_TYPES[t] || { label: t, icon: "💪" };
