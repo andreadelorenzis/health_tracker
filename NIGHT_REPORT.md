@@ -5,7 +5,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 **In breve**: tutti e 10 i punti sono fatti e committati. Server: 88 test verdi (erano 51). App Android: HealthSync, app Palestra e app per l'orologio compilano; 10 unit test verdi. Tutte le pagine della dashboard sono state caricate con i dati reali in un browser simulato, senza errori. Quello che resta da verificare a mano è soprattutto su telefono e orologio (sezione "Da fare al mattino").
 
 ## Da fare al mattino
-1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (14 commit), poi `git checkout main && git merge night/2026-11-13`.
+1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (16 commit), poi `git checkout main && git merge night/2026-11-13`.
 2. **`.env`**: aggiungi almeno `MCP_TOKEN` se vuoi l'MCP; le altre variabili sono facoltative (tabella sotto).
 3. **Deploy**: `docker compose up -d --build`. Applica anche `extra_hosts` per Ollama. Entro un minuto il server scrive il report del coach della settimana scorsa (una chiamata a Gemini).
 4. **Reimporta l'export** per avere sonno e metriche: `docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_andredelo99_20261107025693` (circa 25 s).
