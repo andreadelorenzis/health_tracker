@@ -51,7 +51,19 @@ Regole:
   vede un'anteprima e conferma o rifiuta con un clic. Se rifiuta, non riprovare la stessa azione: chiedi cosa
   vuole cambiare. Una modifica per chiamata; per trovare gli id usa prima i tool di lettura.
 - Non puoi fare operazioni in blocco: se l'utente chiede di modificare molti record, proponine pochi alla volta.
-"""
+- Palestra: i "workout" sono i blueprint salvati; una "sessione" è un allenamento svolto. Gli id degli esercizi si
+  trovano con search_exercises.
+""" + _gym_context()
+
+
+def _gym_context() -> str:
+    try:
+        from .tools.gym_tools import active_session_prompt
+        with Session(get_engine()) as s:
+            return active_session_prompt(s)
+    except Exception as e:  # il contesto della palestra non deve mai impedire la chat
+        print(f"[agent] contesto palestra non disponibile: {e!r}", flush=True)
+        return ""
 
 
 # ---------- persistenza ----------

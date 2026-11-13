@@ -45,6 +45,14 @@ TABLE_NOTES = {
     "metric": "Metriche di salute: una riga per valore (metric, ts, value). Nomi e unità: tool list_metrics. "
               "Per le metriche giornaliere (steps, floors, active_calories, energy_score...) ts è la mezzanotte del "
               "giorno LOCALE: usa date(ts) senza offset. heart_rate e movement hanno moltissime righe: aggrega.",
+    "workoutsession": "Allenamenti in palestra: status (in_progress|completed|discarded), started_at, ended_at, rpe, run_id "
+                      "(attività collegata).",
+    "sessionexercise": "Esercizi di una sessione (session_id, position, exercise_id, block_kind).",
+    "sessionset": "Serie di un esercizio della sessione: status (planned|done|skipped), set_type, target_* (obiettivo), "
+                  "reps, weight_kg, duration_s (fatto), hr_avg/hr_max. Volume = reps × weight_kg delle serie done non warmup.",
+    "exercise": "Libreria esercizi: id, name_it, name_en, primary_muscles (inglese, separati da virgola), equipment.",
+    "workouttemplate": "Workout salvati (blueprint): name, data (JSON con i blocchi), archived.",
+    "bodymeasurement": "Misure corporee: kind (weight, waist, chest...), value, unit, ts.",
     "rawrecord": "Righe originali dei dataset di Samsung Health: dataset, start_time, data (JSON: usa "
                  "json_extract(data, '$.colonna')). Elenco dei dataset: tool list_raw_datasets.",
 }

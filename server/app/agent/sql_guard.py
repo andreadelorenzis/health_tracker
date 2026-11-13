@@ -21,7 +21,7 @@ _ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
             getattr(sqlite3, "SQLITE_RECURSIVE", 33)}      # WITH RECURSIVE
 _BLOCKED_FUNCS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"}
 # tabelle interne dell'assistente: la chat non deve leggere i propri log/snapshot
-_HIDDEN_TABLES = {"agentmessage", "agentaction", "agentconversation", "setting"}
+_HIDDEN_TABLES = {"agentmessage", "agentaction", "agentconversation", "setting", "progressmedia"}
 
 
 class SqlRejected(Exception):

@@ -82,6 +82,22 @@ Le sessioni più corte di `MIN_ACTIVITY_S` secondi (default 60: allenamenti avvi
 
 Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuove dall'app HealthSync.
 
+## Palestra
+
+La sezione **Palestra** (`#/gym`) è un workout tracker completo:
+
+- **Workout** (blueprint): allenamenti salvati, fatti di blocchi (serie classiche, superserie, circuiti a giri, EMOM, AMRAP, intervalli). Ogni esercizio ha le sue serie con tipo (riscaldamento, normale, drop set, a cedimento, max ripetizioni), ripetizioni o intervallo (8-12), kg, secondi e recupero.
+- **Modalità workout** (`#/gym/session`): una serie alla volta, con immagine dell'esercizio, obiettivo e cosa hai fatto l'ultima volta. Ripetizioni e kg si cambiano con +/−; **Completa** salva la serie e fa partire il recupero (con ±15 s e vibrazione), **Salta** passa oltre. Si possono aggiungere o togliere serie, aggiungere riscaldamento, stretching o un esercizio nuovo, cambiare esercizio, scrivere note. In fondo c'è tutto l'allenamento: tocchi una serie per saltarci (o per correggerla). Superserie e circuiti alternano gli esercizi del blocco a ogni giro.
+- **Le modifiche durante l'allenamento cambiano solo la sessione, mai il workout.** Finché un allenamento è in corso il server rifiuta qualsiasi modifica ai workout, anche dall'assistente. A fine sessione puoi **aggiornare il workout** con quanto fatto oppure **salvarlo come nuovo**.
+- **Esercizi**: libreria di 873 esercizi da [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (pubblico dominio, Unlicense), con due immagini ciascuno e le istruzioni in inglese. I circa 100 più comuni hanno il nome italiano; la ricerca funziona in italiano e in inglese. Le immagini si scaricano la prima volta che le apri e poi restano in `data/exercises/`. Il dataset non ha video: c'è un link "Cerca video" e puoi salvare il link di un tutorial. Puoi creare esercizi personalizzati.
+- **Storico e progressi**: volume per settimana, serie per gruppo muscolare, record personali (1RM stimato con la formula di Epley), storico di ogni esercizio con il grafico.
+- **Attività**: un allenamento terminato diventa un'attività di tipo "Palestra". Se l'orologio ha registrato un allenamento sovrapposto, la sessione viene collegata a quello e ogni serie riceve FC media e massima dai suoi campioni.
+- **Misure e foto**: peso, % grasso e circonferenze con l'andamento; foto e video di progresso con confronto affiancato. **Foto e video sono privati**: stanno in `data/media/progress/`, si vedono solo con il token (anche in lettura) e non sono accessibili né all'assistente né all'MCP.
+
+L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare workout, avviare l'allenamento, segnare serie, aggiungere esercizi, terminare, registrare misure), sempre con la conferma. Quando c'è un allenamento in corso lo sa, e le richieste di modifica riguardano la sessione.
+
+Le app (Android offline e orologio) useranno `PUT /api/gym/sessions/{uuid}`: salva la sessione intera ed è idempotente.
+
 ## Sonno
 
 La sezione **Sonno** (`#/sleep`) mostra l'ultima notte registrata (durata, orari, punteggio, fasi con l'ipnogramma), le ultime 30 notti divise per fase, le medie a 7 e 30 notti, la regolarità degli orari e l'elenco di tutti i sonni, pisolini compresi. Una notte è attribuita al giorno del risveglio.
@@ -213,6 +229,15 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | GET | `/api/raw`, `/api/raw/{dataset}` | Dataset grezzi di Samsung Health e loro righe |
 | POST | `/api/ingest/sleep`, `/api/ingest/metrics` | Sonno e metriche dall'app (token) |
 | GET | `/api/ingest/last-sync-data` | Ultimi sonni e metriche ricevuti da una fonte (token) |
+| GET | `/api/gym/exercises?q=&muscle=`, `/api/gym/exercises/{id}` | Libreria esercizi, dettaglio con lo storico personale |
+| GET | `/api/gym/exercises/{id}/image/{n}` | Immagine dell'esercizio (cache locale) |
+| GET/POST/PUT/DELETE | `/api/gym/templates[/{id}]` | Workout (blueprint); scritture bloccate durante un allenamento (409) |
+| POST | `/api/gym/sessions` | Avvia un allenamento da un workout o libero |
+| GET/PUT/DELETE | `/api/gym/sessions[/{uuid}]`, `/api/gym/sessions/active` | Sessioni; il PUT salva la sessione intera (idempotente) |
+| POST | `/api/gym/sessions/{uuid}/to-template` | Aggiorna un workout o ne crea uno dalla sessione |
+| GET | `/api/gym/progress` | Volume, muscoli, record |
+| GET/POST/DELETE | `/api/gym/measurements` | Misure corporee |
+| GET/POST/DELETE | `/api/gym/media`, `/api/gym/media/{id}/file` | Foto e video di progresso (sempre con token) |
 | GET/PUT/DELETE | `/api/dashboard` | Layout della dashboard (token per PUT/DELETE) |
 | GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
 | POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |

@@ -12,7 +12,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 4 | Report settimanale del coach | fatto |
 | 5 | Import completo, Sonno, Altri dati | fatto |
 | 6 | Dashboard personalizzabile | fatto |
-| 7 | Workout tracker | non iniziato |
+| 7 | Workout tracker | fatto |
 | 8 | HealthSync: sonno e altri dati | non iniziato |
 | 9 | App Android Palestra | non iniziato |
 | 10 | App Wear OS | non iniziato |
@@ -84,9 +84,24 @@ Tutte facoltative; sono descritte in `.env.example`.
 - Layout salvato sul server (`GET/PUT/DELETE /api/dashboard`, tabella `setting`); ogni card carica i suoi dati da sola e mostra il proprio errore.
 - **Da verificare a mano**: la pagina non l'ho vista in un browser (trascinamento compreso); API testate.
 
+## 7. Workout tracker
+- **Server** (`server/app/gym/`): libreria esercizi, workout (blueprint) a blocchi, sessioni con UUID e `PUT` idempotente, collegamento alle attività con FC per serie, progressi e record, misure, foto e video privati. 8 test, più 2 sui tool dell'assistente.
+- **Regole verificate dai test**: la sessione è una copia del workout; finché un allenamento è in corso le modifiche ai workout danno 409 (anche dall'assistente); una sola sessione in corso; le foto non si vedono senza token.
+- **Esercizi**: free-exercise-db, licenza Unlicense verificata. Il JSON (873 esercizi, 870 KB) è nel repository, quindi la libreria si popola da sola al primo avvio. Le immagini si scaricano alla prima apertura (una immagine circa 70 KB) e restano in `data/exercises/`.
+  - Nomi italiani: **107** esercizi tradotti (i più comuni), non i 200 della specifica. Gli altri restano in inglese; la ricerca trova entrambi.
+- **Web** (`#/gym`): riepilogo, editor dei workout, libreria con dettaglio e progressi, storico, misure e foto con confronto. Modalità workout (`#/gym/session`) con focus sulla serie, recupero, menu di modifica e visuale completa. Il dettaglio di un'attività di palestra mostra la sessione.
+- **Assistente**: 15 tool (8 di lettura, 7 di scrittura). Con un allenamento in corso il system prompt contiene la sessione e la serie corrente.
+- **Prova reale con Gemini**: "Creami un workout Petto e tricipiti: panca piana con bilanciere 4x8, croci con manubri 3x12, push down con corda 3x12" → ha cercato i tre esercizi in italiano, proposto il workout giusto e dopo la conferma l'ha creato.
+- **Limiti noti**:
+  - Il timer dei blocchi EMOM/AMRAP sul web usa 10 minuti se non c'è il time cap: la modalità workout non legge ancora la durata dal workout.
+  - Se l'allenamento Samsung arriva dopo che hai terminato la sessione, non viene collegato in automatico (resta un'attività a parte).
+  - La modalità web funziona solo online, come previsto: l'offline è compito dell'app Android.
+- **Da verificare a mano**: tutte le pagine della Palestra e la modalità workout non le ho viste in un browser; ho verificato API, tool e sintassi del JS.
+
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
 - Punti 3 e 4 in un solo commit, per lo stesso motivo (`main.py`, `config.py`).
+- Il punto 7 è diviso in tre commit: server, interfaccia, tool dell'assistente.
 
 ## Prove end-to-end
 (aggiornato a fine notte)
