@@ -40,10 +40,14 @@ CATEGORY_IT = {
 
 
 def seed_exercises(session: Session) -> int:
-    """Aggiunge gli esercizi del dataset che mancano (non tocca quelli personalizzati o modificati)."""
+    """Aggiunge gli esercizi del dataset che mancano e i nomi italiani nuovi (non tocca le modifiche fatte a mano)."""
     data = json.loads((DATA / "exercises.json").read_text(encoding="utf-8"))
     names_it = json.loads((DATA / "exercise_names_it.json").read_text(encoding="utf-8"))
     have = set(session.exec(select(Exercise.id)).all())
+    # nomi italiani aggiunti in seguito: solo dove manca ancora (non tocca quelli modificati a mano)
+    for e in session.exec(select(Exercise).where(Exercise.name_it == "", Exercise.id.in_(list(names_it)))).all():
+        e.name_it = names_it[e.id]
+        session.add(e)
     added = 0
     for e in data:
         if e["id"] in have:
