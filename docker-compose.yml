@@ -7,7 +7,12 @@ services:
       - "${HOST_PORT:-8090}:8000"
     volumes:
       - ./data:/data
+      # backup del database sull'HDD esterno (ext4 montato su /mnt/backup_hdd, vedi homelab/backup_manager.sh).
+      # Un altro percorso: BACKUP_HOST_DIR nel file .env
+      - ${BACKUP_HOST_DIR:-/mnt/backup_hdd/health-tracker}:/backups
     env_file: .env
+    environment:
+      BACKUP_DIR: /backups
     # per raggiungere dal container i modelli locali sull'host (es. Ollama su http://host.docker.internal:11434)
     extra_hosts:
       - "host.docker.internal:host-gateway"

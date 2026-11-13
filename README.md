@@ -214,7 +214,14 @@ Il server non è sempre acceso, quindi non c'è un orario fisso: il report viene
 
 Ogni notte, dopo le 03:00 (o al primo avvio utile se il PC era spento), il server copia il database in `data/backups/` con la backup API di SQLite, quindi la copia è consistente anche mentre il server scrive. Si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane. In fondo alla pagina **Altri dati** ci sono l'elenco, **Backup adesso** e **Ripristina**: prima di ripristinare il server fa un backup dello stato attuale, così si può tornare indietro.
 
-`data/backups/` sta sullo stesso disco del database: per una protezione vera copiala ogni tanto altrove, oppure punta `BACKUP_DIR` a un altro disco montato nel container.
+I backup vanno sull'**HDD esterno** (ext4, montato su `/mnt/backup_hdd` come in `homelab/backup_manager.sh`): `docker-compose.yml` monta `/mnt/backup_hdd/health-tracker` nel container. Va preparato una volta:
+
+```bash
+sudo mkdir -p /mnt/backup_hdd/health-tracker
+sudo touch /mnt/backup_hdd/health-tracker/HEALTH_BACKUPS
+```
+
+Il file `HEALTH_BACKUPS` serve a riconoscere l'HDD: se manca (HDD non montato), i backup ripiegano su `data/backups/` e la pagina Altri dati mostra un avviso, invece di riempire di nascosto l'SSD. Per un altro percorso imposta `BACKUP_HOST_DIR` nel file `.env`.
 
 ## Server MCP
 

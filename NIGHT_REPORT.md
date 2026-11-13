@@ -5,7 +5,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 **In breve**: tutti e 10 i punti sono fatti e committati. Server: 94 test verdi (erano 51). App Android: HealthSync, app Palestra e app per l'orologio compilano; 10 unit test verdi. Tutte le pagine della dashboard sono state caricate con i dati reali in un browser simulato, senza errori. Quello che resta da verificare a mano è soprattutto su telefono e orologio (sezione "Da fare al mattino").
 
 ## Da fare al mattino
-1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (18 commit), poi `git checkout main && git merge night/2026-11-13`.
+1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (19 commit), poi `git checkout main && git merge night/2026-11-13`.
 2. **`.env`**: aggiungi almeno `MCP_TOKEN` se vuoi l'MCP; le altre variabili sono facoltative (tabella sotto).
 3. **Deploy**: `docker compose up -d --build`. Applica anche `extra_hosts` per Ollama. Entro un minuto il server scrive il report del coach della settimana scorsa (una chiamata a Gemini).
 4. **Reimporta l'export** per avere sonno e metriche: `docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_andredelo99_20261107025693` (circa 25 s).
@@ -38,7 +38,7 @@ Tutte facoltative; sono descritte in `.env.example`.
 | `COACH_MODEL_ID` | vuoto | Modello del report del coach (vuoto = il primo disponibile) |
 | `COACH_AUTO` | `true` | `false`: niente report automatico il lunedì |
 | `BACKUP_AUTO` | `true` | `false`: niente backup notturno del database |
-| `BACKUP_DIR` | vuoto | Cartella dei backup (vuoto = `data/backups/`) |
+| `BACKUP_HOST_DIR` | `/mnt/backup_hdd/health-tracker` | Cartella dei backup sull'host (HDD esterno) |
 
 ## 1. Fix piccoli e modifica dei pasti
 - **Tab**: ordine Attività · Corse · Pasti · Assistente. La pagina Corse è su `#/runs`; `#/` apre Attività (diventerà la Dashboard al punto 6). Sul telefono il menu scorre in orizzontale.
@@ -160,7 +160,7 @@ Tutte facoltative; sono descritte in `.env.example`.
 
 ### Backup del database
 - `server/app/backup.py`: ogni notte dopo le 03:00 (o al primo avvio utile) una copia consistente in `data/backups/`; rotazione 7 giornalieri + 4 settimanali; backup manuale e ripristino (con copia di sicurezza prima) in fondo alla pagina Altri dati.
-- **Da sapere**: i backup stanno sullo stesso disco del DB. Per una protezione vera copiali altrove o usa `BACKUP_DIR` su un altro disco.
+- **Su HDD**: `docker-compose.yml` monta l'HDD esterno `/mnt/backup_hdd/health-tracker` (percorso preso da `homelab/backup_manager.sh`; da Windows non ho potuto verificarlo). **Prima del deploy, su Linux**: `sudo mkdir -p /mnt/backup_hdd/health-tracker && sudo touch /mnt/backup_hdd/health-tracker/HEALTH_BACKUPS`. Senza quel file (HDD non montato) i backup ripiegano su `data/backups/` e Altri dati mostra un avviso. Altro percorso: `BACKUP_HOST_DIR` nel `.env`.
 
 ### Verifiche
 - 94 test del server verdi (6 nuovi), lint di tutto il JavaScript pulito, smoke test della dashboard superato con le pagine nuove.

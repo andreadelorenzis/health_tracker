@@ -133,7 +133,8 @@ async function mountBackups($el) {
   catch (e) { $el.innerHTML = `<h2>Backup del database</h2><p class="muted">${esc(e.message)}</p>`; return; }
   const size = (b) => `${(b / 1048576).toFixed(1)} MB`;
   $el.innerHTML = `<div class="card-head"><h2>Backup del database</h2><button class="btn small" data-now>Backup adesso</button></div>
-    <p class="muted" style="margin-top:0">Ogni notte una copia in <code>data/backups/</code>: si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane.</p>
+    <p class="muted" style="margin-top:0">Ogni notte una copia in <code>${esc(list.dir)}</code>: si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane.</p>
+    ${list.warning ? `<p class="err">⚠️ ${esc(list.warning)}</p>` : ""}
     ${list.backups.length ? `<table class="items"><tbody>${list.backups.map((b) => `<tr><td>${b.created ? dateFmt.format(new Date(b.created)) + " " + timeFmt.format(new Date(b.created)) : esc(b.name)}</td>
       <td class="muted">${esc(b.name.replace(/^health-\d{8}-\d{6}-?|\.db$/g, "").replace(/-/g, " "))}</td><td>${size(b.size)}</td>
       <td><button class="btn ghost small" data-restore="${esc(b.name)}">Ripristina</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Ancora nessun backup.</p>`}`;

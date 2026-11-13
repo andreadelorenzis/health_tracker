@@ -78,7 +78,14 @@ def test_nutrition_goals_and_gym_day_alert(client):
 
 
 def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
+    # HDD non preparato (manca il file HEALTH_BACKUPS): si ripiega su data/backups e lo si segnala
+    monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "hdd-non-montato"))
+    listing = client.get("/api/backups").json()
+    assert listing["warning"] and listing["dir"].endswith("backups") and "hdd" not in listing["dir"]
+    (tmp_path / "bk").mkdir()
+    (tmp_path / "bk" / "HEALTH_BACKUPS").write_text("")
     monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk"))
+    assert client.get("/api/backups").json()["warning"] is None
     client.post("/api/ingest/runs", json={"runs": [make_run("r1")]})
     b = client.post("/api/backups").json()
     assert b["name"].endswith("-manuale.db") and b["size"] > 0
@@ -108,6 +115,8 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
 
 
 def test_maybe_backup_once_a_day_after_3am(client, tmp_path, monkeypatch):
+    (tmp_path / "bk2").mkdir()
+    (tmp_path / "bk2" / "HEALTH_BACKUPS").write_text("")
     monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk2"))
     tz = config.LOCAL_TZ
     assert backup.maybe_backup(datetime(2026, 11, 13, 2, 0, tzinfo=tz)) is None
