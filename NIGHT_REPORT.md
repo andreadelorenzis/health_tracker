@@ -13,7 +13,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 5 | Import completo, Sonno, Altri dati | fatto |
 | 6 | Dashboard personalizzabile | fatto |
 | 7 | Workout tracker | fatto |
-| 8 | HealthSync: sonno e altri dati | non iniziato |
+| 8 | HealthSync: sonno e altri dati | fatto |
 | 9 | App Android Palestra | non iniziato |
 | 10 | App Wear OS | non iniziato |
 
@@ -87,7 +87,7 @@ Tutte facoltative; sono descritte in `.env.example`.
 ## 7. Workout tracker
 - **Server** (`server/app/gym/`): libreria esercizi, workout (blueprint) a blocchi, sessioni con UUID e `PUT` idempotente, collegamento alle attività con FC per serie, progressi e record, misure, foto e video privati. 8 test, più 2 sui tool dell'assistente.
 - **Regole verificate dai test**: la sessione è una copia del workout; finché un allenamento è in corso le modifiche ai workout danno 409 (anche dall'assistente); una sola sessione in corso; le foto non si vedono senza token.
-- **Esercizi**: free-exercise-db, licenza Unlicense verificata. Il JSON (873 esercizi, 870 KB) è nel repository, quindi la libreria si popola da sola al primo avvio. Le immagini si scaricano alla prima apertura (una immagine circa 70 KB) e restano in `data/exercises/`.
+- **Esercizi**: free-exercise-db, licenza Unlicense verificata. Il JSON (876 esercizi, 870 KB) è nel repository, quindi la libreria si popola da sola al primo avvio. Le immagini si scaricano alla prima apertura (una immagine circa 70 KB) e restano in `data/exercises/`.
   - Nomi italiani: **107** esercizi tradotti (i più comuni), non i 200 della specifica. Gli altri restano in inglese; la ricerca trova entrambi.
 - **Web** (`#/gym`): riepilogo, editor dei workout, libreria con dettaglio e progressi, storico, misure e foto con confronto. Modalità workout (`#/gym/session`) con focus sulla serie, recupero, menu di modifica e visuale completa. Il dettaglio di un'attività di palestra mostra la sessione.
 - **Assistente**: 15 tool (8 di lettura, 7 di scrittura). Con un allenamento in corso il system prompt contiene la sessione e la serie corrente.
@@ -97,6 +97,20 @@ Tutte facoltative; sono descritte in `.env.example`.
   - Se l'allenamento Samsung arriva dopo che hai terminato la sessione, non viene collegato in automatico (resta un'attività a parte).
   - La modalità web funziona solo online, come previsto: l'offline è compito dell'app Android.
 - **Da verificare a mano**: tutte le pagine della Palestra e la modalità workout non le ho viste in un browser; ho verificato API, tool e sintassi del JS.
+
+## 8. HealthSync: sonno e altri dati
+- **Server**: `POST /api/ingest/sleep`, `POST /api/ingest/metrics` e `GET /api/ingest/last-sync-data` (fatti al punto 5, con i test). Il sonno dell'app si unisce a quello dell'export se inizio e fine coincidono entro 60 secondi.
+- **App** (`android/`): nuovo `HealthMetricsReader.kt`. Legge con il Samsung Health Data SDK:
+  - sonno con le fasi e il punteggio;
+  - frequenza cardiaca (serie fine), peso e composizione corporea, ossigeno nel sangue, temperatura cutanea;
+  - passi e piani come totali giornalieri calcolati da Samsung Health, punteggio energia per giorno.
+- Otto permessi nuovi nella schermata, ognuno con la sua riga. I tipi senza permesso vengono saltati; un errore su un tipo non ferma il resto.
+- Finestra: dal dato più recente già ricevuto meno 2 giorni (prima volta: 30 giorni). Il messaggio di stato dice quanti sonni e valori ha inviato.
+- **Compilazione**: `assembleDebug` riuscito (APK in `android/app/build/outputs/apk/debug/`), con il Gradle di Android Studio.
+- **Da verificare sul telefono**:
+  - che Samsung Health mostri e accetti i permessi nuovi (in modalità sviluppatore dovrebbero esserci tutti);
+  - che dopo "Sincronizza ora" la pagina Sonno mostri le notti dopo il 5 novembre;
+  - il volume della frequenza cardiaca: la prima sincronizzazione può inviare decine di migliaia di valori (a blocchi da 5.000).
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.

@@ -110,10 +110,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 ws = we
             }
             prefs.resumeFrom = 0
-            prefs.setStatus(
-                if (sent == 0) "OK, nessuna attività nuova"
-                else "OK: $sent attività inviate, $created nuove, $withGps con GPS"
-            )
+            val workoutsMsg = if (sent == 0) "nessuna attività nuova" else "$sent attività inviate, $created nuove, $withGps con GPS"
+            val healthMsg = syncHealth(store, api, prefs, until)
+            prefs.setStatus("OK: $workoutsMsg$healthMsg")
             Result.success()
         } catch (e: ResolvablePlatformException) {
             // es. Samsung Health da aggiornare o condizioni da accettare: serve l'app aperta
@@ -152,8 +151,57 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         }
     }
 
+    /**
+     * Sonno e metriche (frequenza cardiaca, passi, peso...). Riparte 2 giorni prima dell'ultimo dato ricevuto:
+     * il server fa upsert, quindi rimandare non crea doppioni. Prima volta: ultimi 30 giorni.
+     * Legge solo i tipi per cui c'è il permesso; se un tipo dà errore lo salta e prosegue.
+     */
+    private suspend fun syncHealth(
+        store: com.samsung.android.sdk.health.data.HealthDataStore, api: ApiClient, prefs: Prefs, until: Instant,
+    ): String {
+        val granted = store.getGrantedPermissions(ALL_PERMISSIONS)
+        if (HEALTH_PERMISSIONS.none { it.second in granted }) return " · sonno e metriche: permessi non concessi"
+        val reader = HealthMetricsReader(store)
+        val last = withContext(Dispatchers.IO) { api.lastSyncData(SOURCE) }
+        val since = maxOf(last?.minus(HEALTH_OVERLAP) ?: until.minus(FIRST_SYNC), until.minus(FIRST_SYNC))
+        Log.i(TAG, "sonno e metriche da $since")
+        val parts = mutableListOf<String>()
+        if (PERM_SLEEP in granted) {
+            prefs.setStatus("Leggo il sonno…")
+            try {
+                val sleep = reader.sleep(since, until)
+                for (i in 0 until sleep.length() step 100) {
+                    val chunk = JSONArray()
+                    for (j in i until minOf(i + 100, sleep.length())) chunk.put(sleep.get(j))
+                    withContext(Dispatchers.IO) { api.postSleep(chunk) }
+                }
+                parts += "${sleep.length()} sonni"
+            } catch (e: HealthDataException) {
+                Log.w(TAG, "sonno non letto: ${e.errorCode}", e)
+                parts += "sonno non letto"
+            }
+        }
+        prefs.setStatus("Leggo le metriche…")
+        val points = try {
+            reader.metrics(since, until, granted)
+        } catch (e: HealthDataException) {
+            Log.w(TAG, "metriche non lette: ${e.errorCode}", e)
+            parts += "metriche non lette (${e.errorCode})"
+            JSONArray()
+        }
+        for (i in 0 until points.length() step METRIC_BATCH) {
+            val chunk = JSONArray()
+            for (j in i until minOf(i + METRIC_BATCH, points.length())) chunk.put(points.get(j))
+            withContext(Dispatchers.IO) { api.postMetrics(chunk) }
+        }
+        if (points.length() > 0) parts += "${points.length()} valori di salute"
+        return if (parts.isEmpty()) "" else " · " + parts.joinToString(", ")
+    }
+
     companion object {
         private const val TAG = "HealthSync"
+        private val HEALTH_OVERLAP: Duration = Duration.ofDays(2)
+        private const val METRIC_BATCH = 5000
         private val running = AtomicBoolean(false)
         private val OVERLAP: Duration = Duration.ofDays(7)
         private val FIRST_SYNC: Duration = Duration.ofDays(30)

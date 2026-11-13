@@ -103,7 +103,7 @@ fun MainScreen() {
     fun refreshPermissions() {
         scope.launch {
             try {
-                granted = store.getGrantedPermissions(SHD_PERMISSIONS)
+                granted = store.getGrantedPermissions(ALL_PERMISSIONS)
                 shError = ""
             } catch (e: HealthDataException) {
                 shError = describe(e)
@@ -114,7 +114,7 @@ fun MainScreen() {
     fun requestPermissions() {
         scope.launch {
             try {
-                store.requestPermissions(SHD_PERMISSIONS, activity)
+                store.requestPermissions(ALL_PERMISSIONS, activity)
             } catch (e: ResolvablePlatformException) {
                 // es. Samsung Health da aggiornare o condizioni da accettare: Samsung mostra la sua schermata
                 if (e.hasResolution) e.resolve(activity) else shError = describe(e)
@@ -158,6 +158,7 @@ fun MainScreen() {
                 Text("1. Samsung Health", style = MaterialTheme.typography.titleMedium)
                 PermLine("Allenamenti", PERM_EXERCISE in granted)
                 PermLine("Percorsi GPS", PERM_ROUTE in granted)
+                HEALTH_PERMISSIONS.forEach { (label, perm) -> PermLine(label, perm in granted) }
                 if (shError.isNotEmpty()) Text(shError, color = MaterialTheme.colorScheme.error)
                 Text(
                     "Serve la modalità sviluppatore di Samsung Health (lettura dati): " +

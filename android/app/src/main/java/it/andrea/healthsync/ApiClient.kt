@@ -22,6 +22,23 @@ class ApiClient(private val baseUrl: String, private val token: String) {
     fun postRuns(runs: JSONArray): JSONObject =
         JSONObject(request("POST", "/api/ingest/runs", JSONObject().put("runs", runs).toString()))
 
+    /** Istante del dato di salute più recente ricevuto da questa fonte (null = niente). */
+    fun lastSyncData(source: String = SOURCE): Instant? {
+        val json = JSONObject(request("GET", "/api/ingest/last-sync-data?source=$source", null))
+        val times = mutableListOf<Instant>()
+        if (!json.isNull("sleep")) times += Instant.parse(json.getString("sleep"))
+        json.optJSONObject("metrics")?.let { m -> m.keys().forEach { k -> if (!m.isNull(k)) times += Instant.parse(m.getString(k)) } }
+        // il dato più recente decide da dove ripartire: tutti i tipi si sincronizzano insieme, e una metrica rara
+        // (es. il peso) non deve far rileggere settimane di frequenza cardiaca a ogni sincronizzazione
+        return times.maxOrNull()
+    }
+
+    fun postSleep(sessions: JSONArray): JSONObject =
+        JSONObject(request("POST", "/api/ingest/sleep", JSONObject().put("sessions", sessions).toString()))
+
+    fun postMetrics(points: JSONArray): JSONObject =
+        JSONObject(request("POST", "/api/ingest/metrics", JSONObject().put("source", SOURCE).put("points", points).toString()))
+
     private fun request(method: String, path: String, body: String?): String {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
         try {
