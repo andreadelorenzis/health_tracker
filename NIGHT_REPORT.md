@@ -11,7 +11,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 3 | Server MCP in sola lettura | fatto |
 | 4 | Report settimanale del coach | fatto |
 | 5 | Import completo, Sonno, Altri dati | fatto |
-| 6 | Dashboard personalizzabile | non iniziato |
+| 6 | Dashboard personalizzabile | fatto |
 | 7 | Workout tracker | non iniziato |
 | 8 | HealthSync: sonno e altri dati | non iniziato |
 | 9 | App Android Palestra | non iniziato |
@@ -76,6 +76,13 @@ Tutte facoltative; sono descritte in `.env.example`.
   - Un sonno sotto le 3 ore iniziato tra le 9 e le 20 è considerato un pisolino.
   - Peso: nell'export c'è un solo valore (74 kg, 1 ottobre).
 - **Da verificare a mano**: le pagine Sonno e Altri dati non le ho viste in un browser; ho verificato le API sui dati reali e la sintassi del JS.
+
+## 6. Dashboard personalizzabile
+- Nuova home `#/` con il menu: Dashboard · Attività · Corse · Sonno · Altri dati · Pasti · Assistente.
+- 16 tipi di card: km settimana e mese, ultima corsa, volume settimanale, record, ultima attività, allenamento della settimana, ultima notte, media sonno, calorie di oggi, proteine medie, integratori, metrica a scelta (con mini grafico), report del coach, domanda all'assistente.
+- **Modifica**: aggiungi dal catalogo, togli, riordina (drag su desktop, frecce su touch), rinomina, larghezza (stretta/media/larga), impostazioni della metrica, ripristino del predefinito.
+- Layout salvato sul server (`GET/PUT/DELETE /api/dashboard`, tabella `setting`); ogni card carica i suoi dati da sola e mostra il proprio errore.
+- **Da verificare a mano**: la pagina non l'ho vista in un browser (trascinamento compreso); API testate.
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.

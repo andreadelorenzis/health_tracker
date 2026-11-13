@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, coach, config, food, mcp_server
+from . import activities, coach, config, dashboard, food, mcp_server
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -48,6 +48,7 @@ app.include_router(food_router)
 app.include_router(agent_router)
 app.include_router(coach.router)
 app.include_router(health_router)
+app.include_router(dashboard.router)
 
 
 @app.exception_handler(ServiceError)

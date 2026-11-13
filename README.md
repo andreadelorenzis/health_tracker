@@ -63,6 +63,12 @@ L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri
    - **Server**: URL `http://<ip-pc>:8090` e il token `INGEST_TOKEN` del file `.env`, poi *Prova connessione*.
    - **Sincronizza ora** per la prima sincronizzazione (ultimi 30 giorni). Dopo, la sincronizzazione parte da sola ogni ora quando il telefono è su Wi-Fi.
 
+## Dashboard
+
+La home (`#/`) è una dashboard di card con i dati principali: km della settimana, allenamento della settimana, ultima notte, calorie di oggi, metriche a scelta con l'andamento, report del coach, volume settimanale, record, domanda veloce all'assistente e altre.
+
+Con **Modifica** si aggiungono card dal catalogo, si tolgono, si riordinano (trascinandole o con le frecce), si rinominano, si cambia la larghezza e, per la card "Metrica a scelta", la metrica e il periodo. **Ripristina predefinita** torna al layout iniziale. Il layout è salvato sul server, quindi telefono e PC vedono la stessa dashboard. Le card di dati non ancora presenti (per esempio il sonno prima del primo import) non compaiono.
+
 ## Attività
 
 La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** (`#/runs`) mostra solo le corse, e solo le corse contano per i record personali.
@@ -207,6 +213,7 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | GET | `/api/raw`, `/api/raw/{dataset}` | Dataset grezzi di Samsung Health e loro righe |
 | POST | `/api/ingest/sleep`, `/api/ingest/metrics` | Sonno e metriche dall'app (token) |
 | GET | `/api/ingest/last-sync-data` | Ultimi sonni e metriche ricevuti da una fonte (token) |
+| GET/PUT/DELETE | `/api/dashboard` | Layout della dashboard (token per PUT/DELETE) |
 | GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
 | POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |
 | POST | `/mcp` | Server MCP in sola lettura (token `MCP_TOKEN`) |

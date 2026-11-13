@@ -1513,8 +1513,12 @@ async function viewAgent() {
   });
 
   mountCoachCard(document.getElementById("coach-card"), { compact: true });
+  // domanda scritta nella card "Chiedi all'assistente" della Dashboard
+  const draft = store.get("agentDraft", "");
+  if (draft) store.set("agentDraft", "");
   await Promise.all([openConversation(store.get(AGENT_CONV, "")), loadConversations(), loadActionLog()]);
   document.getElementById("agent-text").focus();
+  if (draft) { document.getElementById("agent-text").value = draft; sendAgent(); }
 }
 
 // ---------- router ----------

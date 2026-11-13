@@ -153,6 +153,13 @@ class AgentAction(SQLModel, table=True):
     decided_at: NaiveDatetime | None = None
 
 
+class Setting(SQLModel, table=True):
+    """Impostazioni dell'app salvate sul server (es. il layout della Dashboard), come JSON."""
+    key: str = Field(primary_key=True)
+    value: str = ""
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 class CoachReport(SQLModel, table=True):
     """Report settimanale scritto dall'assistente. week_start = lunedì della settimana (data locale ISO)."""
     id: int | None = Field(default=None, primary_key=True)
