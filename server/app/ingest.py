@@ -158,8 +158,15 @@ def recompute(session: Session, run: Run):
 
 def ingest(session: Session, payload: IngestIn) -> dict:
     counts = {"created": 0, "updated": 0, "merged": 0}
+    created = []
     for r in payload.runs:
-        _, status = upsert_run(session, r)
+        run, status = upsert_run(session, r)
         counts[status] += 1
+        if status == "created":
+            created.append(run)
+    if created:
+        # un allenamento dell'orologio arrivato dopo la fine di una sessione di palestra: si collegano
+        from .gym.service import relink_new_runs
+        relink_new_runs(session, created)
     session.commit()
     return counts

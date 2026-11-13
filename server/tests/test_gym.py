@@ -167,3 +167,25 @@ def test_measurements_and_private_media(client, tmp_path, monkeypatch):
     assert not (config.DATA_DIR / "media" / "progress" / "x.exe").exists()
     client.delete(f"/api/gym/media/{up['id']}")
     assert list((config.DATA_DIR / "media" / "progress").iterdir()) == []
+
+
+def test_samsung_workout_arriving_later_takes_over_the_link(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=3)
+    sid = str(uuid.uuid4())
+    doc = {"name": "Spalle", "started_at": z(start), "ended_at": z(start + timedelta(minutes=50)), "status": "completed",
+           "exercises": [{"exercise_id": "Side_Lateral_Raise", "sets": [
+               {"id": str(uuid.uuid4()), "status": "done", "reps": 12, "weight_kg": 8,
+                "started_at": z(start + timedelta(minutes=5)), "completed_at": z(start + timedelta(minutes=6))}]}]}
+    gym_run = client.put(f"/api/gym/sessions/{sid}", json=doc).json()["run_id"]
+    assert client.get(f"/api/runs/{gym_run}").json()["exercise_type"] == "workout"
+
+    # l'orologio sincronizza dopo: allenamento di forza sovrapposto, con la FC
+    w = make_run("sh-later", start=start - timedelta(minutes=1), km=0.001, pace_s=3_600_000, with_route=False)
+    w.update(exercise_type="strength", end_time=z(start + timedelta(minutes=52)), distance_m=None,
+             hr=[{"t": z(start + timedelta(minutes=m)), "bpm": 90 + m} for m in range(52)])
+    client.post("/api/ingest/runs", json={"runs": [w]})
+    acts = client.get("/api/activities?include_short=true").json()["activities"]
+    assert len(acts) == 1 and acts[0]["exercise_type"] == "strength" and acts[0]["title"] == "Spalle"
+    s = client.get(f"/api/gym/sessions/{sid}").json()
+    assert s["run_id"] == acts[0]["id"] and s["exercises"][0]["sets"][0]["hr_max"] == 96
+    assert client.get(f"/api/runs/{gym_run}").status_code == 404

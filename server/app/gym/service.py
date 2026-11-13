@@ -548,6 +548,39 @@ def _fill_heart_rate(session: Session, ws: WorkoutSession):
             session.add(s)
 
 
+def relink_new_runs(session: Session, runs: list[Run]):
+    """Attività appena arrivate (es. l'allenamento di forza registrato dall'orologio) che si sovrappongono per
+    almeno metà a una sessione di palestra già collegata a un'attività creata dalla palestra: la sessione passa
+    all'attività dell'orologio, che ha la frequenza cardiaca, e quella della palestra viene eliminata."""
+    from ..models import RunSource
+    for run in runs:
+        if run.exercise_type in ("running", "treadmill", "workout"):
+            continue
+        rlen = max((run.end_time - run.start_time).total_seconds(), 1)
+        for ws in session.exec(select(WorkoutSession).where(WorkoutSession.status == "completed",
+                                                            WorkoutSession.run_id != None,  # noqa: E711
+                                                            WorkoutSession.started_at < run.end_time,
+                                                            WorkoutSession.ended_at > run.start_time)).all():
+            old = session.get(Run, ws.run_id)
+            if old is None or old.id == run.id:
+                continue
+            sources = set(session.exec(select(RunSource.source).where(RunSource.run_id == old.id)).all())
+            if sources != {"gym"}:
+                continue                          # già collegata a un'attività vera
+            overlap = (min(ws.ended_at, run.end_time) - max(ws.started_at, run.start_time)).total_seconds()
+            slen = max((ws.ended_at - ws.started_at).total_seconds(), 1)
+            if overlap / min(slen, rlen) < 0.5:
+                continue
+            ws.run_id = run.id
+            if not run.title:
+                run.title = ws.name
+            session.add_all([ws, run])
+            session.delete(old)
+            session.flush()
+            _fill_heart_rate(session, ws)
+            break
+
+
 def session_for_run(session: Session, run_id: int) -> dict | None:
     ws = session.exec(select(WorkoutSession).where(WorkoutSession.run_id == run_id)).first()
     return session_dict(session, ws.id) if ws else None
