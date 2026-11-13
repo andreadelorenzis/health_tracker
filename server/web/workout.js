@@ -244,8 +244,11 @@ async function woMenu(action, e, set) {
 function woBlockTimer(e) {
   const block = wo.s.exercises.filter((x) => x.block_index === e.block_index);
   const tpl = block[0];
-  // durata: dal blueprint (minuti × 60) se c'è, altrimenti 10 minuti; EMOM suona ogni minuto
-  const cap = (wo.s.template_blocks?.[e.block_index]?.time_cap_s) || 600;
+  // durata: dal workout di partenza; senza, EMOM = un minuto per giro, altrimenti 10 minuti. EMOM vibra ogni minuto
+  const tb = wo.s.template_blocks?.[e.block_index] || {};
+  const rounds = Math.max(1, ...block.flatMap((x) => x.sets.map((st) => st.round || 1)));
+  const cap = tb.time_cap_s || (tpl.block_kind === "emom" ? rounds * 60
+    : tpl.block_kind === "interval" && tb.work_s ? rounds * (tb.work_s + (tb.rest_s || 0)) : 600);
   const start = Date.now();
   clearInterval(wo.blockTimer);
   let lastMinute = 0;

@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, Form, Query, UploadFile
@@ -119,6 +120,8 @@ def active(session: Session = Depends(get_session)):
         return {"session": None}
     d = service.session_dict(session, a.id)
     d["last"] = service.last_performance(session, [e["exercise_id"] for e in d["exercises"]])
+    # i blocchi del workout di partenza: la modalità workout ne legge durate (EMOM/AMRAP) e intervalli
+    d["template_blocks"] = json.loads(a.template_snapshot or "{}").get("blocks", [])
     return {"session": d}
 
 

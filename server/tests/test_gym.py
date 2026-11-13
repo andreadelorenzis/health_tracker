@@ -64,6 +64,8 @@ def test_session_is_a_copy_and_blocks_blueprint_edits(client):
     assert s["status"] == "in_progress" and s["name"] == "Spinta A"
     assert [len(e["sets"]) for e in s["exercises"]] == [3, 3, 3]               # superset: una serie per giro
     assert [x["round"] for x in s["exercises"][1]["sets"]] == [1, 2, 3]
+    active = client.get("/api/gym/sessions/active").json()["session"]
+    assert active["template_blocks"][1]["kind"] == "superset" and active["template_blocks"][1]["rounds"] == 3
     assert s["exercises"][0]["sets"][0]["set_type"] == "warmup" and s["exercises"][0]["sets"][1]["rest_s"] == 120
 
     # durante l'allenamento i blueprint non si toccano, e non si apre una seconda sessione
