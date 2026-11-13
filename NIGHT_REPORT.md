@@ -2,6 +2,16 @@
 
 Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono stati toccati: le prove girano su una copia del DB.
 
+**In breve**: tutti e 10 i punti sono fatti e committati. Server: 88 test verdi (erano 51). App Android: HealthSync, app Palestra e app per l'orologio compilano; 10 unit test verdi. Tutte le pagine della dashboard sono state caricate con i dati reali in un browser simulato, senza errori. Quello che resta da verificare a mano è soprattutto su telefono e orologio (sezione "Da fare al mattino").
+
+## Da fare al mattino
+1. **Rivedi e unisci il branch**: `git log main..night/2026-11-13` (14 commit), poi `git checkout main && git merge night/2026-11-13`.
+2. **`.env`**: aggiungi almeno `MCP_TOKEN` se vuoi l'MCP; le altre variabili sono facoltative (tabella sotto).
+3. **Deploy**: `docker compose up -d --build`. Applica anche `extra_hosts` per Ollama. Entro un minuto il server scrive il report del coach della settimana scorsa (una chiamata a Gemini).
+4. **Reimporta l'export** per avere sonno e metriche: `docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_andredelo99_20261107025693` (circa 25 s).
+5. **Telefono**: reinstalla HealthSync (`android/`), concedi i permessi nuovi, "Sincronizza ora". Installa l'app Palestra (`android-gym/app`) e fai una prima sincronizzazione a casa.
+6. **Orologio**: installa `android-gym/wear` via ADB (istruzioni nel README, sezione Palestra).
+
 ## Stato
 
 | # | Punto | Stato |
@@ -36,7 +46,7 @@ Tutte facoltative; sono descritte in `.env.example`.
 - **Modifica dei pasti**: nello storico della pagina Pasti ogni pasto ha la matita ✏️. Si cambiano data, ora e tipo, le quantità, si tolgono voci e se ne aggiungono con una frase ("30 g di parmigiano"). Niente viene salvato finché non premi Salva.
 - **Frontend**: il router ora è una tabella di sezioni (`registerView`) e l'avvio è in `server/web/main.js`; le sezioni nuove avranno un file ciascuna.
 - Come provarlo: pagina Attività (casella "brevi"), pagina Pasti (matita su un pasto).
-- **Da verificare a mano**: l'editor dei pasti e il menu su telefono li ho controllati solo con i test delle API e il controllo di sintassi del JS, non in un browser.
+- **Da verificare a mano**: l'editor dei pasti (la pagina si carica, ma il salvataggio delle modifiche non l'ho cliccato) e il menu su un telefono vero.
 
 ## 2. Adapter OpenAI-compatibile + Ollama
 - Nuovo provider `openai_compat` (`server/app/agent/providers/openai_compat.py`): un solo adattatore per Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter. La chiave è facoltativa.
@@ -75,14 +85,14 @@ Tutte facoltative; sono descritte in `.env.example`.
   - L'export finisce il 5 novembre: finché HealthSync non sincronizza il sonno (punto 8), le ultime notti mancano e "Media 7 notti" resta vuota.
   - Un sonno sotto le 3 ore iniziato tra le 9 e le 20 è considerato un pisolino.
   - Peso: nell'export c'è un solo valore (74 kg, 1 ottobre).
-- **Da verificare a mano**: le pagine Sonno e Altri dati non le ho viste in un browser; ho verificato le API sui dati reali e la sintassi del JS.
+- **Da verificare a mano**: l'aspetto grafico (ipnogramma, grafici). Le pagine si caricano senza errori con i dati reali (vedi Prove end-to-end).
 
 ## 6. Dashboard personalizzabile
 - Nuova home `#/` con il menu: Dashboard · Attività · Corse · Sonno · Altri dati · Pasti · Assistente.
 - 16 tipi di card: km settimana e mese, ultima corsa, volume settimanale, record, ultima attività, allenamento della settimana, ultima notte, media sonno, calorie di oggi, proteine medie, integratori, metrica a scelta (con mini grafico), report del coach, domanda all'assistente.
 - **Modifica**: aggiungi dal catalogo, togli, riordina (drag su desktop, frecce su touch), rinomina, larghezza (stretta/media/larga), impostazioni della metrica, ripristino del predefinito.
 - Layout salvato sul server (`GET/PUT/DELETE /api/dashboard`, tabella `setting`); ogni card carica i suoi dati da sola e mostra il proprio errore.
-- **Da verificare a mano**: la pagina non l'ho vista in un browser (trascinamento compreso); API testate.
+- **Da verificare a mano**: aspetto e trascinamento delle card. Caricamento e modalità Modifica provati nel browser simulato.
 
 ## 7. Workout tracker
 - **Server** (`server/app/gym/`): libreria esercizi, workout (blueprint) a blocchi, sessioni con UUID e `PUT` idempotente, collegamento alle attività con FC per serie, progressi e record, misure, foto e video privati. 8 test, più 2 sui tool dell'assistente.
@@ -92,11 +102,11 @@ Tutte facoltative; sono descritte in `.env.example`.
 - **Web** (`#/gym`): riepilogo, editor dei workout, libreria con dettaglio e progressi, storico, misure e foto con confronto. Modalità workout (`#/gym/session`) con focus sulla serie, recupero, menu di modifica e visuale completa. Il dettaglio di un'attività di palestra mostra la sessione.
 - **Assistente**: 15 tool (8 di lettura, 7 di scrittura). Con un allenamento in corso il system prompt contiene la sessione e la serie corrente.
 - **Prova reale con Gemini**: "Creami un workout Petto e tricipiti: panca piana con bilanciere 4x8, croci con manubri 3x12, push down con corda 3x12" → ha cercato i tre esercizi in italiano, proposto il workout giusto e dopo la conferma l'ha creato.
-- **Limiti noti**:
-  - Il timer dei blocchi EMOM/AMRAP sul web usa 10 minuti se non c'è il time cap: la modalità workout non legge ancora la durata dal workout.
-  - Se l'allenamento Samsung arriva dopo che hai terminato la sessione, non viene collegato in automatico (resta un'attività a parte).
-  - La modalità web funziona solo online, come previsto: l'offline è compito dell'app Android.
-- **Da verificare a mano**: tutte le pagine della Palestra e la modalità workout non le ho viste in un browser; ho verificato API, tool e sintassi del JS.
+- **Sistemati a fine notte**:
+  - il timer dei blocchi EMOM/AMRAP/intervalli legge la durata dal workout (senza time cap: EMOM = un minuto per giro);
+  - un allenamento dell'orologio che arriva dopo la fine della sessione prende il collegamento: la sessione passa a quell'attività (che ha la FC), con FC per serie, e l'attività creata dalla palestra viene eliminata. Con test.
+- **Limite**: la modalità web funziona solo online, come previsto (l'offline è dell'app Android).
+- **Da verificare a mano**: aspetto della modalità workout su telefono, timer di recupero e vibrazione. Avvio di un allenamento e "Completa" provati nel browser simulato: la serie risulta fatta sul server.
 
 ## 8. HealthSync: sonno e altri dati
 - **Server**: `POST /api/ingest/sleep`, `POST /api/ingest/metrics` e `GET /api/ingest/last-sync-data` (fatti al punto 5, con i test). Il sonno dell'app si unisce a quello dell'export se inizio e fine coincidono entro 60 secondi.
@@ -139,9 +149,28 @@ Tutte facoltative; sono descritte in `.env.example`.
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.
 - Punti 3 e 4 in un solo commit, per lo stesso motivo (`main.py`, `config.py`).
 - Il punto 7 è diviso in tre commit: server, interfaccia, tool dell'assistente.
+- App Palestra con file JSON invece di Room, e FC dell'orologio dal sensore di sistema invece di Health Services: niente dipendenze nuove da scaricare e compilare di notte.
+- La dashboard è diventata la home; Corse è su `#/runs` (i vecchi link `#/run/{id}` funzionano).
+- L'MCP espone tutti i 24 tool di lettura dell'assistente (anche sonno, metriche e palestra aggiunti dopo il punto 3), nessuna scrittura.
 
 ## Prove end-to-end
-(aggiornato a fine notte)
+Tutte su una copia del DB reale, con il server avviato in locale sulla porta 8093.
+
+| Cosa | Esito |
+|---|---|
+| Domanda di lettura con qwen3:1.7b (Ollama) | Risposta corretta, 72 s su CPU |
+| MCP: `initialize`, `tools/list`, `tools/call` con curl e con MCP Inspector | OK, 401 senza token |
+| Report del coach con Gemini | Generato in 4 s, contenuto coerente con i dati |
+| Import dell'export reale (sonno, metriche, grezzi) | 24 s, nessun errore, ripetibile |
+| API di sonno e metriche sui dati reali | Valori plausibili (FC media 62-96 bpm al giorno, passi giornalieri, 15 notti negli ultimi 30 giorni) |
+| Creazione di un workout chiesta a Gemini, con conferma | Esercizi trovati in italiano, workout creato |
+| Immagine di un esercizio scaricata e messa in cache | OK, circa 70 KB |
+| **Smoke test della dashboard** (jsdom, tutte le pagine con i dati veri) | 20 pagine su 20 senza errori; modalità Modifica della dashboard; avvio di un allenamento e "Completa" salvato sul server |
+| Controllo statico di tutto il JavaScript (eslint, nomi indefiniti) | Nessun problema su circa 3.000 righe |
+
+Chiamate a Gemini in tutta la notte: circa 10.
 
 ## Spazio disco
 - Modello Ollama `qwen3:1.7b`: 1,4 GB.
+- Dipendenze Gradle per l'app dell'orologio (Wear Compose, play-services-wearable): qualche centinaio di MB nella cache di Gradle.
+- Tutto il resto (ambiente Python, jsdom, copia del DB) sta nella cartella temporanea della sessione, fuori dal progetto.
