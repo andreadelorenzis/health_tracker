@@ -1,0 +1,127 @@
+"""Carico e prontezza, obiettivi nutrizionali, backup del database."""
+import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlmodel import Session
+
+from app import backup, config, insights
+from app.db import get_engine
+from app.healthdata import service as health
+
+from .factories import make_run
+from .test_food import fake_item
+
+
+def z(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_training_load_ratio_and_alert(client):
+    now = datetime.now(timezone.utc).replace(hour=7, minute=0, second=0, microsecond=0)
+    runs = []
+    # quattro settimane leggere (una corsa a settimana), poi una settimana molto pesante
+    for w in range(1, 5):
+        runs.append(make_run(f"easy{w}", start=now - timedelta(days=7 * w + 3), km=5, with_route=False, with_hr=False))
+    for d in range(6):
+        runs.append(make_run(f"hard{d}", start=now - timedelta(days=d), km=12, with_route=False, with_hr=False))
+    client.post("/api/ingest/runs", json={"runs": runs})
+    out = client.get("/api/load?days=14").json()
+    today = out["today"]
+    assert today["acute"] > today["chronic"] > 0
+    assert today["ratio"] > 1.5 and today["zone"] == "rischio"
+    assert any("sovraccarico" in a for a in out["alerts"])
+    assert len(out["series"]) == 14
+
+
+def test_readiness_from_hrv_resting_hr_and_sleep(client):
+    today = datetime.now(config.LOCAL_TZ).date()
+    rows = []
+    for i in range(1, 31):
+        day = datetime.combine(today - timedelta(days=i), datetime.min.time())
+        rows += [{"metric": "sleeping_hrv", "ts": day, "value": 80 + (i % 5), "source": "t"},
+                 {"metric": "sleeping_hr", "ts": day, "value": 50 + (i % 3), "source": "t"}]
+    good = datetime.combine(today, datetime.min.time())
+    rows += [{"metric": "sleeping_hrv", "ts": good, "value": 95, "source": "t"},
+             {"metric": "sleeping_hr", "ts": good, "value": 48, "source": "t"}]
+    with Session(get_engine()) as s:
+        health.upsert_metrics(s, rows)
+        s.commit()
+    out = client.get("/api/load?days=14").json()
+    t = out["today"]
+    assert t["readiness"] >= 75 and t["hrv"] == 95 and t["resting_hr"] == 48 and t["hrv_z"] > 1
+
+    with Session(get_engine()) as s:                                  # notte pessima: HRV giù, FC su
+        health.upsert_metrics(s, [{"metric": "sleeping_hrv", "ts": good, "value": 60, "source": "t"},
+                                  {"metric": "sleeping_hr", "ts": good, "value": 58, "source": "t"}])
+        s.commit()
+    assert client.get("/api/load?days=14").json()["today"]["readiness"] < 45
+
+
+def test_nutrition_goals_and_gym_day_alert(client):
+    assert client.get("/api/food/goals").json()["targets"]["protein"] is None
+    client.post("/api/gym/measurements", json={"kind": "weight", "value": 75})
+    out = client.put("/api/food/goals", json={"calories": 2500, "protein_g_per_kg": 2}).json()
+    assert out["weight_kg"] == 75 and out["targets"]["protein"] == 150 and out["targets"]["calories"] == 2500
+
+    client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g di proteine
+    sid = str(uuid.uuid4())
+    start = datetime.now(timezone.utc) - timedelta(hours=1)
+    client.put(f"/api/gym/sessions/{sid}", json={"name": "Gambe", "started_at": z(start), "ended_at": z(start + timedelta(minutes=40)),
+                                                 "status": "completed", "exercises": []})
+    out = client.get("/api/food/goals").json()
+    today = out["days"][-1]
+    assert today["gym"] and today["low_protein_on_gym_day"] and today["percent"]["calories"] == 4
+    assert out["alerts"] and "palestra" in out["alerts"][0]
+    assert client.put("/api/food/goals", json={"calories": 100}).status_code == 422
+    assert client.put("/api/food/goals", json={}, headers={"Authorization": ""}).status_code == 401
+
+
+def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk"))
+    client.post("/api/ingest/runs", json={"runs": [make_run("r1")]})
+    b = client.post("/api/backups").json()
+    assert b["name"].endswith("-manuale.db") and b["size"] > 0
+    c = sqlite3.connect(tmp_path / "bk" / b["name"])
+    assert c.execute("select count(*) from run").fetchone()[0] == 1
+    c.close()
+
+    client.post("/api/ingest/runs", json={"runs": [make_run("r2", start=datetime(2026, 11, 4, 7, tzinfo=timezone.utc))]})
+    assert len(client.get("/api/activities").json()["activities"]) == 2
+    out = client.post(f"/api/backups/{b['name']}/restore").json()
+    assert out["safety_backup"].endswith("-prima-del-ripristino.db")
+    assert len(client.get("/api/activities").json()["activities"]) == 1          # tornato come al backup
+    assert client.post("/api/backups/passwd/restore").status_code == 404
+    assert client.post("/api/backups/health-20990101-000000.db/restore").status_code == 404
+    assert client.get("/api/backups", headers={"Authorization": ""}).status_code == 401
+
+    # rotazione: 7 giornalieri + 4 settimanali
+    folder = tmp_path / "bk"
+    for p in folder.glob("*.db"):
+        p.unlink()
+    day0 = datetime(2026, 11, 13)
+    for i in range(60):
+        (folder / f"health-{(day0 - timedelta(days=i)):%Y%m%d}-030000.db").write_bytes(b"x")
+    backup.rotate()
+    kept = sorted(p.name for p in folder.glob("*.db"))
+    assert len(kept) == 11 and kept[-1] == "health-20261113-030000.db"
+
+
+def test_maybe_backup_once_a_day_after_3am(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk2"))
+    tz = config.LOCAL_TZ
+    assert backup.maybe_backup(datetime(2026, 11, 13, 2, 0, tzinfo=tz)) is None
+    real_now = datetime.now(tz).replace(hour=4)
+    assert backup.maybe_backup(real_now) is not None
+    assert backup.maybe_backup(real_now) is None                                   # già fatto oggi
+
+
+def test_assistant_tools(client):
+    from app.agent.tools import TOOLS
+    assert TOOLS["training_load"].kind == "read" and TOOLS["set_nutrition_goals"].kind == "write"
+    with Session(get_engine()) as s:
+        t = TOOLS["nutrition_goals"]
+        assert "targets" in t.fn(s, t.validate({}))
+        t = TOOLS["training_load"]
+        assert len(t.fn(s, t.validate({"days": 14}))["series"]) == 14
+    assert insights.TYPE_RPE["walking"] < insights.TYPE_RPE["running"]

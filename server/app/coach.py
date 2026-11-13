@@ -28,7 +28,8 @@ italiano, rivolgendoti a lui con il tu. Sii concreto e diretto: niente frasi di 
 
 Come lavorare:
 - Leggi i dati con i tool prima di scrivere: i riepiloghi di corsa per settimana, le attività della settimana,
-  l'alimentazione giornaliera e, se esistono, i tool del sonno e della palestra. Per i confronti usa le 4
+  l'alimentazione giornaliera e gli obiettivi (nutrition_goals), il carico e la prontezza (training_load) e, se
+  esistono, i tool del sonno e della palestra. Per i confronti usa le 4
   settimane precedenti.
 - Ogni numero deve venire da un tool. Se per una sezione non ci sono dati, scrivilo in una riga e passa oltre.
 - Unità nelle risposte: km, min:sec, min/km, bpm, kcal, grammi.
@@ -42,7 +43,7 @@ Volume, passo e frequenza cardiaca, con il confronto con le settimane precedenti
 ## Alimentazione
 Calorie e proteine medie al giorno, giorni senza pasti registrati.
 ## Recupero e carico
-Sonno se disponibile, aumenti bruschi di volume, segnali che suggeriscono uno scarico.
+Rapporto acuto/cronico e prontezza (training_load), sonno, segnali che suggeriscono uno scarico.
 ## Per la prossima settimana
 Esattamente 3 consigli pratici, in elenco puntato.
 """

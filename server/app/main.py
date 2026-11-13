@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, coach, config, dashboard, food, mcp_server
+from . import activities, backup, coach, config, dashboard, food, insights, mcp_server
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -40,6 +40,7 @@ async def lifespan(_app):
     if food.enabled():
         threading.Thread(target=_warmup_food, daemon=True).start()
     coach.start_scheduler()
+    backup.start_scheduler()
     async with mcp_server.endpoint.lifespan():
         yield
 
@@ -51,6 +52,8 @@ app.include_router(coach.router)
 app.include_router(health_router)
 app.include_router(dashboard.router)
 app.include_router(gym_router)
+app.include_router(insights.router)
+app.include_router(backup.router)
 
 
 @app.exception_handler(ServiceError)

@@ -1,0 +1,145 @@
+"""Backup automatico del database SQLite.
+
+Ogni notte (dopo le 03:00, o al primo avvio utile se il server era spento) una copia consistente con la
+backup API di SQLite in data/backups/. Si tengono gli ultimi 7 giornalieri e uno per settimana per 4 settimane.
+Il ripristino fa prima un backup dello stato attuale, poi copia il backup scelto nel database.
+"""
+import re
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from fastapi import APIRouter, Depends
+
+from . import config
+from .deps import require_dashboard
+from .errors import NotFound, ServiceError
+
+router = APIRouter(prefix="/api/backups", dependencies=[Depends(require_dashboard)])
+NAME = re.compile(r"^health-(\d{8})-(\d{6})(?:-[a-z]+)?\.db$")
+_lock = threading.Lock()
+
+
+def backup_dir() -> Path:
+    d = Path(config.BACKUP_DIR) if config.BACKUP_DIR else config.DATA_DIR / "backups"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _db_path() -> Path:
+    if not config.DB_URL.startswith("sqlite:///"):
+        raise ServiceError("Il backup funziona solo con SQLite")
+    return Path(config.DB_URL.removeprefix("sqlite:///"))
+
+
+def make_backup(tag: str = "") -> dict:
+    with _lock:
+        now = datetime.now(config.LOCAL_TZ)
+        name = f"health-{now:%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.db"
+        target = backup_dir() / name
+        src = sqlite3.connect(_db_path())
+        dst = sqlite3.connect(target)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        rotate()
+        return info(target)
+
+
+def info(p: Path) -> dict:
+    m = NAME.match(p.name)
+    when = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S") if m else None
+    return {"name": p.name, "size": p.stat().st_size, "created": when.isoformat() if when else None}
+
+
+def list_backups() -> list[dict]:
+    return [info(p) for p in sorted(backup_dir().glob("health-*.db"), reverse=True) if NAME.match(p.name)]
+
+
+def rotate(keep_daily: int = 7, keep_weekly: int = 4):
+    """Tiene l'ultimo backup di ognuno degli ultimi 7 giorni e l'ultimo di ognuna delle 4 settimane precedenti."""
+    files = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), reverse=True)
+    keep, days, weeks = set(), [], []
+    for p in files:
+        d = datetime.strptime(NAME.match(p.name).group(1), "%Y%m%d").date()
+        if d not in days and len(days) < keep_daily:
+            days.append(d); keep.add(p)
+        elif d not in days:
+            wk = d.isocalendar()[:2]
+            if wk not in weeks and len(weeks) < keep_weekly:
+                weeks.append(wk); keep.add(p)
+    for p in files:
+        if p not in keep:
+            p.unlink(missing_ok=True)
+
+
+def restore(name: str) -> dict:
+    if not NAME.match(name):
+        raise NotFound("Backup non trovato")
+    src_path = backup_dir() / name
+    if not src_path.exists():
+        raise NotFound("Backup non trovato")
+    safety = make_backup("prima-del-ripristino")
+    with _lock:
+        src = sqlite3.connect(src_path)
+        dst = sqlite3.connect(_db_path())
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+    from .db import get_engine
+    get_engine().dispose()                       # le connessioni aperte rileggono il database ripristinato
+    return {"restored": name, "safety_backup": safety["name"]}
+
+
+def maybe_backup(now: datetime | None = None) -> dict | None:
+    """Un backup al giorno, dopo le 03:00 (o al primo avvio utile)."""
+    now = now or datetime.now(config.LOCAL_TZ)
+    if now.hour < 3:
+        return None
+    today = now.strftime("%Y%m%d")
+    if any(b["name"].startswith(f"health-{today}") for b in list_backups()):
+        return None
+    return make_backup()
+
+
+_started = False
+
+
+def start_scheduler():
+    global _started
+    if _started or not config.BACKUP_AUTO:
+        return
+    _started = True
+
+    def worker():
+        time.sleep(120)
+        while True:
+            try:
+                if b := maybe_backup():
+                    print(f"[backup] creato {b['name']}", flush=True)
+            except Exception as e:
+                print(f"[backup] non riuscito: {e}", flush=True)
+            time.sleep(3600)
+
+    threading.Thread(target=worker, daemon=True, name="backup").start()
+
+
+@router.get("")
+def backups():
+    return {"backups": list_backups(), "dir": str(backup_dir())}
+
+
+@router.post("")
+def backup_now():
+    return make_backup("manuale")
+
+
+@router.post("/{name}/restore")
+def restore_api(name: str):
+    return restore(name)
