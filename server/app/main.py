@@ -19,6 +19,7 @@ from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
 from .errors import ServiceError
 from .food.routes import router as food_router
+from .gym.routes import router as gym_router
 from .healthdata.routes import router as health_router
 from .ingest import IngestIn, ingest
 from .models import Run, RunSource
@@ -49,6 +50,7 @@ app.include_router(agent_router)
 app.include_router(coach.router)
 app.include_router(health_router)
 app.include_router(dashboard.router)
+app.include_router(gym_router)
 
 
 @app.exception_handler(ServiceError)
@@ -105,7 +107,8 @@ def list_runs(
 
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: int, session: Session = Depends(get_session)):
-    return activities.run_detail(session, run_id)
+    from .gym.service import session_for_run
+    return {**activities.run_detail(session, run_id), "gym_session": session_for_run(session, run_id)}
 
 
 @app.get("/api/stats/summary")

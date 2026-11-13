@@ -18,3 +18,7 @@ class NotFound(ServiceError):
 
 class Unavailable(ServiceError):
     status = 503
+
+
+class Conflict(ServiceError):
+    status = 409

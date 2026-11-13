@@ -22,6 +22,7 @@ def get_engine():
 
         from . import models  # noqa: F401  (registra le tabelle)
         from .healthdata import models as _health_models  # noqa: F401
+        from .gym import models as _gym_models  # noqa: F401
         new_catalog = not inspect(_engine).has_table("catalogitem")
         SQLModel.metadata.create_all(_engine)
         _add_missing_columns(_engine)
@@ -29,6 +30,9 @@ def get_engine():
             from .food.catalog import seed_catalog
             with Session(_engine) as s:
                 seed_catalog(s)
+        from .gym.exercises import seed_exercises
+        with Session(_engine) as s:
+            seed_exercises(s)                    # aggiunge solo quelli che mancano
     return _engine
 
 

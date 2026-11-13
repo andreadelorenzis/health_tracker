@@ -15,7 +15,7 @@ from .models import RUN_TYPES, BestEffort, HrSample, RoutePoint, Run, RunSource,
 from .timeutil import iso, local, to_utc_naive
 
 ExerciseType = Literal["running", "treadmill", "walking", "hiking", "cycling", "swimming",
-                       "strength", "yoga", "elliptical", "other"]
+                       "strength", "yoga", "elliptical", "workout", "other"]
 
 IS_RUN = Run.exercise_type.in_(RUN_TYPES)
 

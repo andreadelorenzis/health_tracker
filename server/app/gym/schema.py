@@ -1,0 +1,106 @@
+"""Schema dei blueprint (WorkoutTemplate.data) e del documento di una sessione (per la sincronizzazione)."""
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+BlockKind = Literal["straight", "superset", "circuit", "emom", "amrap", "interval"]
+SetType = Literal["warmup", "normal", "drop", "failure", "amrap"]
+SetStatus = Literal["planned", "done", "skipped"]
+
+
+class TemplateSet(BaseModel):
+    type: SetType = "normal"
+    reps: int | None = Field(None, ge=0, le=1000)
+    reps_max: int | None = Field(None, ge=0, le=1000, description="Per un intervallo, es. 8-12")
+    weight_kg: float | None = Field(None, ge=0, le=1000)
+    duration_s: int | None = Field(None, ge=0, le=24 * 3600)
+    distance_m: float | None = Field(None, ge=0, le=100_000)
+    rpe: float | None = Field(None, ge=1, le=10)
+    rest_s: int | None = Field(None, ge=0, le=3600)
+
+
+class TemplateExercise(BaseModel):
+    exercise_id: str = Field(min_length=1, max_length=120)
+    notes: str = Field("", max_length=500)
+    rest_s: int | None = Field(None, ge=0, le=3600, description="Recupero tra le serie, se non indicato nella serie")
+    sets: list[TemplateSet] = Field(default_factory=lambda: [TemplateSet()], min_length=1, max_length=30)
+
+
+class TemplateBlock(BaseModel):
+    kind: BlockKind = "straight"
+    rounds: int = Field(1, ge=1, le=50, description="Giri, per superset, circuiti, EMOM, intervalli")
+    rest_between_rounds_s: int | None = Field(None, ge=0, le=3600)
+    time_cap_s: int | None = Field(None, ge=0, le=4 * 3600, description="Durata massima (AMRAP) o totale (EMOM)")
+    work_s: int | None = Field(None, ge=0, le=3600, description="Intervalli: secondi di lavoro")
+    rest_s: int | None = Field(None, ge=0, le=3600, description="Intervalli: secondi di recupero")
+    name: str = Field("", max_length=80, description="es. Riscaldamento, Stretching")
+    notes: str = Field("", max_length=500)
+    exercises: list[TemplateExercise] = Field(min_length=1, max_length=30)
+
+
+class TemplateData(BaseModel):
+    schema_version: Literal[1] = 1
+    blocks: list[TemplateBlock] = Field(default_factory=list, max_length=30)
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    notes: str = Field("", max_length=2000)
+    blocks: list[TemplateBlock] = Field(default_factory=list, max_length=30)
+
+
+# ---------- documento di una sessione (PUT /api/gym/sessions/{id}) ----------
+
+class SetDoc(BaseModel):
+    id: str = Field(min_length=8, max_length=64)
+    round: int = Field(1, ge=1, le=50)
+    set_type: SetType = "normal"
+    status: SetStatus = "planned"
+    target_reps: int | None = Field(None, ge=0, le=1000)
+    target_reps_max: int | None = Field(None, ge=0, le=1000)
+    target_weight_kg: float | None = Field(None, ge=0, le=1000)
+    target_duration_s: int | None = Field(None, ge=0, le=24 * 3600)
+    target_distance_m: float | None = Field(None, ge=0, le=100_000)
+    target_rpe: float | None = Field(None, ge=1, le=10)
+    rest_s: int | None = Field(None, ge=0, le=3600)
+    reps: int | None = Field(None, ge=0, le=1000)
+    weight_kg: float | None = Field(None, ge=0, le=1000)
+    duration_s: int | None = Field(None, ge=0, le=24 * 3600)
+    distance_m: float | None = Field(None, ge=0, le=100_000)
+    rpe: float | None = Field(None, ge=1, le=10)
+    hr_avg: float | None = Field(None, gt=20, lt=260)
+    hr_max: float | None = Field(None, gt=20, lt=260)
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    notes: str = Field("", max_length=500)
+
+
+class ExerciseDoc(BaseModel):
+    exercise_id: str = Field(min_length=1, max_length=120)
+    block_index: int = Field(0, ge=0, le=100)
+    block_kind: BlockKind = "straight"
+    rest_s: int | None = Field(None, ge=0, le=3600)
+    notes: str = Field("", max_length=500)
+    sets: list[SetDoc] = Field(default_factory=list, max_length=60)
+
+
+class SessionDoc(BaseModel):
+    template_id: int | None = None
+    name: str = Field("Allenamento", min_length=1, max_length=120)
+    started_at: datetime
+    ended_at: datetime | None = None
+    status: Literal["in_progress", "completed", "discarded"] = "in_progress"
+    notes: str = Field("", max_length=2000)
+    rpe: float | None = Field(None, ge=1, le=10)
+    source: str = Field("web", max_length=20)
+    exercises: list[ExerciseDoc] = Field(default_factory=list, max_length=60)
+
+    @model_validator(mode="after")
+    def _times(self):
+        if self.ended_at and self.ended_at < self.started_at:
+            raise ValueError("la fine è prima dell'inizio")
+        ids = [s.id for e in self.exercises for s in e.sets]
+        if len(ids) != len(set(ids)):
+            raise ValueError("id delle serie duplicati")
+        return self

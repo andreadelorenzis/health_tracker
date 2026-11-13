@@ -1,0 +1,167 @@
+"""Workout tracker: esercizi, blueprint, sessioni, collegamento alle attività, misure, media."""
+import io
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from app import config
+
+from .factories import make_run
+
+BLUEPRINT = {
+    "name": "Spinta A", "notes": "petto e spalle",
+    "blocks": [
+        {"kind": "straight", "exercises": [
+            {"exercise_id": "Barbell_Bench_Press_-_Medium_Grip", "rest_s": 120, "sets": [
+                {"type": "warmup", "reps": 10, "weight_kg": 40},
+                {"reps": 8, "weight_kg": 70}, {"reps": 8, "weight_kg": 70}]}]},
+        {"kind": "superset", "rounds": 3, "exercises": [
+            {"exercise_id": "Side_Lateral_Raise", "sets": [{"reps": 12, "weight_kg": 8}]},
+            {"exercise_id": "Triceps_Pushdown", "sets": [{"reps": 12, "weight_kg": 25}]}]},
+    ],
+}
+
+
+def z(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_exercise_library(client):
+    r = client.get("/api/gym/exercises?q=panca").json()["exercises"]
+    assert any(e["id"] == "Dumbbell_Bench_Press" and e["name"] == "Panca piana con manubri" for e in r)
+    assert client.get("/api/gym/exercises?q=bench press").json()["exercises"]          # anche in inglese
+    legs = client.get("/api/gym/exercises?muscle=quadricipiti&limit=300").json()["exercises"]
+    assert legs and all("quadriceps" in e["primary_muscles"] for e in legs)
+    d = client.get("/api/gym/exercises/Barbell_Squat").json()
+    assert d["name"] == "Squat con bilanciere" and d["instructions"] and d["images"] == 2
+    assert d["video_search"].startswith("https://www.youtube.com/results?search_query=")
+
+    custom = client.post("/api/gym/exercises", json={"name": "Panca al muro", "primary_muscles": ["chest"]}).json()
+    assert custom["is_custom"] and custom["id"].startswith("custom-")
+    patched = client.patch(f"/api/gym/exercises/{custom['id']}", json={"video_url": "https://youtu.be/x"}).json()
+    assert patched["video_url"] == "https://youtu.be/x"
+    assert client.patch("/api/gym/exercises/Barbell_Squat", json={"video_url": "javascript:x"}).status_code == 400
+    assert client.delete("/api/gym/exercises/Barbell_Squat").status_code == 400          # solo i personalizzati
+    assert client.delete(f"/api/gym/exercises/{custom['id']}").status_code == 200
+
+
+def test_template_crud_and_validation(client):
+    t = client.post("/api/gym/templates", json=BLUEPRINT).json()
+    assert t["exercise_count"] == 3 and t["set_count"] == 3 + 3 * 2
+    assert t["blocks"][1]["exercises"][0]["name"] == "Alzate laterali"
+    bad = {**BLUEPRINT, "blocks": [{"kind": "straight", "exercises": [{"exercise_id": "Inventato"}]}]}
+    assert "inesistenti" in client.post("/api/gym/templates", json=bad).json()["detail"]
+    assert client.post("/api/gym/templates", json={**BLUEPRINT, "blocks": [{"kind": "yoga", "exercises": []}]}).status_code == 422
+    copy = client.post(f"/api/gym/templates/{t['id']}/duplicate").json()
+    assert copy["name"] == "Spinta A (copia)"
+    client.post(f"/api/gym/templates/{copy['id']}/archive")
+    assert [x["id"] for x in client.get("/api/gym/templates").json()["templates"]] == [t["id"]]
+    assert len(client.get("/api/gym/templates?archived=true").json()["templates"]) == 2
+
+
+def test_session_is_a_copy_and_blocks_blueprint_edits(client):
+    t = client.post("/api/gym/templates", json=BLUEPRINT).json()
+    s = client.post("/api/gym/sessions", json={"template_id": t["id"]}).json()
+    assert s["status"] == "in_progress" and s["name"] == "Spinta A"
+    assert [len(e["sets"]) for e in s["exercises"]] == [3, 3, 3]               # superset: una serie per giro
+    assert [x["round"] for x in s["exercises"][1]["sets"]] == [1, 2, 3]
+    assert s["exercises"][0]["sets"][0]["set_type"] == "warmup" and s["exercises"][0]["sets"][1]["rest_s"] == 120
+
+    # durante l'allenamento i blueprint non si toccano, e non si apre una seconda sessione
+    assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 409
+    assert client.post("/api/gym/templates", json=BLUEPRINT).status_code == 409
+    assert client.post("/api/gym/sessions", json={}).status_code == 409
+
+    # modifica della sessione: serie fatta con valori diversi, una serie in più
+    doc = client.get(f"/api/gym/sessions/{s['id']}").json()
+    put = {k: doc[k] for k in ("template_id", "name", "started_at", "status", "notes")}
+    put["exercises"] = [{k: e[k] for k in ("exercise_id", "block_index", "block_kind", "rest_s", "notes", "sets")} for e in doc["exercises"]]
+    first = put["exercises"][0]["sets"][1]
+    first.update(status="done", reps=10, weight_kg=72.5, completed_at=z(datetime.now(timezone.utc)))
+    put["exercises"][0]["sets"].append({"id": str(uuid.uuid4()), "target_reps": 6, "target_weight_kg": 75})
+    saved = client.put(f"/api/gym/sessions/{s['id']}", json=put).json()
+    assert saved["sets_done"] == 1 and len(saved["exercises"][0]["sets"]) == 4
+    assert client.put(f"/api/gym/sessions/{s['id']}", json=put).json()["sets_total"] == saved["sets_total"]  # idempotente
+    assert client.get(f"/api/gym/templates/{t['id']}").json()["set_count"] == 9                    # blueprint intatto
+
+    # fine: niente attività Samsung sovrapposta -> ne crea una di tipo "workout"
+    put["status"] = "completed"
+    done = client.put(f"/api/gym/sessions/{s['id']}", json=put).json()
+    assert done["status"] == "completed" and done["run_id"]
+    run = client.get(f"/api/runs/{done['run_id']}").json()
+    assert run["exercise_type"] == "workout" and run["gym_session"]["id"] == s["id"]
+    assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 200         # ora si può
+
+    # aggiorna il blueprint con quanto fatto
+    updated = client.post(f"/api/gym/sessions/{s['id']}/to-template", json={"template_id": t["id"]}).json()
+    bench = updated["blocks"][0]["exercises"][0]["sets"]
+    assert len(bench) == 4 and bench[1]["reps"] == 10 and bench[1]["weight_kg"] == 72.5
+
+    # scartata/eliminata: l'attività creata dalla palestra sparisce
+    assert client.delete(f"/api/gym/sessions/{s['id']}").status_code == 200
+    assert client.get(f"/api/runs/{done['run_id']}").status_code == 404
+
+
+def test_links_overlapping_samsung_workout_and_heart_rate(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
+    samsung = make_run("sh-strength", start=start, km=0.001, pace_s=3_600_000, with_route=False)
+    samsung.update(exercise_type="strength", end_time=z(start + timedelta(minutes=60)), distance_m=None,
+                   hr=[{"t": z(start + timedelta(minutes=m)), "bpm": 100 + m} for m in range(60)])
+    client.post("/api/ingest/runs", json={"runs": [samsung]})
+    run_id = client.get("/api/activities?include_short=true").json()["activities"][0]["id"]
+
+    sid = str(uuid.uuid4())
+    doc = {"name": "Gambe", "started_at": z(start + timedelta(minutes=2)), "ended_at": z(start + timedelta(minutes=58)),
+           "status": "completed", "source": "android",
+           "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
+               {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100,
+                "started_at": z(start + timedelta(minutes=10)), "completed_at": z(start + timedelta(minutes=12))}]}]}
+    out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
+    assert out["run_id"] == run_id                                         # nessuna attività nuova
+    s = out["exercises"][0]["sets"][0]
+    assert s["hr_avg"] == 111 and s["hr_max"] == 112                       # campioni tra il minuto 10 e 12
+    assert len(client.get("/api/activities?include_short=true").json()["activities"]) == 1
+
+    # record: una sessione successiva più pesante
+    sid2 = str(uuid.uuid4())
+    doc2 = {**doc, "started_at": z(start + timedelta(minutes=70)), "ended_at": z(start + timedelta(minutes=100)),
+            "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 110}]}]}
+    out2 = client.put(f"/api/gym/sessions/{sid2}", json=doc2).json()
+    assert out2["records"] == [{"exercise_id": "Barbell_Squat", "name": "Squat con bilanciere", "e1rm": 128.3,
+                                "set": "5 × 110 kg", "previous": 116.7}]
+    hist = client.get("/api/gym/exercises/Barbell_Squat").json()["history"]
+    assert hist["best"]["e1rm"] == 128.3 and len(hist["sessions"]) == 2
+    prog = client.get("/api/gym/progress").json()
+    assert prog["sessions"] == 2 and prog["muscles_7"][0]["muscle_it"] == "quadricipiti"
+    assert client.get(f"/api/gym/sessions/{sid2}").json()["last"]["Barbell_Squat"] == "5 × 110 kg"
+
+
+def test_put_session_validation(client):
+    sid = str(uuid.uuid4())
+    base = {"started_at": "2026-11-10T18:00:00", "exercises": [{"exercise_id": "Barbell_Squat", "sets": []}]}
+    assert client.put("/api/gym/sessions/non-uuid", json=base).status_code == 400
+    assert client.put(f"/api/gym/sessions/{sid}", json={**base, "exercises": [{"exercise_id": "Boh"}]}).status_code == 400
+    dup = str(uuid.uuid4())
+    twice = {**base, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": dup}, {"id": dup}]}]}
+    assert client.put(f"/api/gym/sessions/{sid}", json=twice).status_code == 422
+    assert client.put(f"/api/gym/sessions/{sid}", json=base, headers={"Authorization": ""}).status_code == 401
+
+
+def test_measurements_and_private_media(client, tmp_path, monkeypatch):
+    m = client.post("/api/gym/measurements", json={"kind": "waist", "value": 82.5}).json()
+    assert m["label"] == "Vita" and m["unit"] == "cm"
+    assert client.post("/api/gym/measurements", json={"kind": "orecchio", "value": 5}).status_code == 400
+    assert len(client.get("/api/gym/measurements").json()["measurements"]) == 1
+    client.delete(f"/api/gym/measurements/{m['id']}")
+
+    files = {"file": ("foto.jpg", io.BytesIO(b"\xff\xd8\xff fake jpeg"), "image/jpeg")}
+    up = client.post("/api/gym/media", files=files, data={"tag": "fronte"}).json()
+    assert up["kind"] == "photo" and up["tag"] == "fronte"
+    assert client.get(f"/api/gym/media/{up['id']}/file").content.startswith(b"\xff\xd8")
+    # le foto non sono mai pubbliche, nemmeno in lettura
+    assert client.get(f"/api/gym/media/{up['id']}/file", headers={"Authorization": ""}).status_code == 401
+    assert client.get("/api/gym/media", headers={"Authorization": ""}).status_code == 401
+    bad = {"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")}
+    assert client.post("/api/gym/media", files=bad).status_code == 400
+    assert not (config.DATA_DIR / "media" / "progress" / "x.exe").exists()
+    client.delete(f"/api/gym/media/{up['id']}")
+    assert list((config.DATA_DIR / "media" / "progress").iterdir()) == []
