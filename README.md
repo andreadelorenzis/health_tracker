@@ -96,7 +96,15 @@ La sezione **Palestra** (`#/gym`) è un workout tracker completo:
 
 L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare workout, avviare l'allenamento, segnare serie, aggiungere esercizi, terminare, registrare misure), sempre con la conferma. Quando c'è un allenamento in corso lo sa, e le richieste di modifica riguardano la sessione.
 
-Le app (Android offline e orologio) useranno `PUT /api/gym/sessions/{uuid}`: salva la sessione intera ed è idempotente.
+### App Android "Palestra" (offline)
+Nella cartella `android-gym/` c'è un'app separata da HealthSync per allenarsi anche fuori casa, dove il server non è raggiungibile.
+
+1. Apri `android-gym/` con Android Studio (oppure `./gradlew :app:assembleDebug`) e installa l'app.
+2. Impostazioni: URL del server e `INGEST_TOKEN`, poi **Sincronizza** una volta a casa: scarica i workout, la libreria esercizi e le immagini degli esercizi dei tuoi workout.
+3. In palestra funziona tutto offline: avvii un workout o un allenamento libero, modalità serie per serie (ripetizioni e kg con +/−, Completa/Salta, recupero con vibrazione, serie e riscaldamento in più, esercizi e stretching aggiunti, visuale di tutto l'allenamento). Ogni modifica si salva subito sul telefono.
+4. Quando il server torna raggiungibile, l'app invia gli allenamenti (`PUT /api/gym/sessions/{uuid}`, idempotente: rimandarli non crea doppioni). Lo fa da sola ogni ora su Wi-Fi e subito dopo un allenamento se c'è rete.
+
+I workout si creano e si modificano nella dashboard (o con l'assistente); l'app li scarica e basta.
 
 ## Sonno
 

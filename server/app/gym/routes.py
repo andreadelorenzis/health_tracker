@@ -18,7 +18,7 @@ auth = [Depends(require_dashboard)]
 
 @router.get("/exercises")
 def search(q: str = "", muscle: str = "", equipment: str = "", category: str = "",
-           limit: int = Query(50, ge=1, le=300), session: Session = Depends(get_session)):
+           limit: int = Query(50, ge=1, le=1000), session: Session = Depends(get_session)):
     return {"exercises": exercises.search_exercises(session, q, muscle, equipment, category, limit),
             "muscles": exercises.MUSCLES_IT, "equipment": exercises.EQUIPMENT_IT}
 

@@ -27,6 +27,13 @@ android/app/release/
 android/captures/
 # percorso dell'SDK sul tuo PC
 android/local.properties
+# app Palestra (android-gym): stesse esclusioni
+android-gym/.gradle/
+android-gym/.kotlin/
+android-gym/build/
+android-gym/*/build/
+android-gym/local.properties
+android-gym/.idea/
 android/.idea/
 .idea/
 *.iml

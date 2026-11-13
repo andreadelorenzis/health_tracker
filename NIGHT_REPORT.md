@@ -14,7 +14,7 @@ Branch: `night/2026-11-13` (nessun push). Il DB reale e il container non sono st
 | 6 | Dashboard personalizzabile | fatto |
 | 7 | Workout tracker | fatto |
 | 8 | HealthSync: sonno e altri dati | fatto |
-| 9 | App Android Palestra | non iniziato |
+| 9 | App Android Palestra | fatto |
 | 10 | App Wear OS | non iniziato |
 
 ## Variabili nuove per il `.env`
@@ -111,6 +111,17 @@ Tutte facoltative; sono descritte in `.env.example`.
   - che Samsung Health mostri e accetti i permessi nuovi (in modalità sviluppatore dovrebbero esserci tutti);
   - che dopo "Sincronizza ora" la pagina Sonno mostri le notti dopo il 5 novembre;
   - il volume della frequenza cardiaca: la prima sincronizzazione può inviare decine di migliaia di valori (a blocchi da 5.000).
+
+## 9. App Android Palestra
+- Progetto nuovo `android-gym/` (modulo `app`, pacchetto `it.andrea.gymtracker`, nome "Palestra"), separato da HealthSync. Con il suo `gradlew`.
+- **Offline**: workout, libreria esercizi, immagini e allenamenti stanno in file JSON nella memoria dell'app. Sincronizzazione con WorkManager (ogni ora su Wi-Fi, subito dopo un allenamento) e pulsante "Sincronizza": invia le sessioni non inviate con il `PUT` idempotente, poi scarica workout ed esercizi. Una sessione rifiutata dal server (es. 409) non blocca le altre.
+- **Schermate**: home (allenamento in corso, workout, allenamento libero, storico con "inviato / da inviare"), impostazioni con prova connessione, modalità workout, dettaglio.
+- **Modalità workout**: stesse regole del web (ordine con i superset alternati, Completa/Salta, recupero con vibrazione e ±15 s, + serie, + riscaldamento a metà peso, − serie, + esercizio, + stretching, passo dei kg 1,25/2,5/5, tocco su una serie per tornarci, termina con fatica e note, scarta).
+- **Scelta tecnica**: niente Room (servirebbe KSP e dipendenze nuove); file JSON con scrittura atomica. Per un uso personale basta, ed è lo stesso formato del server.
+- **Lato server**: la ricerca esercizi ora accetta `limit` fino a 1000, così l'app scarica tutta la libreria.
+- **Verifiche**: `assembleDebug` riuscito; 6 unit test sulla logica (pianificazione, ordine dei superset, serie aggiunte, documento per il server).
+- **Non fatto**: misure e foto dall'app (si fanno dalla dashboard); modifica dei workout dall'app.
+- **Da verificare sul telefono**: tutto il flusso. In particolare: prima sincronizzazione a casa, allenamento con il Wi-Fi spento, invio al ritorno a casa e comparsa nella dashboard.
 
 ## Scelte fatte al posto tuo
 - Un solo commit per il punto 1 invece dei due previsti: le modifiche toccano le stesse righe di `app.js`.

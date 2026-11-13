@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Il server gira in LAN su HTTP (es. http://192.168.1.50:8090).
+     Android non permette wildcard sugli IP nei domain-config, quindi abilitiamo
+     il cleartext per l'app: comunica solo con l'URL che imposti tu. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
