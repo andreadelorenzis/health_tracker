@@ -36,13 +36,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        // job orario e "Sincronizza ora" sono due job diversi: se partono insieme, il secondo lascia perdere
+        // periodica, rientro sul Wi-Fi e "Sincronizza ora" sono job diversi: se partono insieme, il secondo lascia perdere
         if (!running.compareAndSet(false, true)) {
             Log.i(TAG, "sincronizzazione già in corso, salto")
             return Result.success()
         }
         try {
-            return sync()
+            val result = sync()
+            val trigger = when {
+                TAG_MANUAL in tags -> "manuale"
+                TAG_WIFI in tags -> "rientro sul Wi-Fi"
+                else -> "periodica"
+            }
+            Prefs(applicationContext).let { it.addHistory(trigger, result is Result.Success, it.status) }
+            return result
         } finally {
             running.set(false)
         }
@@ -221,6 +228,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val NOW = "healthsync-now"
 
         private const val ON_WIFI = "healthsync-wifi"
+        // per lo storico in app: chi ha avviato la sincronizzazione
+        private const val TAG_MANUAL = "trigger-manual"
+        private const val TAG_WIFI = "trigger-wifi"
 
         /** Ogni 30 minuti sul Wi-Fi: raccoglie i dati che l'orologio passa al telefono quando è già connesso. */
         fun schedulePeriodic(context: Context) {
@@ -236,6 +246,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         fun syncOnWifi(context: Context) {
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .addTag(TAG_WIFI)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(ON_WIFI, ExistingWorkPolicy.KEEP, req)
@@ -244,6 +255,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         fun syncNow(context: Context) {
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .addTag(TAG_MANUAL)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)

@@ -100,6 +100,7 @@ fun MainScreen() {
     var shError by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(prefs.status) }
     var statusAt by remember { mutableStateOf(prefs.statusAt) }
+    var history by remember { mutableStateOf(prefs.history) }
 
     fun refreshPermissions() {
         scope.launch {
@@ -129,6 +130,7 @@ fun MainScreen() {
     // rilegge i permessi ogni volta che torni nell'app (es. dopo averli cambiati in Samsung Health)
     LifecycleResumeEffect(store) {
         refreshPermissions()
+        history = prefs.history
         onPauseOrDispose { }
     }
 
@@ -141,6 +143,7 @@ fun MainScreen() {
     LaunchedEffect(workInfos) {
         status = prefs.status
         statusAt = prefs.statusAt
+        history = prefs.history
     }
 
     Column(
@@ -213,7 +216,7 @@ fun MainScreen() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("3. Sincronizzazione", style = MaterialTheme.typography.titleMedium)
-                Text("Automatica ogni ora quando sei su Wi-Fi.", style = MaterialTheme.typography.bodySmall)
+                Text("Automatica appena torni su un Wi-Fi e ogni 30 minuti mentre ci sei.", style = MaterialTheme.typography.bodySmall)
                 Button(enabled = !running, onClick = { SyncWorker.syncNow(context) }) {
                     Text(when {
                         running -> "Sincronizzazione in corso…"
@@ -227,6 +230,17 @@ fun MainScreen() {
                     DateFormat.getDateTimeInstance().format(Date(statusAt)),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (history.isNotEmpty()) {
+                    Text("Ultime sincronizzazioni", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                    val fmt = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    history.forEach { h ->
+                        Text(
+                            "${fmt.format(Date(h.at))} · ${h.trigger} · " + if (h.ok) "✓" else "✗ ${h.msg}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (h.ok) Color.Unspecified else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
         }
 
