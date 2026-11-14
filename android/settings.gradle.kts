@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "HealthSync"
-include(":app")
+include(":app", ":wear")

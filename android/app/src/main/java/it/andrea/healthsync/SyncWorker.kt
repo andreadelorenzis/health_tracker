@@ -57,6 +57,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val store = HealthDataService.getStore(applicationContext)
         val reader = SamsungHealthReader(store)
         val api = ApiClient(prefs.serverUrl, prefs.token)
+        // allenamenti dell'orologio rimasti in attesa (es. fatti senza rete)
+        runCatching { GymRelay.flush(applicationContext) }
 
         return try {
             if (PERM_EXERCISE !in store.getGrantedPermissions(SHD_PERMISSIONS)) {

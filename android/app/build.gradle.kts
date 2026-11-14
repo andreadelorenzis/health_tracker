@@ -41,6 +41,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("com.google.android.gms:play-services-wearable:18.2.0") // ponte con l'app dell'orologio
     // Samsung Health Data SDK: il file .aar si scarica da developer.samsung.com (licenza Samsung,
     // non va nel repository) e si copia in app/libs/
     implementation(files("libs/samsung-health-data-api-1.1.0.aar"))

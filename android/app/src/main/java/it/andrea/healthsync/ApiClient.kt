@@ -39,6 +39,15 @@ class ApiClient(private val baseUrl: String, private val token: String) {
     fun postMetrics(points: JSONArray): JSONObject =
         JSONObject(request("POST", "/api/ingest/metrics", JSONObject().put("source", SOURCE).put("points", points).toString()))
 
+    // ---------- palestra (ponte con l'app dell'orologio) ----------
+
+    fun gymTemplates(): JSONArray = JSONObject(request("GET", "/api/gym/templates", null)).getJSONArray("templates")
+    fun gymExercises(): JSONArray = JSONObject(request("GET", "/api/gym/exercises?limit=1000", null)).getJSONArray("exercises")
+    fun gymActive(): JSONObject? = JSONObject(request("GET", "/api/gym/sessions/active", null)).optJSONObject("session")
+    fun putGymSession(id: String, doc: JSONObject): JSONObject = JSONObject(request("PUT", "/api/gym/sessions/$id", doc.toString()))
+    fun gymToTemplate(id: String, body: JSONObject): JSONObject =
+        JSONObject(request("POST", "/api/gym/sessions/$id/to-template", body.toString()))
+
     private fun request(method: String, path: String, body: String?): String {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
         try {

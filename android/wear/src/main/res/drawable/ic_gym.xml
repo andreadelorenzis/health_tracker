@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- manubrio: icona dell'attività in corso e della notifica -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M1,10h2V7h3v10H3v-3H1zM7,5h3v14H7zM10,11h4v2h-4zM14,5h3v14h-3zM18,7h3v3h2v4h-2v3h-3z" />
+</vector>

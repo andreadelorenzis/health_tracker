@@ -228,6 +228,30 @@ fun MainScreen() {
                 )
             }
         }
+
+        // --- Orologio ---
+        var gymPending by remember { mutableStateOf(GymRelay.pendingCount(context)) }
+        var gymResult by remember { mutableStateOf("") }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("4. Palestra sull'orologio", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "L'app Palestra del Galaxy Watch riceve i programmi da qui e manda gli allenamenti al server tramite " +
+                        "questo telefono, anche più tardi se il server non è raggiungibile.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(if (gymPending == 0) "Nessun allenamento in attesa" else "Allenamenti in attesa del server: $gymPending")
+                OutlinedButton(onClick = {
+                    gymResult = "Invio…"
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { GymRelay.flush(context) }
+                        gymPending = GymRelay.pendingCount(context)
+                        gymResult = if (ok) "Fatto" else "Server non raggiungibile: riprovo da solo quando c'è rete"
+                    }
+                }) { Text("Invia ora") }
+                if (gymResult.isNotEmpty()) Text(gymResult, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 
