@@ -110,20 +110,25 @@ L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare pr
 Sul telefono la palestra si usa dalla dashboard nel browser: non c'è un'app apposta.
 
 ### App per l'orologio (Galaxy Watch, Wear OS)
-Il modulo `android/wear` è l'allenamento al polso. Le schermate scorrono a scatto, una alla volta:
+Il modulo `android/wear` è l'allenamento al polso. Gli esercizi si decidono solo nel builder della dashboard: sull'orologio si cambiano numero di serie, ripetizioni e kg, e al telefono va solo l'allenamento registrato. I programmi non cambiano mai dall'orologio.
 
-- **sopra**: il riepilogo con tutti gli esercizi (attivo e completati in evidenza); toccandone uno si vedono serie, ripetizioni, peso e battito;
-- **all'avvio** (e ogni volta che torni sull'app): l'esercizio attivo con la serie («Serie 2 di 4», ✎ apre una rotella per cambiare il numero di serie), ripetizioni × kg (toccandoli si cambiano con le rotelle, dalla serie attiva in poi), ✓ per completare la serie, ↶ per annullare l'ultima, » per passare all'esercizio successivo;
-- **sotto**: un esercizio da fare per schermata, da impostare allo stesso modo; l'ultima ha il ＋ per aggiungere un esercizio (usati di recente o ricerca con la tastiera);
-- battito e durata sempre visibili in alto; la frequenza cardiaca media e massima si registra per ogni serie;
-- **indietro mette in pausa**, con **Termina** e **Riprendi**, come per la corsa;
-- **attività in corso** di Wear OS: durante l'allenamento l'icona sul quadrante riporta all'app.
-
-Il programma non si modifica dall'orologio: per salvarci le modifiche di un allenamento usa lo storico della dashboard («Aggiorna il programma»).
+- **Home**: i programmi arrivati dal telefono. Toccandone uno si apre la sua pagina con il nome, il numero di esercizi e tre pulsanti:
+  - **▶** avvia l'allenamento;
+  - **Obiettivi** (matita): serie, ripetizioni e kg di ogni esercizio. Restano solo sull'orologio e valgono quando avvii quel programma; «Ripristina» torna ai valori del programma;
+  - **Impostazioni** (ingranaggio): vibrazione a fine serie, schermo sempre acceso, avviso con vibrazione quando il battito supera una soglia. Valgono per tutti i programmi.
+- **Allenamento**, schermate a scatto:
+  - **sopra**: il riepilogo con tutti gli esercizi (attivo e completati in evidenza); toccandone uno si vedono serie, ripetizioni, peso e battito;
+  - **all'avvio** (e ogni volta che torni sull'app): l'esercizio attivo con la serie («Serie 2 di 4») e l'obiettivo della serie (ripetizioni × kg), ✓ per completare la serie, ↶ per annullare, » per passare all'esercizio successivo. ↶ sulla prima serie torna all'esercizio precedente (anche dopo un » premuto per sbaglio);
+  - **sotto**: un esercizio da fare per schermata;
+  - la ✎ accanto alle serie apre la rotella del numero di serie, poi l'elenco delle serie: toccandone una si cambiano ripetizioni e kg con le rotelle;
+  - battito e durata sempre visibili in alto; FC media e massima si registrano per ogni serie;
+  - **indietro mette in pausa**, con **Termina** e **Riprendi**, come per la corsa;
+  - **attività in corso** di Wear OS: durante l'allenamento l'icona sul quadrante riporta all'app.
+- **Riepilogo finale** (dopo Termina): tempo totale, FC media e massima, grafico del battito, esercizi fatti con le serie.
 
 Come funziona il collegamento:
 
-- **Il ponte è HealthSync**: l'app dell'orologio ha lo stesso applicationId di HealthSync (`it.andrea.healthsync`) ed è nello stesso progetto `android/`, quindi si parlano con il Wearable Data Layer. All'apertura l'orologio chiede a HealthSync programmi, libreria esercizi e l'eventuale allenamento in corso sul server (si può iniziare dalla dashboard e continuare al polso).
+- **Il ponte è HealthSync**: l'app dell'orologio ha lo stesso applicationId di HealthSync (`it.andrea.healthsync`) ed è nello stesso progetto `android/`, quindi si parlano con il Wearable Data Layer. All'apertura l'orologio chiede a HealthSync i programmi e l'eventuale allenamento in corso sul server (si può iniziare dalla dashboard e continuare al polso).
 - **Ogni modifica** fatta sull'orologio arriva al telefono, che la salva sul server (`PUT /api/gym/sessions/{uuid}`, idempotente). Se il server non è raggiungibile (es. in palestra senza VPN), HealthSync tiene l'ultima versione di ogni allenamento e riprova da solo quando torna la rete, oppure con «Invia ora» nella card **Palestra sull'orologio**.
 - **Offline**: l'allenamento resta sull'orologio anche senza telefono vicino e parte appena il telefono torna collegato.
 - **Installazione**: compila con Android Studio (progetto `android/`, configurazioni `app` e `wear`) oppure `./gradlew :app:assembleDebug :wear:assembleDebug`. Le due app vanno compilate sullo stesso PC (stessa chiave debug), altrimenti non si parlano. Sull'orologio attiva Opzioni sviluppatore → Debug ADB e Debug wireless, associa il PC (`adb pair <ip>:<porta-associazione>`), poi `adb connect <ip>:<porta>` e `adb -s <ip>:<porta> install -r android/wear/build/outputs/apk/debug/wear-debug.apk`. Al primo avvio concedi frequenza cardiaca e notifiche.

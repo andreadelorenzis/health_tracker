@@ -15,7 +15,8 @@
 
     <application
         android:label="@string/app_name"
-        android:icon="@drawable/ic_gym"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <!-- funziona insieme a HealthSync sul telefono, che porta i programmi e salva gli allenamenti sul server -->
@@ -25,8 +26,7 @@
         <activity
             android:name=".WearActivity"
             android:exported="true"
-            android:launchMode="singleTop"
-            android:keepScreenOn="true">
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

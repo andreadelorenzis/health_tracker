@@ -1,16 +1,17 @@
 package it.andrea.gymtracker
 
-import android.app.RemoteInput
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,19 +26,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +56,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -60,14 +72,15 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Picker
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.curvedText
 import androidx.wear.compose.material.rememberPickerState
-import androidx.wear.input.RemoteInputIntentHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,19 +96,28 @@ private val SURFACE = Color(0xFF1F2124)
 private val SURFACE_2 = Color(0xFF2C2F33)
 private val MUTED = Color(0xFF9AA0A6)
 
+/** Schermate fuori dall'allenamento. */
+private sealed interface Screen {
+    data object Home : Screen
+    data class Program(val id: Int) : Screen
+    data class Goals(val id: Int) : Screen
+    data class Settings(val id: Int) : Screen
+}
+
 /** Schermate sopra le pagine dell'allenamento. */
 private sealed interface Overlay {
-    data class SetsWheel(val ex: Int) : Overlay
-    data class ValuesWheel(val ex: Int) : Overlay
+    data class Edit(val ex: Int) : Overlay
     data class Detail(val ex: Int) : Overlay
-    data object AddExercise : Overlay
 }
 
 /**
  * App dell'orologio: allenamento al polso.
- * Pagine a scatto: riepilogo (sopra) · esercizio attivo (all'avvio) · esercizi successivi · aggiungi esercizio.
- * Indietro mette in pausa: Riprendi o Termina, come per la corsa.
- * I programmi arrivano dal telefono (HealthSync); ogni modifica torna al telefono, che la salva sul server.
+ * - Home: i programmi (arrivano dal telefono); toccandone uno: ▶ avvia, obiettivi (serie, ripetizioni, kg solo su
+ *   questo orologio), impostazioni.
+ * - Allenamento, pagine a scatto: riepilogo (sopra) · esercizio attivo (all'avvio) · esercizi successivi.
+ *   Indietro mette in pausa: Riprendi o Termina, come per la corsa. Termina apre il riepilogo dell'allenamento.
+ * Gli esercizi si decidono nel builder della dashboard: sull'orologio si cambiano solo serie, ripetizioni e kg,
+ * e al telefono va solo l'allenamento registrato.
  */
 class WearActivity : ComponentActivity() {
     // battito e notifica dell'attività in corso: appena concessi, il servizio riparte e li usa
@@ -119,15 +141,45 @@ private fun WearApp() {
     val ctx = LocalContext.current
     val store = remember { Store(ctx) }
     val version by Store.version.collectAsState()
+    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     LaunchedEffect(Unit) {
         launch(Dispatchers.IO) { WearLink.hello(ctx) }
         if (store.active() != null) WorkoutService.start(ctx)
     }
     val active = remember(version) { store.active() }
-    if (active != null) Workout(store, active, version)
-    else Home(store, version) { t ->
-        store.save(Plan.start(t))
-        WorkoutService.start(ctx)
+    val summary = remember(version) { store.summary() }
+
+    // schermo acceso durante l'allenamento (se scelto nelle impostazioni)
+    val keepOn = active != null && store.keepScreenOn
+    DisposableEffect(keepOn) {
+        val w = (ctx as? Activity)?.window
+        if (keepOn) w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { }
+    }
+
+    when {
+        active != null -> Workout(store, active, version)
+        summary != null -> FinishSummary(store, summary) { store.closeSummary(); screen = Screen.Home }
+        else -> {
+            BackHandler(enabled = screen != Screen.Home) {
+                screen = when (val s = screen) { is Screen.Goals -> Screen.Program(s.id); is Screen.Settings -> Screen.Program(s.id); else -> Screen.Home }
+            }
+            when (val s = screen) {
+                Screen.Home -> Home(store, version) { screen = Screen.Program(it) }
+                is Screen.Program -> store.template(s.id)?.let { t ->
+                    ProgramPage(store, t, version,
+                        onPlay = {
+                            store.save(Plan.start(store.effective(t)))
+                            WorkoutService.start(ctx)
+                            screen = Screen.Home
+                        },
+                        onGoals = { screen = Screen.Goals(s.id) },
+                        onSettings = { screen = Screen.Settings(s.id) })
+                } ?: run { screen = Screen.Home }
+                is Screen.Goals -> store.template(s.id)?.let { t -> Goals(store, t, version) } ?: run { screen = Screen.Home }
+                is Screen.Settings -> Settings(store, version)
+            }
+        }
     }
 }
 
@@ -144,47 +196,56 @@ private fun persist(ctx: android.content.Context, store: Store, s: JSONObject) {
 
 private fun JSONObject.setsList(): List<JSONObject> = Plan.sets(this).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
 
-// ---------- home ----------
+private fun templateExercises(t: JSONObject): List<JSONObject> = (0 until (t.optJSONArray("blocks")?.length() ?: 0)).flatMap { b ->
+    val exs = t.getJSONArray("blocks").getJSONObject(b).getJSONArray("exercises")
+    (0 until exs.length()).map { exs.getJSONObject(it) }
+}
 
+/** "8 rip × 70 kg" (o "30 s"): il fatto per le serie completate, altrimenti l'obiettivo. */
+private fun setText(st: JSONObject): String {
+    val timed = Plan.timed(st)
+    val v1 = Plan.value(st, if (timed) "duration_s" else "reps")?.let { Plan.fmt(it) + if (timed) " s" else " rip" } ?: "–"
+    val v2 = Plan.value(st, "weight_kg")?.let { "${Plan.fmt(it)} kg" }
+    return listOfNotNull(v1, v2).joinToString(" × ")
+}
+
+// ---------- home, programma, obiettivi, impostazioni ----------
+
+/** Lista con scorrimento a ghiera e il tempo in alto. */
 @Composable
-private fun Home(store: Store, version: Int, start: (JSONObject?) -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val templates = remember(version) { store.templates() }
-    val pending = remember(version) { store.unsynced().size }
+private fun WatchList(content: ScalingLazyListScope.() -> Unit) {
     val state = rememberScalingLazyListState()
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         ScalingLazyColumn(Modifier.fillMaxSize().focusRequester(focus), state = state,
             contentPadding = PaddingValues(top = 36.dp, bottom = 40.dp, start = 10.dp, end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Text("Si comincia?", fontSize = 13.sp, color = MUTED) }
-            templates.forEachIndexed { n, t ->
-                item {
-                    val names = (0 until (t.optJSONArray("blocks")?.length() ?: 0)).flatMap { b ->
-                        val exs = t.getJSONArray("blocks").getJSONObject(b).getJSONArray("exercises")
-                        (0 until exs.length()).map { exs.getJSONObject(it).optString("name") }
-                    }
-                    ProgramCard(t.optString("name"), "${t.optInt("exercise_count")} esercizi · ${t.optInt("set_count")} serie",
-                        names.take(3).joinToString(" · "), highlight = n == 0) { start(t) }
-                }
-            }
-            item {
-                Box(Modifier.fillMaxWidth().border(1.5.dp, SURFACE_2, RoundedCornerShape(22.dp)).clickable { start(null) }
-                    .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Text("＋ Allenamento libero", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-            }
-            if (templates.isEmpty()) item { Small("Nessun programma: crealo dalla dashboard") }
-            item {
-                Text("↻ Aggiorna dal telefono", fontSize = 12.sp, color = ACCENT,
-                    modifier = Modifier.clickable { scope.launch(Dispatchers.IO) { WearLink.hello(ctx) } }.padding(8.dp))
-            }
-            if (pending > 0) item { Small("$pending allenamenti da inviare al telefono") }
-            if (store.info.isNotBlank()) item { Small(store.info) }
-        }
+            verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
         TimeText()
+    }
+}
+
+@Composable
+private fun Home(store: Store, version: Int, open: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val templates = remember(version) { store.templates().filter { templateExercises(it).isNotEmpty() } }
+    val pending = remember(version) { store.unsynced().size }
+    WatchList {
+        item { Text("Si comincia?", fontSize = 13.sp, color = MUTED) }
+        templates.forEachIndexed { n, t ->
+            item {
+                ProgramCard(t.optString("name"), exercisesLabel(templateExercises(t).size),
+                    templateExercises(t).take(3).joinToString(" · ") { it.optString("name") }, highlight = n == 0) { open(t.optInt("id")) }
+            }
+        }
+        if (templates.isEmpty()) item { Small("Nessun programma: crealo nella dashboard, poi apri l'app con il telefono vicino") }
+        item {
+            Text("↻ Aggiorna dal telefono", fontSize = 12.sp, color = ACCENT,
+                modifier = Modifier.clickable { scope.launch(Dispatchers.IO) { WearLink.hello(ctx) } }.padding(8.dp))
+        }
+        if (pending > 0) item { Small("$pending allenamenti da inviare al telefono") }
+        if (store.info.isNotBlank()) item { Small(store.info) }
     }
 }
 
@@ -200,6 +261,99 @@ private fun ProgramCard(name: String, sub: String, preview: String, highlight: B
     }
 }
 
+/** Pagina del programma: nome, numero di esercizi; obiettivi · ▶ · impostazioni. */
+@Composable
+private fun ProgramPage(store: Store, t: JSONObject, version: Int, onPlay: () -> Unit, onGoals: () -> Unit, onSettings: () -> Unit) {
+    val count = templateExercises(t).size
+    val custom = remember(version) { store.overrides(t.optInt("id")).length() > 0 }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2A1A10), Color.Black)))) {
+        Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
+            Text(t.optString("name"), fontWeight = FontWeight.Bold, fontSize = 18.sp, textAlign = TextAlign.Center, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, lineHeight = 21.sp)
+            Text(exercisesLabel(count), fontSize = 13.sp, color = MUTED, modifier = Modifier.padding(top = 2.dp))
+            if (custom) Text("obiettivi personalizzati", fontSize = 10.sp, color = ACCENT, modifier = Modifier.padding(top = 2.dp))
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconCircle(Icons.Filled.Edit, "Obiettivi", 40, SURFACE_2, onGoals)
+                IconCircle(Icons.Filled.PlayArrow, "Avvia", 58, ACCENT, onPlay)
+                IconCircle(Icons.Filled.Settings, "Impostazioni", 40, SURFACE_2, onSettings)
+            }
+        }
+        TimeText()
+    }
+}
+
+/** Obiettivi del programma, solo su questo orologio: serie, ripetizioni e kg di ogni esercizio. */
+@Composable
+private fun Goals(store: Store, t: JSONObject, version: Int) {
+    val id = t.optInt("id")
+    val keys = remember(t) { Plan.exerciseKeys(t) }
+    var reset by remember { mutableIntStateOf(0) }
+    val draft = remember(id, reset) { Plan.draft(store.effective(t)) }
+    var editing by remember { mutableStateOf<Int?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    val custom = remember(version) { store.overrides(id) }
+
+    editing?.let { i ->
+        ExerciseEditor(Plan.ex(draft, i), onChange = {
+            val o = store.overrides(id)
+            o.put(keys[i], Plan.templateSets(Plan.ex(draft, i)))
+            store.saveOverrides(id, o)
+            tick++
+        }, onClose = { editing = null })
+        return
+    }
+    WatchList {
+        item { Text("Obiettivi", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        item { Small("Solo su questo orologio") }
+        for (i in 0 until Plan.exercises(draft).length()) {
+            val e = Plan.ex(draft, i)
+            val sets = e.setsList()
+            val ref = sets.firstOrNull { it.optString("set_type") != "warmup" } ?: sets.firstOrNull()
+            item(key = "$i-$tick") {
+                Column(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(18.dp))
+                    .then(if (custom.has(keys[i])) Modifier.border(1.dp, ACCENT.copy(alpha = 0.6f), RoundedCornerShape(18.dp)) else Modifier)
+                    .clickable { editing = i }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(e.optString("name"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${sets.size} serie" + (ref?.let { " · " + setText(it) } ?: ""), fontSize = 11.sp, color = MUTED)
+                }
+            }
+        }
+        if (custom.length() > 0) item {
+            Text("↺ Ripristina il programma", fontSize = 12.sp, color = ACCENT,
+                modifier = Modifier.clickable { store.saveOverrides(id, JSONObject()); reset++ }.padding(8.dp))
+        }
+    }
+}
+
+/** Impostazioni dell'app (valgono per tutti i programmi). */
+@Composable
+private fun Settings(store: Store, version: Int) {
+    val alerts = listOf(0) + (150..190 step 5).toList()
+    WatchList {
+        item { Text("Impostazioni", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        item(key = "vib-$version") { SettingRow("Vibrazione a fine serie", if (store.vibrateOnSet) "Sì" else "No") { store.vibrateOnSet = !store.vibrateOnSet } }
+        item(key = "screen-$version") { SettingRow("Schermo sempre acceso", if (store.keepScreenOn) "Sì" else "No") { store.keepScreenOn = !store.keepScreenOn } }
+        item(key = "hr-$version") {
+            SettingRow("Avviso battito alto", if (store.hrAlert == 0) "Spento" else "≥ ${store.hrAlert} bpm") {
+                store.hrAlert = alerts[(alerts.indexOf(store.hrAlert) + 1) % alerts.size]
+            }
+        }
+        item { Small("L'avviso vibra al massimo una volta al minuto. Valgono per tutti i programmi.") }
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (value == "No" || value == "Spento") MUTED else ACCENT)
+    }
+}
+
 // ---------- allenamento ----------
 
 @Composable
@@ -212,9 +366,9 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
 
     val c = Plan.cur(s)
     val n = Plan.exercises(s).length()
-    // pagine: 0 riepilogo · 1 esercizio attivo · poi gli esercizi da fare · ultima: aggiungi
+    // pagine: 0 riepilogo · 1 esercizio attivo · poi gli esercizi da fare
     val upcoming = remember(version) { (0 until n).filter { it != c && !Plan.finished(Plan.ex(s, it)) } }
-    val pageCount = 2 + upcoming.size + 1
+    val pageCount = 2 + upcoming.size
     val pager = rememberPagerState(initialPage = 1) { pageCount }
 
     // tornando sull'app (dalla home o dal quadrante) si riparte dall'esercizio attivo
@@ -228,35 +382,14 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
     BackHandler(enabled = overlay == null && !paused) { Plan.pause(s); save() }
 
     when (val o = overlay) {
-        is Overlay.SetsWheel -> SetsWheel(Plan.ex(s, o.ex)) { count -> if (count != null) { Plan.setCount(Plan.ex(s, o.ex), count); save() }; overlay = null }
-        is Overlay.ValuesWheel -> {
-            val e = Plan.ex(s, o.ex)
-            val from = Plan.activeSet(e).coerceAtLeast(0)
-            ValuesWheel(e, from) { reps, kg ->
-                if (reps != null) {
-                    val ref = e.setsList().getOrNull(from)
-                    Plan.applyFrom(e, from, if (ref != null && Plan.timed(ref)) "duration_s" else "reps", reps)
-                    Plan.applyFrom(e, from, "weight_kg", kg)
-                    save()
-                }
-                overlay = null
-            }
-        }
+        is Overlay.Edit -> ExerciseEditor(Plan.ex(s, o.ex), onChange = ::save, onClose = { overlay = null })
         is Overlay.Detail -> Detail(Plan.ex(s, o.ex)) { overlay = null }
-        Overlay.AddExercise -> ExercisePicker(store) { id, name, cat ->
-            if (id != null) { Plan.addExercise(s, id, name, cat == "stretching"); save() }
-            overlay = null
-        }
         null -> Box(Modifier.fillMaxSize().background(Color.Black)) {
             PagerWithCrown(pager, pageCount) { page ->
-                when {
-                    page == 0 -> SummaryPage(s, c) { overlay = Overlay.Detail(it) }
-                    page == 1 -> ActivePage(s, c, onChange = ::save, onSets = { overlay = Overlay.SetsWheel(it) },
-                        onValues = { overlay = Overlay.ValuesWheel(it) }, onAdd = { overlay = Overlay.AddExercise })
-                    page == pageCount - 1 -> AddPage { overlay = Overlay.AddExercise }
-                    else -> upcoming.getOrNull(page - 2)?.let { i ->
-                        UpcomingPage(s, i, onSets = { overlay = Overlay.SetsWheel(i) }, onValues = { overlay = Overlay.ValuesWheel(i) })
-                    }
+                when (page) {
+                    0 -> SummaryPage(s, c) { overlay = Overlay.Detail(it) }
+                    1 -> ActivePage(store, s, c, onChange = ::save, onEdit = { overlay = Overlay.Edit(it) })
+                    else -> upcoming.getOrNull(page - 2)?.let { i -> UpcomingPage(s, i) { overlay = Overlay.Edit(i) } }
                 }
             }
             PageDots(pager.currentPage, pageCount)
@@ -266,9 +399,9 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
                 onEnd = {
                     Plan.resumeWorkout(s)
                     Plan.finish(s, null, s.optString("notes"))
+                    store.saveSummary(s)
                     save()
                     WorkoutService.stop(ctx)
-                    store.info = "Allenamento salvato: lo invio al server tramite il telefono"
                 })
         }
     }
@@ -303,7 +436,8 @@ private fun PagerWithCrown(pager: PagerState, pageCount: Int, page: @Composable 
         }
         true
     }.focusRequester(focus).focusable()) { p ->
-        Box(Modifier.fillMaxSize().padding(top = 30.dp, bottom = 8.dp), contentAlignment = Alignment.Center) { page(p) }
+        // in alto lo spazio per battito e durata curvi
+        Box(Modifier.fillMaxSize().padding(top = 42.dp, bottom = 10.dp), contentAlignment = Alignment.Center) { page(p) }
     }
 }
 
@@ -318,17 +452,16 @@ private fun PageDots(current: Int, count: Int) {
     }
 }
 
-/** Esercizio attivo: serie, valori, completa / annulla / prossimo esercizio. */
+/** Esercizio attivo: serie (✎ per cambiarle), obiettivo della serie, annulla / completa / prossimo esercizio. */
 @Composable
-private fun ActivePage(s: JSONObject, c: Int, onChange: () -> Unit, onSets: (Int) -> Unit, onValues: (Int) -> Unit, onAdd: () -> Unit) {
+private fun ActivePage(store: Store, s: JSONObject, c: Int, onChange: () -> Unit, onEdit: (Int) -> Unit) {
     val ctx = LocalContext.current
     if (c < 0) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(20.dp)) {
-            val empty = Plan.exercises(s).length() == 0
-            Text(if (empty) "🏋️" else "💪", fontSize = 30.sp)
-            Text(if (empty) "Aggiungi il primo esercizio" else "Esercizi finiti", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            RoundIcon("+", 52, ACCENT, onClick = onAdd)
-            if (!empty) Small("Indietro per terminare")
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(horizontal = 24.dp)) {
+            Text("💪", fontSize = 26.sp)
+            Text("Esercizi finiti", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Small("Indietro per terminare")
+            if (Plan.exercises(s).length() > 0) RoundIcon("↶", 34, SURFACE_2) { if (Plan.undoLast(s)) onChange() }
         }
         return
     }
@@ -337,10 +470,10 @@ private fun ActivePage(s: JSONObject, c: Int, onChange: () -> Unit, onSets: (Int
     val active = Plan.activeSet(e)
     var setStart by remember(c, active) { mutableLongStateOf(System.currentTimeMillis()) }
     val normal = sets.count { it.optString("set_type") != "warmup" }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (Plan.grouped(e)) Text(if (e.optString("block_kind") == "superset") "SUPERSERIE" else "CIRCUITO", fontSize = 10.sp, color = ACCENT, letterSpacing = 1.sp)
-        Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (Plan.grouped(e)) Text(if (e.optString("block_kind") == "superset") "SUPERSERIE" else "CIRCUITO", fontSize = 9.sp, color = ACCENT, letterSpacing = 1.sp)
+        Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val label = when {
                 active < 0 -> "Serie finite"
@@ -348,68 +481,57 @@ private fun ActivePage(s: JSONObject, c: Int, onChange: () -> Unit, onSets: (Int
                 else -> "Serie ${sets.take(active + 1).count { it.optString("set_type") != "warmup" }} di $normal"
             }
             Text(label, fontSize = 13.sp, color = if (active < 0) DONE else MUTED)
-            MiniButton("✎") { onSets(c) }
+            MiniButton("✎") { onEdit(c) }
         }
-        if (active >= 0) ValuesPill(sets[active]) { onValues(c) }
+        if (active >= 0) ValuesPill(sets[active])
         Spacer(Modifier.height(2.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            RoundIcon("↶", 38, SURFACE_2) { if (Plan.undoLast(s)) onChange() }
-            if (active >= 0) RoundIcon("✓", 64, ACCENT) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            RoundIcon("↶", 32, SURFACE_2) { if (Plan.undoLast(s)) onChange() }
+            if (active >= 0) RoundIcon("✓", 52, ACCENT) {
                 val end = System.currentTimeMillis()
                 val st = sets[active]
                 Plan.completeSet(s, c, active, Instant.ofEpochMilli(end), Instant.ofEpochMilli(setStart))
                 WorkoutService.hrBetween(setStart, end)?.let { (avg, max) -> st.put("hr_avg", Math.round(avg * 10) / 10.0).put("hr_max", max) }
-                ctx.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+                if (store.vibrateOnSet) ctx.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
                 setStart = end
                 onChange()
-            } else RoundIcon("»", 64, ACCENT) { Plan.completeExercise(s); onChange() }
-            RoundIcon("»", 38, SURFACE_2, enabled = active >= 0) { Plan.completeExercise(s); onChange() }
+            } else RoundIcon("»", 52, ACCENT) { Plan.completeExercise(s); onChange() }
+            RoundIcon("»", 32, SURFACE_2, enabled = active >= 0) { Plan.completeExercise(s); onChange() }
         }
     }
 }
 
-/** Ripetizioni × kg della serie: tocco per cambiarli con le rotelle. */
+/** Ripetizioni × kg della serie attiva (solo da leggere: si cambiano con ✎). */
 @Composable
-private fun ValuesPill(st: JSONObject, onClick: () -> Unit) {
+private fun ValuesPill(st: JSONObject) {
     val timed = Plan.timed(st)
     val v1 = Plan.value(st, if (timed) "duration_s" else "reps")?.let { Plan.fmt(it) } ?: "–"
     val v2 = Plan.value(st, "weight_kg")?.let { Plan.fmt(it) }
-    Row(Modifier.background(SURFACE, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 4.dp),
+    Row(Modifier.background(SURFACE, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 3.dp),
         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(v1, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(v1, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(if (timed) "s" else "rip", fontSize = 11.sp, color = MUTED, modifier = Modifier.padding(bottom = 4.dp))
         if (v2 != null) {
-            Text(" × ", fontSize = 16.sp, color = MUTED, modifier = Modifier.padding(bottom = 2.dp))
-            Text(v2, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(" × ", fontSize = 15.sp, color = MUTED, modifier = Modifier.padding(bottom = 2.dp))
+            Text(v2, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text("kg", fontSize = 11.sp, color = MUTED, modifier = Modifier.padding(bottom = 4.dp))
         }
     }
 }
 
-/** Esercizio successivo: si imposta (serie, ripetizioni, kg), ma si completa solo quando diventa quello attivo. */
+/** Esercizio successivo: numero di serie e ✎ (serie, poi ripetizioni e kg di ognuna). */
 @Composable
-private fun UpcomingPage(s: JSONObject, i: Int, onSets: () -> Unit, onValues: () -> Unit) {
+private fun UpcomingPage(s: JSONObject, i: Int, onEdit: () -> Unit) {
     val e = Plan.ex(s, i)
-    val sets = e.setsList()
-    val ref = sets.getOrNull(Plan.activeSet(e)) ?: sets.lastOrNull()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("DOPO", fontSize = 10.sp, color = MUTED, letterSpacing = 1.sp)
         Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, maxLines = 2,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.alpha(0.9f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${sets.size} serie", fontSize = 13.sp, color = MUTED)
-            MiniButton("✎", onSets)
+            Text("${e.setsList().size} serie", fontSize = 13.sp, color = MUTED)
+            MiniButton("✎", onEdit)
         }
-        if (ref != null) ValuesPill(ref, onValues)
-    }
-}
-
-@Composable
-private fun AddPage(onAdd: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        RoundIcon("+", 64, ACCENT, onClick = onAdd)
-        Text("Aggiungi esercizio", fontSize = 13.sp, color = MUTED)
     }
 }
 
@@ -417,11 +539,8 @@ private fun AddPage(onAdd: () -> Unit) {
 @Composable
 private fun SummaryPage(s: JSONObject, c: Int, onOpen: (Int) -> Unit) {
     val n = Plan.exercises(s).length()
-    val all = (0 until n).flatMap { Plan.ex(s, it).setsList() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 24.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text("${all.count { it.optString("status") == "done" }}/${all.size} serie", fontSize = 12.sp, color = MUTED)
-        if (n == 0) Small("Ancora nessun esercizio")
         for (i in 0 until n) {
             val e = Plan.ex(s, i)
             val sets = e.setsList()
@@ -441,125 +560,118 @@ private fun SummaryPage(s: JSONObject, c: Int, onOpen: (Int) -> Unit) {
     }
 }
 
-/** Dettaglio di un esercizio: serie, ripetizioni, peso. */
+/** Riga di una serie: numero (R = riscaldamento, ✓ = fatta), ripetizioni × kg, battito medio. */
+@Composable
+private fun SetRow(st: JSONObject, number: Int, onClick: (() -> Unit)? = null) {
+    val warm = st.optString("set_type") == "warmup"
+    val status = st.optString("status")
+    Row(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(14.dp))
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 10.dp, vertical = 7.dp).alpha(if (status == "skipped") 0.45f else 1f),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(20.dp).background(if (status == "done") DONE else SURFACE_2, CircleShape), contentAlignment = Alignment.Center) {
+            Text(if (status == "done") "✓" else if (warm) "R" else "$number", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Text(setText(st), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        st.optIntOrNull("hr_avg")?.let { Text("$it bpm", fontSize = 10.sp, color = HEART) }
+    }
+}
+
+/** Numeri delle serie: le serie di riscaldamento non contano. */
+private fun setNumbers(sets: List<JSONObject>): List<Int> {
+    var n = 0
+    return sets.map { if (it.optString("set_type") != "warmup") ++n else 0 }
+}
+
+/** Dettaglio di un esercizio: serie, ripetizioni, peso, battito. */
 @Composable
 private fun Detail(e: JSONObject, back: () -> Unit) {
     val sets = e.setsList()
-    Column(Modifier.fillMaxSize().background(Color.Black).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 30.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center)
-        var number = 0
-        sets.forEach { st ->
-            val warm = st.optString("set_type") == "warmup"
-            if (!warm) number++
-            val status = st.optString("status")
-            val timed = Plan.timed(st)
-            val v1 = Plan.value(st, if (timed) "duration_s" else "reps")?.let { Plan.fmt(it) + if (timed) " s" else "" } ?: "–"
-            val v2 = Plan.value(st, "weight_kg")?.let { "${Plan.fmt(it)} kg" }
-            Row(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp)
-                .alpha(if (status == "skipped") 0.45f else 1f),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(20.dp).background(if (status == "done") DONE else SURFACE_2, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(if (status == "done") "✓" else if (warm) "R" else "$number", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Text(listOfNotNull(v1, v2).joinToString(" × "), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                st.optIntOrNull("hr_avg")?.let { Text("♥$it", fontSize = 10.sp, color = HEART) }
+    val numbers = setNumbers(sets)
+    WatchList {
+        item { Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center) }
+        sets.forEachIndexed { j, st -> item { SetRow(st, numbers[j]) } }
+        item { Text("Indietro", fontSize = 12.sp, color = ACCENT, modifier = Modifier.clickable(onClick = back).padding(8.dp)) }
+    }
+}
+
+/**
+ * Modifica di un esercizio: rotella del numero di serie → elenco delle serie → tocco su una serie → rotelle di
+ * ripetizioni (o secondi) e kg di quella serie. Indietro torna al passo precedente.
+ */
+@Composable
+private fun ExerciseEditor(e: JSONObject, onChange: () -> Unit, onClose: () -> Unit) {
+    var step by remember { mutableIntStateOf(-2) }                     // -2 serie · -1 elenco · j valori della serie j
+    var tick by remember { mutableIntStateOf(0) }
+    BackHandler { if (step >= 0) step = -1 else onClose() }
+    val sets = e.setsList()
+    when {
+        step == -2 -> SetsWheel(e) { count -> Plan.setCount(e, count); onChange(); tick++; step = -1 }
+        step == -1 -> {
+            val numbers = setNumbers(sets)
+            WatchList {
+                item { Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                item { Small("Tocca una serie per ripetizioni e kg") }
+                sets.forEachIndexed { j, st -> item(key = "$j-$tick") { SetRow(st, numbers[j]) { step = j } } }
+                item { RoundIcon("✓", 40, ACCENT, onClick = onClose) }
             }
         }
-        Text("Indietro", fontSize = 12.sp, color = ACCENT, modifier = Modifier.clickable(onClick = back).padding(8.dp))
+        else -> sets.getOrNull(step)?.let { st ->
+            val label = if (st.optString("set_type") == "warmup") "Riscaldamento" else "Serie ${setNumbers(sets)[step]}"
+            ValuesWheel(st, label) { v1, kg ->
+                Plan.setValue(st, if (Plan.timed(st)) "duration_s" else "reps", v1)
+                Plan.setValue(st, "weight_kg", kg)
+                onChange(); tick++; step = -1
+            }
+        } ?: run { step = -1 }
     }
 }
 
 /** Rotella per il numero di serie. */
 @Composable
-private fun SetsWheel(e: JSONObject, done: (Int?) -> Unit) {
+private fun SetsWheel(e: JSONObject, done: (Int) -> Unit) {
     val count = e.setsList().size.coerceAtLeast(1)
     val state = rememberPickerState(initialNumberOfOptions = 20, initiallySelectedOption = (count - 1).coerceIn(0, 19))
     Column(Modifier.fillMaxSize().background(Color.Black).padding(top = 28.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween) {
         Text("Serie", fontSize = 13.sp, color = MUTED)
-        Picker(state = state, contentDescription = "Numero di serie", modifier = Modifier.size(width = 90.dp, height = 120.dp)) { i ->
+        Picker(state = state, contentDescription = "Numero di serie", modifier = Modifier.size(width = 90.dp, height = 104.dp)) { i ->
             Text("${i + 1}", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = if (i == state.selectedOption) Color.White else MUTED)
         }
         RoundIcon("✓", 46, ACCENT) { done(state.selectedOption + 1) }
     }
 }
 
-/** Rotelle per ripetizioni (o secondi) e kg, dalla serie attiva in poi. */
+/** Rotelle per ripetizioni (o secondi) e kg di una serie. */
 @Composable
-private fun ValuesWheel(e: JSONObject, from: Int, done: (Double?, Double?) -> Unit) {
-    val ref = e.setsList().getOrNull(from) ?: e.setsList().lastOrNull() ?: JSONObject()
-    val timed = Plan.timed(ref)
+private fun ValuesWheel(st: JSONObject, title: String, done: (Double, Double?) -> Unit) {
+    val timed = Plan.timed(st)
     val step1 = if (timed) 5 else 1
     val max1 = if (timed) 120 else 100                                // 0..600 s o 0..100 ripetizioni
-    val v1 = ((Plan.value(ref, if (timed) "duration_s" else "reps") ?: if (timed) 30.0 else 10.0) / step1).toInt().coerceIn(0, max1)
+    val v1 = ((Plan.value(st, if (timed) "duration_s" else "reps") ?: if (timed) 30.0 else 10.0) / step1).toInt().coerceIn(0, max1)
     val kgOptions = 501                                                // 0..250 kg a passi di 0,5
-    val v2 = ((Plan.value(ref, "weight_kg") ?: 0.0) * 2).toInt().coerceIn(0, kgOptions - 1)
+    val v2 = ((Plan.value(st, "weight_kg") ?: 0.0) * 2).toInt().coerceIn(0, kgOptions - 1)
     val p1 = rememberPickerState(initialNumberOfOptions = max1 + 1, initiallySelectedOption = v1)
     val p2 = rememberPickerState(initialNumberOfOptions = kgOptions, initiallySelectedOption = v2)
     Column(Modifier.fillMaxSize().background(Color.Black).padding(top = 26.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween) {
-        Text(if (from > 0) "Da questa serie in poi" else "Tutte le serie", fontSize = 11.sp, color = MUTED)
+        Text(title, fontSize = 12.sp, color = MUTED)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Picker(state = p1, contentDescription = if (timed) "Secondi" else "Ripetizioni", modifier = Modifier.size(width = 70.dp, height = 110.dp)) { i ->
+                Picker(state = p1, contentDescription = if (timed) "Secondi" else "Ripetizioni", modifier = Modifier.size(width = 70.dp, height = 96.dp)) { i ->
                     Text("${i * step1}", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (i == p1.selectedOption) Color.White else MUTED)
                 }
                 Text(if (timed) "sec" else "rip", fontSize = 10.sp, color = MUTED)
             }
             Text("×", fontSize = 18.sp, color = MUTED)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Picker(state = p2, contentDescription = "Chili", modifier = Modifier.size(width = 90.dp, height = 110.dp)) { i ->
+                Picker(state = p2, contentDescription = "Chili", modifier = Modifier.size(width = 90.dp, height = 96.dp)) { i ->
                     Text(Plan.fmt(i / 2.0), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (i == p2.selectedOption) Color.White else MUTED)
                 }
                 Text("kg", fontSize = 10.sp, color = MUTED)
             }
         }
         RoundIcon("✓", 46, ACCENT) { done((p1.selectedOption * step1).toDouble(), (p2.selectedOption / 2.0).takeIf { it > 0 }) }
-    }
-}
-
-/** Scelta dell'esercizio: quelli usati di recente, oppure la ricerca con la tastiera. */
-@Composable
-private fun ExercisePicker(store: Store, done: (String?, String, String) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        r.data?.let { RemoteInput.getResultsFromIntent(it)?.getCharSequence("q")?.toString() }?.let { query = it }
-    }
-    val results = remember(query) {
-        if (query.isBlank()) store.recentExercises().map { Triple(it.first, it.second, "") }
-        else store.search(query).map { Triple(it.optString("i"), it.optString("n"), it.optString("c")) }
-    }
-    val state = rememberScalingLazyListState()
-    ScalingLazyColumn(Modifier.fillMaxSize().background(Color.Black), state = state,
-        contentPadding = PaddingValues(top = 30.dp, bottom = 40.dp, start = 10.dp, end = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        item {
-            Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(ACCENT, ACCENT_DARK)), RoundedCornerShape(22.dp)).clickable {
-                val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
-                RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(RemoteInput.Builder("q").setLabel("Cerca esercizio").build()))
-                launcher.launch(intent)
-            }.padding(12.dp), contentAlignment = Alignment.Center) {
-                Text(if (query.isBlank()) "🔎 Cerca" else "🔎 «$query»", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (query.isBlank() && results.isNotEmpty()) item { Small("Usati di recente") }
-        if (results.isEmpty()) item {
-            Small(when {
-                query.isBlank() -> "Cerca un esercizio per nome"
-                store.exercises().isEmpty() -> "Libreria non ancora scaricata: apri l'app con il telefono vicino"
-                else -> "Nessun esercizio trovato"
-            })
-        }
-        results.forEach { (id, name, cat) ->
-            item {
-                Box(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(18.dp)).clickable { done(id, name, cat) }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(name, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        item { Text("Annulla", fontSize = 12.sp, color = ACCENT, modifier = Modifier.clickable { done(null, "", "") }.padding(8.dp)) }
     }
 }
 
@@ -583,13 +695,88 @@ private fun PauseOverlay(onResume: () -> Unit, onEnd: () -> Unit) {
     }
 }
 
+// ---------- riepilogo finale ----------
+
+/** Dopo «Termina»: tempo, battito (medio, massimo, andamento) ed esercizi fatti con le serie. */
+@Composable
+private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val hr = remember(s) { store.hr(s.optString("id")) }
+    val endMs = runCatching { Instant.parse(s.getString("ended_at")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
+    val elapsed = Plan.elapsedMs(s, endMs) / 1000
+    val exercises = (0 until Plan.exercises(s).length()).map { Plan.ex(s, it) }.filter { e -> e.setsList().any { it.optString("status") == "done" } }
+    val doneSets = exercises.sumOf { e -> e.setsList().count { it.optString("status") == "done" } }
+    val avg = hr.takeIf { it.isNotEmpty() }?.map { it.second }?.average()?.toInt()
+    val max = hr.maxOfOrNull { it.second }
+    WatchList {
+        item { Text("Allenamento finito", fontSize = 12.sp, color = MUTED) }
+        item { Text(s.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        item { Text(clock(elapsed), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = ACCENT) }
+        item { Small("${exercisesLabel(exercises.size)} · $doneSets serie") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Stat(avg?.toString() ?: "--", "FC media")
+                Stat(max?.toString() ?: "--", "FC max")
+            }
+        }
+        if (hr.size >= 2) item { HrChart(hr) }
+        exercises.forEach { e ->
+            val sets = e.setsList()
+            val numbers = setNumbers(sets)
+            item { Text(e.optString("name"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+            sets.forEachIndexed { j, st -> if (st.optString("status") == "done") item { SetRow(st, numbers[j]) } }
+        }
+        item { Box(Modifier.padding(top = 8.dp)) { RoundIcon("✓", 46, ACCENT, onClick = close) } }
+    }
+}
+
+@Composable
+private fun Stat(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = HEART)
+        Text(label, fontSize = 10.sp, color = MUTED)
+    }
+}
+
+/** Andamento del battito durante l'allenamento. */
+@Composable
+private fun HrChart(points: List<Pair<Long, Int>>) {
+    val t0 = points.first().first
+    val span = (points.last().first - t0).coerceAtLeast(1).toFloat()
+    val lo = points.minOf { it.second } - 5
+    val hi = points.maxOf { it.second } + 5
+    Column(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(14.dp)).padding(10.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            Text("Battito", fontSize = 10.sp, color = MUTED, modifier = Modifier.weight(1f))
+            Text("$lo–$hi bpm", fontSize = 10.sp, color = MUTED)
+        }
+        Canvas(Modifier.fillMaxWidth().height(56.dp).padding(top = 4.dp)) {
+            val path = Path()
+            points.forEachIndexed { i, (t, v) ->
+                val x = (t - t0) / span * size.width
+                val y = size.height - (v - lo).toFloat() / (hi - lo) * size.height
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawLine(SURFACE_2, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+            drawPath(path, HEART, style = Stroke(width = 2.dp.toPx()))
+        }
+    }
+}
+
 // ---------- componenti ----------
 
 @Composable
 private fun RoundIcon(text: String, sizeDp: Int, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(sizeDp.dp).alpha(if (enabled) 1f else 0.35f).background(color, CircleShape)
+    Box(Modifier.requiredSize(sizeDp.dp).alpha(if (enabled) 1f else 0.35f).background(color, CircleShape)
         .clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(text, fontSize = (sizeDp * 0.42f).sp, fontWeight = FontWeight.Bold, color = Color.White)
+    }
+}
+
+@Composable
+private fun IconCircle(icon: ImageVector, description: String, sizeDp: Int, color: Color, onClick: () -> Unit) {
+    Box(Modifier.size(sizeDp.dp).background(color, CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size((sizeDp * 0.5f).dp))
     }
 }
 
@@ -602,6 +789,8 @@ private fun MiniButton(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun Small(text: String) = Text(text, fontSize = 11.sp, color = MUTED, textAlign = TextAlign.Center)
+
+private fun exercisesLabel(n: Int) = if (n == 1) "1 esercizio" else "$n esercizi"
 
 private fun clock(seconds: Long): String {
     val s = seconds.coerceAtLeast(0)

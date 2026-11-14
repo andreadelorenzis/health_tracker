@@ -11,7 +11,8 @@ import java.util.UUID
  * - l'esercizio corrente è in "cur_ex" (campo locale, il server lo ignora); si va avanti solo con completeExercise;
  * - la riga di una serie modifica l'obiettivo, e anche il valore fatto se la serie è già completata;
  * - nei blocchi a giri (superserie, circuiti) dopo ogni serie si passa all'esercizio successivo del blocco;
- * - la sessione è "modificata" se la sua struttura è diversa da quella del programma di partenza.
+ * - l'orologio non modifica i programmi: gli "obiettivi" cambiati sull'orologio (serie, ripetizioni, kg) restano qui,
+ *   per programma ed esercizio, e valgono quando si avvia quel programma (withOverrides).
  * Nessuna dipendenza da Android: si testa sulla JVM.
  */
 object Plan {
@@ -136,17 +137,41 @@ object Plan {
         st.put("status", "planned").put("completed_at", JSONObject.NULL)
     }
 
-    /** Annulla l'ultima serie completata (in tutto l'allenamento) e torna al suo esercizio. */
-    fun undoLast(s: JSONObject): Boolean {
+    /** Esercizi dello stesso blocco a giri (o solo l'esercizio, per le serie classiche). */
+    private fun group(s: JSONObject, i: Int): List<Int> {
+        val e = ex(s, i)
+        return if (grouped(e)) (0 until exercises(s).length()).filter { ex(s, it).optInt("block_index") == e.optInt("block_index") } else listOf(i)
+    }
+
+    private fun lastDone(s: JSONObject, idx: List<Int>): Pair<Int, Int>? {
         var best: Pair<Int, Int>? = null
         var bestAt = ""
-        for (i in 0 until exercises(s).length()) setList(ex(s, i)).forEachIndexed { j, st ->
+        for (i in idx) setList(ex(s, i)).forEachIndexed { j, st ->
             val at = st.optString("completed_at", "")
             if (st.optString("status") == "done" && at >= bestAt) { best = i to j; bestAt = at }
         }
-        val p = best ?: return false
-        reopenSet(set(s, p))
-        setCur(s, p.first)
+        return best
+    }
+
+    /**
+     * Annulla: riapre l'ultima serie fatta dell'esercizio corrente (o del suo blocco). Se non ce ne sono, torna
+     * all'esercizio precedente: le serie saltate (es. «avanti» premuto per sbaglio) tornano da fare, altrimenti si
+     * riapre la sua ultima serie fatta.
+     */
+    fun undoLast(s: JSONObject): Boolean {
+        val c = cur(s)
+        if (c >= 0) lastDone(s, group(s, c))?.let { p -> reopenSet(set(s, p)); setCur(s, p.first); return true }
+        val first = if (c >= 0) group(s, c).min() else exercises(s).length()
+        val prev = (first - 1 downTo 0).firstOrNull { setList(ex(s, it)).isNotEmpty() } ?: return false
+        val idx = group(s, prev)
+        val skipped = idx.flatMap { setList(ex(s, it)) }.filter { it.optString("status") == "skipped" }
+        if (skipped.isNotEmpty()) {
+            skipped.forEach { it.put("status", "planned") }
+            setCur(s, queue(s).firstOrNull { (i, j) -> i in idx && planned(set(s, i to j)) }?.first ?: idx.min())
+        } else {
+            val p = lastDone(s, idx) ?: return false
+            reopenSet(set(s, p)); setCur(s, p.first)
+        }
         return true
     }
 
@@ -159,10 +184,6 @@ object Plan {
             removeSet(e, j)
         }
     }
-
-    /** Stesso valore sulle serie da fare a partire da [from] (la serie attiva e le successive). */
-    fun applyFrom(e: JSONObject, from: Int, key: String, v: Double?) =
-        setList(e).forEachIndexed { j, st -> if (j >= from && planned(st)) setValue(st, key, v) }
 
     fun finished(e: JSONObject) = setList(e).let { it.isNotEmpty() && it.none(::planned) }
 
@@ -214,113 +235,55 @@ object Plan {
 
     fun removeSet(e: JSONObject, j: Int) { sets(e).remove(j) }
 
-    fun moveSet(e: JSONObject, from: Int, to: Int) {
-        val items = setList(e).toMutableList()
-        if (from !in items.indices || to !in items.indices) return
-        items.add(to, items.removeAt(from))
-        replace(sets(e), items)
-    }
+    // ---------- obiettivi locali (solo sull'orologio) ----------
 
-    /** Esercizio nuovo: dopo il corrente nello stesso blocco (serie classiche), in un blocco nuovo dopo una superserie,
-     *  oppure in fondo se l'allenamento è finito o vuoto. Se non c'era un esercizio corrente, diventa il corrente. */
-    fun addExercise(s: JSONObject, id: String, name: String, timed: Boolean): Int {
-        val list = (0 until exercises(s).length()).map { ex(s, it) }.toMutableList()
-        val sets = JSONArray()
-        repeat(if (timed) 2 else 3) {
-            sets.put(JSONObject().put("id", newId()).put("round", 1).put("set_type", "normal").put("status", "planned")
-                .apply { if (timed) put("target_duration_s", 30) else put("target_reps", 10) })
-        }
-        val item = JSONObject().put("exercise_id", id).put("name", name).put("block_kind", "straight").put("block_name", "").put("notes", "").put("sets", sets)
-        val c = cur(s)
-        val at: Int
-        if (c >= 0 && !grouped(list[c])) {
-            at = c + 1; item.put("block_index", list[c].optInt("block_index")).put("block_name", list[c].optString("block_name"))
-        } else if (c >= 0) {
-            val b = list[c].optInt("block_index")
-            at = list.indexOfLast { it.optInt("block_index") == b } + 1; item.put("block_index", Int.MAX_VALUE)
-        } else {
-            at = list.size
-            val last = list.lastOrNull()
-            item.put("block_index", if (last != null && !grouped(last)) last.optInt("block_index") else Int.MAX_VALUE)
-        }
-        list.add(at, item)
-        replace(exercises(s), list)
-        renumber(s)
-        if (c < 0) setCur(s, at)
-        return at
-    }
-
-    fun removeExercise(s: JSONObject, i: Int) {
-        val list = (0 until exercises(s).length()).map { ex(s, it) }.toMutableList()
-        val c = cur(s)
-        list.removeAt(i)
-        replace(exercises(s), list)
-        renumber(s)
-        when {
-            c > i -> setCur(s, c - 1)
-            c == i -> setCur(s, (i until list.size).firstOrNull { k -> setList(list[k]).any(::planned) } ?: -1)
-        }
-    }
-
-    /** Blocchi numerati di nuovo 0, 1, 2… nell'ordine in cui compaiono. */
-    private fun renumber(s: JSONObject) {
-        var n = -1
-        var prev: Int? = null
-        for (i in 0 until exercises(s).length()) {
-            val e = ex(s, i)
-            val b = e.optInt("block_index")
-            if (b != prev) { n++; prev = b }
-            e.put("block_index", n)
-        }
-    }
-
-    // ---------- confronto con il programma ----------
-
-    private fun num(v: Any?): String = (v as? Number)?.toDouble()?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "-"
-
-    /** Struttura della sessione: blocchi, esercizi e serie del primo giro (tipo, ripetizioni, kg, secondi). */
-    fun structure(s: JSONObject): String {
-        val out = StringBuilder()
-        var prev: Int? = null
-        for (i in 0 until exercises(s).length()) {
-            val e = ex(s, i)
-            if (e.optInt("block_index") != prev) { out.append("|B:").append(e.optString("block_kind", "straight")); prev = e.optInt("block_index") }
-            out.append(";E:").append(e.optString("exercise_id"))
-            setList(e).filter { it.optInt("round", 1) == 1 }.forEach { st ->
-                out.append(",").append(st.optString("set_type", "normal")).append("/")
-                    .append(num(st.nullable("reps") ?: st.nullable("target_reps"))).append("/")
-                    .append(num(st.nullable("weight_kg") ?: st.nullable("target_weight_kg"))).append("/")
-                    .append(num(st.nullable("duration_s") ?: st.nullable("target_duration_s")))
+    /** Chiave di ogni esercizio del programma, nell'ordine: id + occorrenza (lo stesso esercizio può comparire due volte). */
+    fun exerciseKeys(template: JSONObject): List<String> {
+        val seen = HashMap<String, Int>()
+        val out = mutableListOf<String>()
+        val blocks = template.optJSONArray("blocks") ?: JSONArray()
+        for (bi in 0 until blocks.length()) {
+            val exs = blocks.getJSONObject(bi).getJSONArray("exercises")
+            for (ei in 0 until exs.length()) {
+                val id = exs.getJSONObject(ei).optString("exercise_id")
+                val n = seen.merge(id, 1, Int::plus)!! - 1
+                out += "$id#$n"
             }
         }
-        return out.toString()
+        return out
     }
 
-    /** Struttura di un programma, nello stesso formato di structure(). */
-    fun templateStructure(t: JSONObject): String {
-        val out = StringBuilder()
+    /** Copia del programma con le serie cambiate sull'orologio; gli esercizi tolti dalla dashboard si ignorano. */
+    fun withOverrides(template: JSONObject, overrides: JSONObject): JSONObject {
+        val t = JSONObject(template.toString())
+        val keys = exerciseKeys(t).iterator()
         val blocks = t.optJSONArray("blocks") ?: JSONArray()
         for (bi in 0 until blocks.length()) {
-            val b = blocks.getJSONObject(bi)
-            out.append("|B:").append(b.optString("kind", "straight"))
-            val exs = b.getJSONArray("exercises")
-            for (ei in 0 until exs.length()) {
-                val e = exs.getJSONObject(ei)
-                out.append(";E:").append(e.optString("exercise_id"))
-                val ts = e.getJSONArray("sets")
-                for (si in 0 until ts.length()) {
-                    val st = ts.getJSONObject(si)
-                    out.append(",").append(st.optString("type", "normal")).append("/").append(num(st.nullable("reps"))).append("/")
-                        .append(num(st.nullable("weight_kg"))).append("/").append(num(st.nullable("duration_s")))
-                }
-            }
+            val exs = blocks.getJSONObject(bi).getJSONArray("exercises")
+            for (ei in 0 until exs.length()) overrides.optJSONArray(keys.next())?.takeIf { it.length() > 0 }?.let { exs.getJSONObject(ei).put("sets", JSONArray(it.toString())) }
         }
-        return out.toString()
+        return t
     }
 
-    /** true se c'è qualcosa da salvare nel programma (per un allenamento libero: se ha almeno un esercizio). */
-    fun modified(s: JSONObject, template: JSONObject?): Boolean =
-        if (template == null) exercises(s).length() > 0 else structure(s) != templateStructure(template)
+    /** Bozza per modificare gli obiettivi: un esercizio per voce, un solo giro anche nei blocchi a giri. */
+    fun draft(template: JSONObject): JSONObject {
+        val t = JSONObject(template.toString())
+        val blocks = t.optJSONArray("blocks") ?: JSONArray()
+        for (bi in 0 until blocks.length()) blocks.getJSONObject(bi).put("rounds", 1)
+        return start(t)
+    }
+
+    /** Serie di un esercizio della bozza nel formato del programma. */
+    fun templateSets(e: JSONObject): JSONArray {
+        val out = JSONArray()
+        setList(e).forEach { st ->
+            out.put(JSONObject().put("type", st.optString("set_type", "normal"))
+                .putOpt("reps", st.nullable("target_reps")).putOpt("reps_max", st.nullable("target_reps_max"))
+                .putOpt("weight_kg", st.nullable("target_weight_kg")).putOpt("duration_s", st.nullable("target_duration_s"))
+                .putOpt("rest_s", st.nullable("rest_s")))
+        }
+        return out
+    }
 
     // ---------- fine e invio ----------
 
@@ -332,7 +295,7 @@ object Plan {
     /** Documento da mandare al server (PUT /api/gym/sessions/{id}): senza i campi locali. */
     fun toServer(s: JSONObject): JSONObject {
         val doc = JSONObject(s.toString())
-        listOf("id", "synced", "cur_ex", "save_template_rev", "save_template_name", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
+        listOf("id", "synced", "cur_ex", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
         val ex = doc.getJSONArray("exercises")
         for (i in 0 until ex.length()) listOf("name", "images", "muscles", "volume_kg").forEach { ex.getJSONObject(i).remove(it) }
         if (doc.isNull("template_id") || doc.optInt("template_id", 0) == 0) doc.remove("template_id")
@@ -352,11 +315,6 @@ object Plan {
     }
 
     fun fmt(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v).trimEnd('0').trimEnd(',', '.')
-
-    private fun replace(arr: JSONArray, items: List<Any>) {
-        while (arr.length() > 0) arr.remove(0)
-        items.forEach { arr.put(it) }
-    }
 }
 
 /** Valore del campo, o null se manca o è JSON null. */

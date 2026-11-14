@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lo stesso manubrio di ic_gym, ingrandito al centro della zona sicura (66 dp su 108) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30" android:scaleX="2" android:scaleY="2">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M1,10h2V7h3v10H3v-3H1zM7,5h3v14H7zM10,11h4v2h-4zM14,5h3v14h-3zM18,7h3v3h2v4h-2v3h-3z" />
+    </group>
+</vector>

@@ -16,6 +16,8 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -28,7 +30,8 @@ import java.time.Instant
  * Servizio in primo piano durante l'allenamento:
  * - "attività in corso" di Wear OS: l'icona sul quadrante e nella schermata delle app riporta all'allenamento,
  *   come per la corsa;
- * - legge il battito anche a schermo spento, per la FC media e massima di ogni serie.
+ * - legge il battito anche a schermo spento: FC media e massima di ogni serie, grafico del riepilogo finale e avviso
+ *   con vibrazione sopra la soglia scelta nelle impostazioni.
  */
 class WorkoutService : Service(), SensorEventListener {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -36,6 +39,7 @@ class WorkoutService : Service(), SensorEventListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val s = Store(this).active()
         if (s == null) { stopSelf(); return START_NOT_STICKY }
+        sessionId = s.getString("id")
         goForeground(s.optString("name", "Allenamento"), Instant.parse(s.getString("started_at")))
         startHeartRate()
         return START_STICKY
@@ -97,8 +101,21 @@ class WorkoutService : Service(), SensorEventListener {
         val bpm = e.values.firstOrNull()?.toInt() ?: return
         if (bpm !in 30..230) return
         heartRate.value = bpm
-        synchronized(log) { log += System.currentTimeMillis() to bpm; if (log.size > 20_000) log.removeAt(0) }
+        val now = System.currentTimeMillis()
+        synchronized(log) { log += now to bpm; if (log.size > 20_000) log.removeAt(0) }
+        val store = Store(this)
+        // un punto ogni 5 s per il grafico del riepilogo finale
+        sessionId?.let { id -> if (now - lastSaved >= 5_000) { lastSaved = now; runCatching { store.appendHr(id, now, bpm) } } }
+        val limit = store.hrAlert
+        if (limit > 0 && bpm >= limit && now - lastAlert > 60_000) {
+            lastAlert = now
+            getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300, 150, 300), -1))
+        }
     }
+
+    private var sessionId: String? = null
+    private var lastSaved = 0L
+    private var lastAlert = 0L
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
@@ -131,9 +148,6 @@ class WorkoutService : Service(), SensorEventListener {
             runCatching { ContextCompat.startForegroundService(context, Intent(context, WorkoutService::class.java)) }
                 .onFailure { Log.w(TAG, "avvio non riuscito", it) }
         }
-
-        /** Aggiorna nome e cronometro (es. dopo aver salvato il programma). */
-        fun refresh(context: Context) = start(context)
 
         fun stop(context: Context) {
             context.stopService(Intent(context, WorkoutService::class.java))

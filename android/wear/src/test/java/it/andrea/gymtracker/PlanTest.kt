@@ -28,7 +28,6 @@ class PlanTest {
         assertEquals(120, Plan.set(s, 0 to 1).getInt("rest_s"))                    // recupero ereditato dall'esercizio
         assertEquals(7, s.getInt("template_id"))
         assertEquals(0, Plan.cur(s))
-        assertFalse(Plan.modified(s, template))
     }
 
     @Test
@@ -64,7 +63,6 @@ class PlanTest {
         val s = Plan.start(template)
         val bench = Plan.ex(s, 0)
         Plan.setValue(Plan.sets(bench).getJSONObject(1), "weight_kg", 72.5)
-        assertTrue(Plan.modified(s, template))
         Plan.completeSet(s, 0, 1)
         assertEquals(72.5, Plan.set(s, 0 to 1).getDouble("weight_kg"), 0.0)          // fatto = obiettivo della riga
         Plan.setValue(Plan.set(s, 0 to 1), "reps", 6.0)                             // correzione dopo averla fatta
@@ -78,52 +76,29 @@ class PlanTest {
     }
 
     @Test
-    fun `serie aggiunte, spostate ed eliminate`() {
+    fun `numero di serie, si aggiungono copiando l'ultima e si tolgono solo quelle da fare`() {
         val s = Plan.start(template)
         val bench = Plan.ex(s, 0)
-        Plan.addSet(bench)
+        Plan.setCount(bench, 3)
         assertEquals(3, Plan.sets(bench).length())
         assertEquals(70.0, Plan.set(s, 0 to 2).getDouble("target_weight_kg"), 0.0)   // copia l'ultima
-        Plan.moveSet(bench, 0, 2)
-        assertEquals("warmup", Plan.set(s, 0 to 2).getString("set_type"))
-        Plan.removeSet(bench, 2)
-        assertEquals(2, Plan.sets(bench).length())
-        assertTrue(Plan.modified(s, template))
+        Plan.completeSet(s, 0, 0)
+        Plan.setCount(bench, 1)                                                     // la serie già fatta resta
+        assertEquals(1, Plan.sets(bench).length())
+        assertEquals("done", Plan.set(s, 0 to 0).getString("status"))
     }
 
     @Test
-    fun `esercizi aggiunti in corso d'opera`() {
+    fun `fine e documento per il server`() {
         val s = Plan.start(template)
-        Plan.addExercise(s, "Fly", "Croci", timed = false)                          // dopo il corrente, stesso blocco
-        assertEquals("Fly", Plan.ex(s, 1).getString("exercise_id"))
-        assertEquals(0, Plan.ex(s, 1).getInt("block_index"))
-        s.put("cur_ex", 3)                                                          // dentro la superserie: blocco nuovo dopo
-        Plan.addExercise(s, "Stretch", "Allungamento", timed = true)
-        val last = Plan.ex(s, 5)
-        assertEquals("Stretch", last.getString("exercise_id"))
-        assertEquals(2, last.getInt("block_index"))
-        assertEquals(30, Plan.set(s, 5 to 0).getInt("target_duration_s"))
-        assertTrue(Plan.timed(Plan.set(s, 5 to 0)))
-        Plan.removeExercise(s, 1)
-        assertEquals(2, Plan.cur(s))                                                // il corrente scala di uno
-    }
-
-    @Test
-    fun `allenamento libero, fine e documento per il server`() {
-        val s = Plan.start(null)
-        assertEquals(0, Plan.exercises(s).length())
-        assertEquals(-1, Plan.cur(s))
-        assertFalse(Plan.modified(s, null))
-        Plan.addExercise(s, "Squat", "Squat", timed = false)
-        assertEquals(0, Plan.cur(s))                                                // il primo diventa il corrente
-        assertTrue(Plan.modified(s, null))
         Plan.finish(s, 12, "ok")
         assertEquals("completed", s.getString("status")); assertEquals(10, s.getInt("rpe"))
-        val doc = Plan.toServer(s.put("synced", false).put("save_template_rev", 1))
-        assertFalse(doc.has("id")); assertFalse(doc.has("synced")); assertFalse(doc.has("cur_ex")); assertFalse(doc.has("save_template_rev"))
-        assertFalse(doc.has("template_id"))
+        val doc = Plan.toServer(s.put("synced", false))
+        assertFalse(doc.has("id")); assertFalse(doc.has("synced")); assertFalse(doc.has("cur_ex"))
+        assertEquals(7, doc.getInt("template_id"))
         assertFalse(doc.getJSONArray("exercises").getJSONObject(0).has("name"))
         assertNull(Plan.value(JSONObject(), "reps"))
+        assertEquals(-1, Plan.cur(Plan.start(null)))
     }
 
     @Test
@@ -144,17 +119,55 @@ class PlanTest {
         assertEquals(1, Plan.sets(bench).length())
         assertEquals("done", Plan.set(s, 0 to 0).getString("status"))
 
-        Plan.setCount(bench, 3)
-        Plan.applyFrom(bench, 2, "weight_kg", 75.0)
-        assertEquals(75.0, Plan.set(s, 0 to 2).getDouble("target_weight_kg"), 0.0)
-        assertEquals(40.0, Plan.set(s, 0 to 0).getDouble("target_weight_kg"), 0.0)
-
         val start = Instant.parse("2026-11-13T18:00:00Z").toEpochMilli()
         Plan.pause(s, start + 600_000)
         assertEquals(600_000, Plan.elapsedMs(s, start + 900_000))                   // fermo durante la pausa
         Plan.resumeWorkout(s, start + 900_000)
         assertEquals(660_000, Plan.elapsedMs(s, start + 960_000))
         assertFalse(Plan.toServer(s).has("paused_total_ms"))
+    }
+
+    @Test
+    fun `annulla sulla prima serie torna all'esercizio precedente, anche dopo avanti per sbaglio`() {
+        val s = Plan.start(template)
+        Plan.completeSet(s, 0, 0, Instant.parse("2026-11-13T18:01:00Z"))
+        Plan.completeExercise(s)                                                    // avanti sull'ultima serie: saltata
+        assertEquals(1, Plan.cur(s))
+        assertEquals("skipped", Plan.set(s, 0 to 1).getString("status"))
+        assertTrue(Plan.undoLast(s))
+        assertEquals(0, Plan.cur(s))
+        assertEquals("planned", Plan.set(s, 0 to 1).getString("status"))           // di nuovo da fare
+        assertEquals("done", Plan.set(s, 0 to 0).getString("status"))              // la serie fatta resta
+        assertEquals(1, Plan.activeSet(Plan.ex(s, 0)))
+
+        s.put("cur_ex", 2)                                                          // esercizi finiti: si torna all'ultimo
+        Plan.completeExercise(s)
+        assertEquals(-1, Plan.cur(s))
+        assertTrue(Plan.undoLast(s))
+        assertEquals(2, Plan.cur(s))
+        assertFalse(Plan.undoLast(Plan.start(template)))                            // niente prima del primo
+    }
+
+    @Test
+    fun `obiettivi cambiati sull'orologio valgono all'avvio del programma`() {
+        assertEquals(listOf("Bench#0", "Press#0", "Raise#0", "Push#0"), Plan.exerciseKeys(template))
+        val draft = Plan.draft(template)
+        assertEquals(1, Plan.sets(Plan.ex(draft, 2)).length())                     // un solo giro nella bozza
+        val press = Plan.ex(draft, 1)
+        Plan.setCount(press, 3)
+        Plan.setValue(Plan.sets(press).getJSONObject(2), "weight_kg", 25.0)
+        val raise = Plan.ex(draft, 2)
+        Plan.setValue(Plan.sets(raise).getJSONObject(0), "reps", 15.0)
+        val ov = JSONObject().put("Press#0", Plan.templateSets(press)).put("Raise#0", Plan.templateSets(raise)).put("Tolto#0", Plan.templateSets(press))
+
+        val s = Plan.start(Plan.withOverrides(template, ov))
+        assertEquals(3, Plan.sets(Plan.ex(s, 1)).length())
+        assertEquals(25.0, Plan.set(s, 1 to 2).getDouble("target_weight_kg"), 0.0)
+        assertEquals(2, Plan.sets(Plan.ex(s, 2)).length())                         // i giri della superserie restano
+        assertEquals(15, Plan.set(s, 2 to 1).getInt("target_reps"))
+        assertEquals(2, Plan.sets(Plan.ex(s, 0)).length())                         // non toccato
+        assertEquals(1, template.getJSONArray("blocks").getJSONObject(0).getJSONArray("exercises")
+            .getJSONObject(1).getJSONArray("sets").length())                        // il programma originale non cambia
     }
 
     @Test

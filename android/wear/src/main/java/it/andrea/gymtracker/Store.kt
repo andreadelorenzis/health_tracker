@@ -8,13 +8,16 @@ import java.io.File
 
 /**
  * Dati dell'orologio, in file JSON nella memoria dell'app: l'allenamento funziona anche senza telefono.
- * - templates.json: programmi ricevuti dal telefono
- * - exercises.json: libreria esercizi compatta [{i: id, n: nome, c: categoria}]
+ * - templates.json: programmi ricevuti dal telefono (l'orologio non li modifica)
  * - sessions/<uuid>.json: allenamenti; "synced" = l'ultima versione è arrivata al telefono
+ * - hr/<uuid>.csv: battito durante l'allenamento (ms,bpm), per il grafico del riepilogo finale
+ * - summary.json: l'ultimo allenamento terminato, finché non si chiude il riepilogo
+ * - preferenze: impostazioni e obiettivi cambiati sull'orologio (per programma)
  */
 class Store(context: Context) {
     private val dir = context.filesDir
     private val sessionsDir = File(dir, "sessions").apply { mkdirs() }
+    private val hrDir = File(dir, "hr").apply { mkdirs() }
     private val sp = context.getSharedPreferences("gym", Context.MODE_PRIVATE)
 
     private fun read(name: String): String? = File(dir, name).takeIf { it.exists() }?.readText()
@@ -29,16 +32,22 @@ class Store(context: Context) {
 
     fun templates(): List<JSONObject> = list("templates.json")
     fun template(id: Int?): JSONObject? = id?.let { i -> templates().firstOrNull { it.optInt("id") == i } }
-    fun saveTemplates(a: JSONArray) = write(File(dir, "templates.json"), a.toString())
+    fun saveTemplates(a: JSONArray) { write(File(dir, "templates.json"), a.toString()); bump() }
 
-    /** Aggiunge o sostituisce un programma (dopo «Salva programma»). */
-    fun putTemplate(t: JSONObject) {
-        val all = templates().filter { it.optInt("id") != t.optInt("id") } + t
-        saveTemplates(JSONArray(all.sortedBy { it.optString("name").lowercase() }))
+    // ---------- obiettivi cambiati sull'orologio: {chiave esercizio: [serie nel formato del programma]} ----------
+
+    fun overrides(templateId: Int): JSONObject =
+        sp.getString("ov_$templateId", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+
+    fun saveOverrides(templateId: Int, o: JSONObject) {
+        sp.edit().apply { if (o.length() == 0) remove("ov_$templateId") else putString("ov_$templateId", o.toString()) }.apply()
+        bump()
     }
 
-    fun exercises(): List<JSONObject> = list("exercises.json")
-    fun saveExercises(a: JSONArray) = write(File(dir, "exercises.json"), a.toString())
+    /** Programma con gli obiettivi dell'orologio: è quello che parte con ▶. */
+    fun effective(t: JSONObject): JSONObject = Plan.withOverrides(t, overrides(t.optInt("id")))
+
+    // ---------- allenamenti ----------
 
     fun sessions(): List<JSONObject> = (sessionsDir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
         .mapNotNull { f -> runCatching { JSONObject(f.readText()) }.getOrNull() }
@@ -72,28 +81,39 @@ class Store(context: Context) {
 
     fun delete(id: String) { File(sessionsDir, "$id.json").delete(); bump() }
 
-    /** Esercizi usati di recente: prima quelli dei programmi e degli allenamenti, per la scelta veloce. */
-    fun recentExercises(): List<Pair<String, String>> {
-        val seen = LinkedHashMap<String, String>()
-        sessions().forEach { s ->
-            val ex = s.optJSONArray("exercises") ?: return@forEach
-            for (i in 0 until ex.length()) ex.getJSONObject(i).let { seen.putIfAbsent(it.optString("exercise_id"), it.optString("name")) }
-        }
-        templates().forEach { t ->
-            val blocks = t.optJSONArray("blocks") ?: return@forEach
-            for (b in 0 until blocks.length()) {
-                val exs = blocks.getJSONObject(b).getJSONArray("exercises")
-                for (i in 0 until exs.length()) exs.getJSONObject(i).let { seen.putIfAbsent(it.optString("exercise_id"), it.optString("name")) }
-            }
-        }
-        return seen.entries.filter { it.key.isNotBlank() }.map { it.key to it.value.ifBlank { it.key } }
+    // ---------- battito e riepilogo finale ----------
+
+    fun appendHr(sessionId: String, ms: Long, bpm: Int) = File(hrDir, "$sessionId.csv").appendText("$ms,$bpm\n")
+
+    fun hr(sessionId: String): List<Pair<Long, Int>> = File(hrDir, "$sessionId.csv").takeIf { it.exists() }?.readLines()
+        ?.mapNotNull { l -> l.split(",").takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { t -> b.toIntOrNull()?.let { t to it } } } }
+        ?: emptyList()
+
+    fun summary(): JSONObject? = read("summary.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun saveSummary(s: JSONObject) { write(File(dir, "summary.json"), s.toString()); bump() }
+
+    /** Chiude il riepilogo; tiene solo il battito dell'allenamento in corso. */
+    fun closeSummary() {
+        File(dir, "summary.json").delete()
+        val keep = active()?.optString("id")
+        hrDir.listFiles()?.filter { it.nameWithoutExtension != keep }?.forEach { it.delete() }
+        bump()
     }
 
-    fun search(q: String, limit: Int = 30): List<JSONObject> {
-        val words = q.lowercase().split(" ").filter { it.isNotBlank() }
-        if (words.isEmpty()) return emptyList()
-        return exercises().filter { e -> val name = (e.optString("n") + " " + e.optString("i")).lowercase(); words.all { it in name } }.take(limit)
-    }
+    // ---------- impostazioni (valgono per tutti i programmi) ----------
+
+    var vibrateOnSet: Boolean
+        get() = sp.getBoolean("vibrate_set", true)
+        set(v) { sp.edit().putBoolean("vibrate_set", v).apply(); bump() }
+
+    var keepScreenOn: Boolean
+        get() = sp.getBoolean("keep_screen", true)
+        set(v) { sp.edit().putBoolean("keep_screen", v).apply(); bump() }
+
+    /** Soglia di battito per l'avviso con vibrazione; 0 = spento. */
+    var hrAlert: Int
+        get() = sp.getInt("hr_alert", 0)
+        set(v) { sp.edit().putInt("hr_alert", v).apply(); bump() }
 
     var info: String
         get() = sp.getString("info", "") ?: ""

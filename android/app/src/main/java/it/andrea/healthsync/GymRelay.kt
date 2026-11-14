@@ -24,25 +24,21 @@ import java.util.concurrent.TimeUnit
  * Ponte tra l'app Palestra dell'orologio e il server (stessi percorsi di android/wear/.../WearLink.kt).
  * - L'orologio manda la sessione completa a ogni modifica: qui si tiene l'ultima versione di ognuna in
  *   files/gym_pending/<id>.json finché il server non l'ha salvata (anche giorni, se il server non è raggiungibile).
- * - «Salva programma»: dopo il PUT, se save_template_rev è cresciuto, chiama /to-template e manda all'orologio il
- *   programma aggiornato.
- * - All'avvio dell'app sull'orologio (/gym/hello) risponde con programmi, libreria esercizi e allenamento in corso.
+ * - All'avvio dell'app sull'orologio (/gym/hello) risponde con i programmi e l'allenamento in corso.
+ * - L'orologio non modifica mai i programmi: si decidono nel builder della dashboard.
  */
 object GymRelay {
     private const val TAG = "GymRelay"
     const val HELLO = "/gym/hello"
     const val SESSION = "/gym/session"
     const val TEMPLATES = "/gym/templates"
-    const val EXERCISES = "/gym/exercises"
     const val ACTIVE = "/gym/active"
     const val ACK = "/gym/ack"
-    const val TEMPLATE = "/gym/template"
     const val ERROR = "/gym/error"
 
     private val lock = Any()
     private fun pendingDir(ctx: Context) = File(ctx.filesDir, "gym_pending").apply { mkdirs() }
     private fun cache(ctx: Context, name: String) = File(ctx.filesDir, "gym_$name.json")
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("gym_relay", Context.MODE_PRIVATE)
 
     fun pendingCount(ctx: Context): Int = pendingDir(ctx).listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
 
@@ -74,7 +70,6 @@ object GymRelay {
             val id = s.getString("id")
             try {
                 val out = api.putGymSession(id, toServer(s))
-                saveTemplateIfAsked(ctx, api, s)
                 // cancella solo se nel frattempo non è arrivata una versione più nuova
                 if (f.readText() == s.toString()) f.delete()
                 send(ctx, ACK, JSONObject().put("id", id).put("status", out.optString("status")).toString())
@@ -94,26 +89,14 @@ object GymRelay {
     /** Documento per il server: senza i campi locali dell'orologio. */
     private fun toServer(s: JSONObject): JSONObject {
         val doc = JSONObject(s.toString())
-        listOf("id", "synced", "cur_ex", "save_template_rev", "save_template_name", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
+        listOf("id", "synced", "cur_ex", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
         val ex = doc.optJSONArray("exercises") ?: JSONArray()
         for (i in 0 until ex.length()) listOf("name", "images", "muscles", "volume_kg").forEach { ex.getJSONObject(i).remove(it) }
         if (doc.isNull("template_id") || doc.optInt("template_id", 0) == 0) doc.remove("template_id")
         return doc
     }
 
-    private fun saveTemplateIfAsked(ctx: Context, api: ApiClient, s: JSONObject) {
-        val id = s.getString("id")
-        val rev = s.optInt("save_template_rev", 0)
-        if (rev <= prefs(ctx).getInt("tpl_$id", 0)) return
-        val body = JSONObject()
-        if (s.optInt("template_id", 0) > 0) body.put("template_id", s.getInt("template_id"))
-        else body.put("name", s.optString("save_template_name", "Allenamento"))
-        val t = api.gymToTemplate(id, body)
-        prefs(ctx).edit().putInt("tpl_$id", rev).apply()
-        send(ctx, TEMPLATE, JSONObject().put("session_id", id).put("template", t).toString())
-    }
-
-    /** Risposta a /gym/hello: prima svuota la coda, poi programmi, libreria e allenamento in corso. */
+    /** Risposta a /gym/hello: prima svuota la coda, poi programmi e allenamento in corso. */
     fun replyHello(ctx: Context) {
         val serverOk = flush(ctx)
         val p = Prefs(ctx)
@@ -124,19 +107,11 @@ object GymRelay {
             runCatching {
                 val templates = api.gymTemplates()
                 cache(ctx, "templates").writeText(templates.toString())
-                // libreria compatta (i messaggi del Data Layer stanno sotto i 100 KB)
-                val compact = JSONArray()
-                val all = api.gymExercises()
-                for (i in 0 until all.length()) all.getJSONObject(i).let { e ->
-                    compact.put(JSONObject().put("i", e.optString("id")).put("n", e.optString("name")).put("c", e.optString("category")))
-                }
-                cache(ctx, "exercises").writeText(compact.toString())
                 active = api.gymActive()
                 activeKnown = true
             }.onFailure { Log.w(TAG, "programmi non scaricati", it) }
         }
         cache(ctx, "templates").takeIf { it.exists() }?.let { send(ctx, TEMPLATES, it.readText()) }
-        cache(ctx, "exercises").takeIf { it.exists() }?.let { send(ctx, EXERCISES, it.readText()) }
         val pending = JSONArray(pendingDir(ctx).listFiles { f -> f.name.endsWith(".json") }?.map { it.name.removeSuffix(".json") } ?: emptyList<String>())
         send(ctx, ACTIVE, JSONObject().put("session", active ?: JSONObject.NULL).put("server_ok", activeKnown).put("pending", pending).toString())
         if (!activeKnown) send(ctx, ERROR, "Server non raggiungibile dal telefono: uso i programmi già scaricati")

@@ -14,7 +14,6 @@ class WatchListener : WearableListenerService() {
         runCatching {
             when (event.path) {
                 WearLink.TEMPLATES -> { store.saveTemplates(JSONArray(text)); store.info = "" }
-                WearLink.EXERCISES -> { store.saveExercises(JSONArray(text)); Store.bump() }
                 WearLink.ACTIVE -> onActive(store, JSONObject(text))
                 WearLink.ACK -> {
                     val o = JSONObject(text)
@@ -23,19 +22,6 @@ class WatchListener : WearableListenerService() {
                         val local = store.sessions().firstOrNull { it.optString("id") == o.optString("id") }
                         if (local != null && local.optString("status") != "in_progress" && local.optBoolean("synced")) store.delete(o.getString("id"))
                     }
-                }
-                WearLink.TEMPLATE -> {
-                    val o = JSONObject(text)
-                    val t = o.getJSONObject("template")
-                    store.putTemplate(t)
-                    store.sessions().firstOrNull { it.optString("id") == o.optString("session_id") }?.let { s ->
-                        if (s.optInt("template_id", 0) != t.optInt("id")) {
-                            s.put("template_id", t.optInt("id")).put("name", t.optString("name"))
-                            store.save(s)
-                            WorkoutService.refresh(this)
-                        }
-                    }
-                    store.info = "Programma «${t.optString("name")}» salvato"
                 }
                 WearLink.ERROR -> store.info = text
             }

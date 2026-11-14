@@ -12,23 +12,20 @@ import java.util.concurrent.TimeUnit
  * applicationId (it.andrea.healthsync) e la stessa firma: è la condizione perché le due app si parlino.
  *
  * orologio → telefono
- * - /gym/hello: chiede programmi, libreria esercizi e l'eventuale allenamento in corso sul server
+ * - /gym/hello: chiede i programmi e l'eventuale allenamento in corso sul server
  * - /gym/session: sessione completa (a ogni modifica); il telefono la inoltra al server appena può
  * telefono → orologio
- * - /gym/templates, /gym/exercises: programmi e libreria
+ * - /gym/templates: programmi (l'orologio non li modifica: si decidono nella dashboard)
  * - /gym/active: {session, server_ok, pending}: allenamento in corso sul server (es. iniziato dalla dashboard)
  * - /gym/ack: {id, status}: sessione salvata sul server
- * - /gym/template: {session_id, template}: programma salvato da «Salva programma»
  * - /gym/error: testo da mostrare
  */
 object WearLink {
     const val HELLO = "/gym/hello"
     const val SESSION = "/gym/session"
     const val TEMPLATES = "/gym/templates"
-    const val EXERCISES = "/gym/exercises"
     const val ACTIVE = "/gym/active"
     const val ACK = "/gym/ack"
-    const val TEMPLATE = "/gym/template"
     const val ERROR = "/gym/error"
 
     /** Manda ai dispositivi collegati. Da chiamare fuori dal thread principale. Ritorna quanti l'hanno ricevuto. */
