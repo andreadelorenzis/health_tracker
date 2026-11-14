@@ -83,3 +83,13 @@ def test_current_month_and_year_totals(client):
     cur = client.get("/api/stats/summary?period=week").json()["current"]
     assert cur["week"]["runs"] == cur["month"]["runs"] == cur["year"]["runs"] == 1
     assert cur["year"]["distance_m"] == 8000
+
+
+def test_cadence_from_source_wins_and_fills_later(client):
+    run = make_run("shd:cad")
+    run.pop("steps", None)
+    client.post("/api/ingest/runs", json={"runs": [run]})
+    assert client.get("/api/runs").json()["runs"][0]["avg_cadence"] is None
+    # la sincronizzazione successiva porta la cadenza media della fonte (151 spm su Samsung Health)
+    client.post("/api/ingest/runs", json={"runs": [{**run, "avg_cadence": 151.0, "steps": 4000}]})
+    assert client.get("/api/runs").json()["runs"][0]["avg_cadence"] == 151.0

@@ -46,6 +46,7 @@ class RunIn(BaseModel):
     calories: float | None = None
     elevation_gain_m: float | None = None
     steps: int | None = None
+    avg_cadence: float | None = None         # passi/min come lo calcola la fonte; se manca, dai passi
     duration_s: float | None = None          # tempo attivo, se la fonte lo conosce
     avg_hr: float | None = None              # se mancano i campioni
     max_hr: float | None = None
@@ -59,7 +60,7 @@ class IngestIn(BaseModel):
 
 
 SCALARS = ["exercise_type", "auto_detected", "title", "distance_m", "calories", "elevation_gain_m",
-           "steps", "duration_s", "avg_hr", "max_hr"]
+           "steps", "avg_cadence", "duration_s", "avg_hr", "max_hr"]
 
 
 def _find_existing(session: Session, r: RunIn, start: datetime, end: datetime) -> Run | None:
@@ -131,7 +132,7 @@ def recompute(session: Session, run: Run):
         run.max_hr = max(h.bpm for h in hr)
     if not run.duration_s:
         run.duration_s = (run.end_time - run.start_time).total_seconds()
-    if run.steps and run.duration_s:
+    if run.avg_cadence is None and run.steps and run.duration_s:
         run.avg_cadence = run.steps / (run.duration_s / 60)
 
     route = session.exec(select(RoutePoint).where(RoutePoint.run_id == run.id)).all()

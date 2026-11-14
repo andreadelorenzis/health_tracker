@@ -103,6 +103,9 @@ class SamsungHealthReader(private val store: HealthDataStore) {
         s.duration?.let { json.put("duration_s", it.seconds.toDouble()) }
         s.meanHeartRate?.takeIf { it > 0 }?.let { json.put("avg_hr", it.toDouble()) }
         s.maxHeartRate?.takeIf { it > 0 }?.let { json.put("max_hr", it.toDouble()) }
+        // passi (le falcate contate dall'orologio) e cadenza media, la stessa che mostra Samsung Health
+        if (s.countType == DataType.ExerciseType.CountType.STRIDE) s.count?.takeIf { it > 0 }?.let { json.put("steps", it) }
+        s.meanCadence?.takeIf { it > 0 && it < 300 }?.let { json.put("avg_cadence", it.toDouble()) }
 
         // stessi limiti di validazione del server: un valore fuori range farebbe rifiutare tutto il batch
         val log = s.log ?: emptyList()
