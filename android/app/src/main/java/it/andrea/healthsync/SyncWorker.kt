@@ -88,8 +88,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             while (ws < until) {
                 val we = minOf(ws.plus(WINDOW), until)
                 prefs.setStatus("Leggo le attività fino al ${day(we)}…")
-                // gli allenamenti a cavallo tra due blocchi arrivano in entrambi: li tengo nel blocco in cui iniziano
-                val workouts = reader.workouts(ws, we).filter { it.startTime >= ws }.sortedBy { it.startTime }
+                // ogni allenamento va nel blocco in cui inizia. Leggo fino a un giorno oltre la fine del blocco, perché
+                // il filtro di Samsung non restituisce quelli che finiscono proprio sul bordo: l'ultima attività
+                // ricevuta finisce sempre lì (since = sua fine - 7 giorni) e veniva saltata a ogni sincronizzazione.
+                val workouts = reader.workouts(ws, we.plus(EDGE))
+                    .filter { it.startTime >= ws && it.startTime < we }.sortedBy { it.startTime }
                 Log.i(TAG, "${day(ws)}–${day(we)}: ${workouts.size} allenamenti")
                 workouts.chunked(BATCH).forEach { chunk ->
                     val runs = JSONArray()
@@ -208,6 +211,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private val OVERLAP: Duration = Duration.ofDays(7)
         private val FIRST_SYNC: Duration = Duration.ofDays(30)
         private val WINDOW: Duration = Duration.ofDays(7)
+        private val EDGE: Duration = Duration.ofDays(1)
         private const val BATCH = 3
         private val DAY_FMT = DateTimeFormatter.ofPattern("dd/MM")
         private fun day(t: Instant) = t.atZone(ZoneId.systemDefault()).format(DAY_FMT)
