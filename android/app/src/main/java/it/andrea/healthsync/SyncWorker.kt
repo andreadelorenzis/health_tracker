@@ -57,6 +57,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val store = HealthDataService.getStore(applicationContext)
         val reader = SamsungHealthReader(store)
         val api = ApiClient(prefs.serverUrl, prefs.token)
+        // se l'attesa dell'uscita dal Wi-Fi è andata persa la riarma (non fa nulla se c'è già)
+        WifiWatch.arm(applicationContext)
         // allenamenti dell'orologio rimasti in attesa (es. fatti senza rete)
         runCatching { GymRelay.flush(applicationContext) }
 
@@ -218,13 +220,25 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val PERIODIC = "healthsync-periodic"
         private const val NOW = "healthsync-now"
 
+        private const val ON_WIFI = "healthsync-wifi"
+
+        /** Ogni 30 minuti sul Wi-Fi: raccoglie i dati che l'orologio passa al telefono quando è già connesso. */
         fun schedulePeriodic(context: Context) {
-            val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
+            val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req)
+                .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
+        }
+
+        /** Il telefono è tornato su un Wi-Fi: sincronizza subito (non interrompe una sincronizzazione in corso). */
+        fun syncOnWifi(context: Context) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(ON_WIFI, ExistingWorkPolicy.KEEP, req)
         }
 
         fun syncNow(context: Context) {

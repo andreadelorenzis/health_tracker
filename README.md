@@ -61,7 +61,7 @@ L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri
 5. Nell'app:
    - **Concedi permessi**: la schermata di Samsung Health. Abilita gli allenamenti e i relativi percorsi (per le mappe), e poi sonno, frequenza cardiaca, passi, peso, ossigeno, temperatura cutanea, piani e punteggio energia per le sezioni Sonno e Altri dati. Quelli che non concedi vengono semplicemente saltati.
    - **Server**: URL `http://<ip-pc>:8090` e il token `INGEST_TOKEN` del file `.env`, poi *Prova connessione*.
-   - **Sincronizza ora** per la prima sincronizzazione (ultimi 30 giorni). Dopo, la sincronizzazione parte da sola ogni ora quando il telefono è su Wi-Fi. Oltre agli allenamenti invia sonno (con le fasi) e metriche: si uniscono a quelli dell'export senza doppioni.
+   - **Sincronizza ora** per la prima sincronizzazione (ultimi 30 giorni). Dopo, la sincronizzazione parte da sola appena il telefono torna su un Wi-Fi (dopo essere passato ai dati mobili) e ogni 30 minuti mentre è sul Wi-Fi. Su Xiaomi/MIUI concedi a HealthSync **Avvio automatico** (Sicurezza → Autorizzazioni → Avvio automatico) e **Risparmio batteria → Nessuna restrizione**, altrimenti il sistema la blocca in background. Oltre agli allenamenti invia sonno (con le fasi) e metriche: si uniscono a quelli dell'export senza doppioni.
 
 ## Dashboard
 

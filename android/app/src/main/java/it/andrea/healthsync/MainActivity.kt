@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SyncWorker.schedulePeriodic(this)
+        WifiWatch.arm(this)
         setContent { AppTheme { Surface(Modifier.fillMaxSize()) { MainScreen() } } }
     }
 }
