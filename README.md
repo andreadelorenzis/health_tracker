@@ -13,7 +13,7 @@ L'app legge direttamente da Samsung Health con il Samsung Health Data SDK. Healt
 | Cartella | Contenuto |
 |---|---|
 | `server/` | Backend FastAPI + SQLite e dashboard web (`server/web/`) |
-| `android/` | App HealthSync (Kotlin), da aprire con Android Studio |
+| `android/` | App HealthSync per il telefono (`app`) e app Palestra per l'orologio (`wear`), in Kotlin: da aprire con Android Studio |
 | `data/` | Database SQLite (`health.db`), montato nel container |
 | `scripts/seed_demo.py` | Genera corse finte per provare la dashboard |
 
@@ -97,33 +97,36 @@ Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuo
 
 La sezione **Palestra** (`#/gym`) è un workout tracker completo:
 
-- **Workout** (blueprint): allenamenti salvati, fatti di blocchi (serie classiche, superserie, circuiti a giri, EMOM, AMRAP, intervalli). Ogni esercizio ha le sue serie con tipo (riscaldamento, normale, drop set, a cedimento, max ripetizioni), ripetizioni o intervallo (8-12), kg, secondi e recupero.
-- **Modalità workout** (`#/gym/session`): una serie alla volta, con immagine dell'esercizio, obiettivo e cosa hai fatto l'ultima volta. Ripetizioni e kg si cambiano con +/−; **Completa** salva la serie e fa partire il recupero (con ±15 s e vibrazione), **Salta** passa oltre. Si possono aggiungere o togliere serie, aggiungere riscaldamento, stretching o un esercizio nuovo, cambiare esercizio, scrivere note. In fondo c'è tutto l'allenamento: tocchi una serie per saltarci (o per correggerla). Superserie e circuiti alternano gli esercizi del blocco a ogni giro.
-- **Le modifiche durante l'allenamento cambiano solo la sessione, mai il workout.** Finché un allenamento è in corso il server rifiuta qualsiasi modifica ai workout, anche dall'assistente. A fine sessione puoi **aggiornare il workout** con quanto fatto oppure **salvarlo come nuovo**.
+- **Programmi**: allenamenti salvati, fatti di blocchi (serie classiche, superserie, circuiti a giri, EMOM, AMRAP, intervalli). Ogni esercizio ha le sue serie con tipo (riscaldamento, normale, drop set, a cedimento, max ripetizioni), ripetizioni o intervallo (8-12), kg e secondi. Nel costruttore blocchi, esercizi e serie si riordinano trascinando la maniglia ⠿.
+- **Allenamento** (`#/gym/session`): ogni blocco è una card con i suoi esercizi; i blocchi si aggiungono (in fondo), si rinominano (✎) e si eliminano (✕). L'esercizio corrente è aperto: una riga per serie (ripetizioni e kg modificabili riga per riga, oppure su tutte con la riga «Tutte»), ✓ per completare la serie attiva, ＋ per aggiungerne una, ✕ per eliminarla, ⠿ per riordinarle. Si passa all'esercizio successivo solo con **Esercizio completato** (le serie non fatte restano come saltate). Gli esercizi ancora da fare si aprono e si impostano allo stesso modo, ma senza i pulsanti di completamento; quelli completati si aprono in sola lettura. Nelle superserie e nei circuiti, dopo ogni serie si passa all'esercizio successivo del blocco. **Allenamento libero**: si parte da una card vuota e si aggiungono gli esercizi man mano. Niente timer: solo struttura e progressione.
+- **Salvare la struttura nel programma**: le modifiche durante l'allenamento cambiano la sessione. Il pulsante **Salva programma** si attiva quando esercizi, serie, ripetizioni o pesi sono diversi dal programma di partenza e lo aggiorna subito (per un allenamento libero ne crea uno nuovo). A fine allenamento, se c'è qualcosa di cambiato, la dashboard chiede se salvarlo. È l'unica modifica ai programmi permessa durante un allenamento: per il resto il server le rifiuta, anche dall'assistente.
 - **Esercizi**: libreria di 876 esercizi da [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (pubblico dominio, Unlicense), con due immagini ciascuno e le istruzioni in inglese. I circa 270 più comuni hanno il nome italiano; la ricerca funziona in italiano e in inglese. Le immagini si scaricano la prima volta che le apri e poi restano in `data/exercises/`. Il dataset non ha video: c'è un link "Cerca video" e puoi salvare il link di un tutorial. Puoi creare esercizi personalizzati.
 - **Storico e progressi**: volume per settimana, serie per gruppo muscolare, record personali (1RM stimato con la formula di Epley), storico di ogni esercizio con il grafico.
 - **Attività**: un allenamento terminato diventa un'attività di tipo "Palestra". Se l'orologio ha registrato un allenamento sovrapposto, la sessione viene collegata a quello e ogni serie riceve FC media e massima dai suoi campioni.
 - **Misure e foto**: peso, % grasso e circonferenze con l'andamento; foto e video di progresso con confronto affiancato. **Foto e video sono privati**: stanno in `data/media/progress/`, si vedono solo con il token (anche in lettura) e non sono accessibili né all'assistente né all'MCP.
 
-L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare workout, avviare l'allenamento, segnare serie, aggiungere esercizi, terminare, registrare misure), sempre con la conferma. Quando c'è un allenamento in corso lo sa, e le richieste di modifica riguardano la sessione.
+L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare programmi, avviare l'allenamento, segnare serie, aggiungere esercizi, terminare, registrare misure), sempre con la conferma. Quando c'è un allenamento in corso lo sa, e le richieste di modifica riguardano la sessione.
 
-### App Android "Palestra" (offline)
-Nella cartella `android-gym/` c'è un'app separata da HealthSync per allenarsi anche fuori casa, dove il server non è raggiungibile.
-
-1. Apri `android-gym/` con Android Studio (oppure `./gradlew :app:assembleDebug`) e installa l'app.
-2. Impostazioni: URL del server e `INGEST_TOKEN`, poi **Sincronizza** una volta a casa: scarica i workout, la libreria esercizi e le immagini degli esercizi dei tuoi workout.
-3. In palestra funziona tutto offline: avvii un workout o un allenamento libero, modalità serie per serie (ripetizioni e kg con +/−, Completa/Salta, recupero con vibrazione, serie e riscaldamento in più, esercizi e stretching aggiunti, visuale di tutto l'allenamento). Ogni modifica si salva subito sul telefono.
-4. Quando il server torna raggiungibile, l'app invia gli allenamenti (`PUT /api/gym/sessions/{uuid}`, idempotente: rimandarli non crea doppioni). Lo fa da sola ogni ora su Wi-Fi e subito dopo un allenamento se c'è rete.
-
-I workout si creano e si modificano nella dashboard (o con l'assistente); l'app li scarica e basta.
+Sul telefono la palestra si usa dalla dashboard nel browser: non c'è un'app apposta.
 
 ### App per l'orologio (Galaxy Watch, Wear OS)
-Il modulo `android-gym/wear` è la modalità workout al polso: serie corrente con obiettivo, ripetizioni e kg con +/−, ✓ per completare, Salta, +1 serie, recupero con vibrazione, elenco degli esercizi, frequenza cardiaca dal sensore dell'orologio registrata per ogni serie.
+Il modulo `android/wear` è l'allenamento al polso. Le schermate scorrono a scatto, una alla volta:
 
-- **Offline**: l'allenamento resta sull'orologio. Quando finisci lo manda all'app del telefono (Wearable Data Layer), che lo invia al server. Se il telefono non è collegato, riprova alla prossima apertura.
-- **Workout**: arrivano dal telefono a ogni sincronizzazione dell'app Palestra e all'apertura dell'app sull'orologio.
-- **Voce** (🎤): i comandi base funzionano anche offline, interpretati sull'orologio: "fatto", "salta", "dieci ripetizioni", "ottanta chili", "8 per 60", "aggiungi una serie", "salta il recupero". Le altre frasi vanno all'assistente del server passando dal telefono, solo quando il server è raggiungibile; eventuali modifiche restano da confermare nella dashboard.
-- **Installazione**: le due app devono avere lo stesso nome di pacchetto e la stessa firma (è già così con la build debug). Sull'orologio attiva Opzioni sviluppatore → Debug ADB e Debug via Wi-Fi, poi dal PC: `adb connect <ip-orologio>:<porta>` e `adb -s <ip-orologio>:<porta> install android-gym/wear/build/outputs/apk/debug/wear-debug.apk`.
+- **sopra**: il riepilogo con tutti gli esercizi (attivo e completati in evidenza); toccandone uno si vedono serie, ripetizioni, peso e battito;
+- **all'avvio** (e ogni volta che torni sull'app): l'esercizio attivo con la serie («Serie 2 di 4», ✎ apre una rotella per cambiare il numero di serie), ripetizioni × kg (toccandoli si cambiano con le rotelle, dalla serie attiva in poi), ✓ per completare la serie, ↶ per annullare l'ultima, » per passare all'esercizio successivo;
+- **sotto**: un esercizio da fare per schermata, da impostare allo stesso modo; l'ultima ha il ＋ per aggiungere un esercizio (usati di recente o ricerca con la tastiera);
+- battito e durata sempre visibili in alto; la frequenza cardiaca media e massima si registra per ogni serie;
+- **indietro mette in pausa**, con **Termina** e **Riprendi**, come per la corsa;
+- **attività in corso** di Wear OS: durante l'allenamento l'icona sul quadrante riporta all'app.
+
+Il programma non si modifica dall'orologio: per salvarci le modifiche di un allenamento usa lo storico della dashboard («Aggiorna il programma»).
+
+Come funziona il collegamento:
+
+- **Il ponte è HealthSync**: l'app dell'orologio ha lo stesso applicationId di HealthSync (`it.andrea.healthsync`) ed è nello stesso progetto `android/`, quindi si parlano con il Wearable Data Layer. All'apertura l'orologio chiede a HealthSync programmi, libreria esercizi e l'eventuale allenamento in corso sul server (si può iniziare dalla dashboard e continuare al polso).
+- **Ogni modifica** fatta sull'orologio arriva al telefono, che la salva sul server (`PUT /api/gym/sessions/{uuid}`, idempotente). Se il server non è raggiungibile (es. in palestra senza VPN), HealthSync tiene l'ultima versione di ogni allenamento e riprova da solo quando torna la rete, oppure con «Invia ora» nella card **Palestra sull'orologio**.
+- **Offline**: l'allenamento resta sull'orologio anche senza telefono vicino e parte appena il telefono torna collegato.
+- **Installazione**: compila con Android Studio (progetto `android/`, configurazioni `app` e `wear`) oppure `./gradlew :app:assembleDebug :wear:assembleDebug`. Le due app vanno compilate sullo stesso PC (stessa chiave debug), altrimenti non si parlano. Sull'orologio attiva Opzioni sviluppatore → Debug ADB e Debug wireless, associa il PC (`adb pair <ip>:<porta-associazione>`), poi `adb connect <ip>:<porta>` e `adb -s <ip>:<porta> install -r android/wear/build/outputs/apk/debug/wear-debug.apk`. Al primo avvio concedi frequenza cardiaca e notifiche.
 
 ## Sonno
 

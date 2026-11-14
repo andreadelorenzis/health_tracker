@@ -1,10 +1,13 @@
 "use strict";
-// ---------- modalità workout: una serie alla volta ----------
+// ---------- modalità allenamento ----------
 // La sessione vive qui come documento completo e a ogni modifica viene risalvata (PUT idempotente).
-// Le modifiche cambiano solo la sessione, mai il workout di partenza.
+// Ogni blocco è una card; l'esercizio corrente è aperto e modificabile, gli altri si aprono solo in lettura.
+// Si passa all'esercizio successivo solo con «Esercizio completato».
+// Le modifiche cambiano la sessione; il programma di partenza cambia solo con «Salva programma».
 
-const wo = { s: null, cur: null, rest: null, restTimer: null, blockTimer: null, saving: Promise.resolve(), last: {} };
+const wo = { s: null, cur: null, open: new Set(), saving: Promise.resolve(), last: {}, lastDone: null };
 const WO_BACKUP = "workoutBackup";
+const woCurKey = () => `woCur:${wo.s.id}`;
 
 function woDoc() {
   const s = wo.s;
@@ -12,7 +15,7 @@ function woDoc() {
     template_id: s.template_id, name: s.name, started_at: s.started_at, ended_at: s.ended_at || null, status: s.status,
     notes: s.notes || "", rpe: s.rpe ?? null, source: "web",
     exercises: s.exercises.map((e) => ({ exercise_id: e.exercise_id, block_index: e.block_index, block_kind: e.block_kind,
-      rest_s: e.rest_s, notes: e.notes || "", sets: e.sets })),
+      block_name: e.block_name || "", rest_s: e.rest_s ?? null, notes: e.notes || "", sets: e.sets })),
   };
 }
 
@@ -20,35 +23,93 @@ function woDoc() {
 function woSave() {
   const doc = woDoc(), id = wo.s.id;
   try { localStorage.setItem(WO_BACKUP, JSON.stringify({ id, doc })); } catch (_) {}
-  wo.saving = wo.saving.then(() => sendJson("PUT", `/api/gym/sessions/${id}`, doc)).then((r) => r.json()).then((out) => {
-    document.getElementById("wo-sync")?.replaceChildren("salvato");
+  const sync = (t, err = false) => {
+    const el = document.getElementById("wo-sync");
+    if (el) { el.textContent = t; el.classList.toggle("err", err); }
+  };
+  sync("salvo…");
+  wo.saving = wo.saving.catch(() => {}).then(() => sendJson("PUT", `/api/gym/sessions/${id}`, doc)).then((r) => r.json()).then((out) => {
+    sync("salvato");
     return out;
   }).catch((e) => {
-    document.getElementById("wo-sync")?.replaceChildren(`non salvato: ${e.message}`);
+    sync(`non salvato: ${e.message}`, true);
     throw e;
   });
+  woMeta();
   return wo.saving;
 }
 
-// ordine in cui si fanno le serie: nei blocchi a giri si alternano gli esercizi del blocco
+// ----- struttura: serve a capire se l'allenamento è cambiato rispetto al programma -----
+const woNum = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
+function woStructure() {
+  const out = [];
+  let prev;
+  for (const e of wo.s.exercises) {
+    if (!out.length || e.block_index !== prev) { out.push({ kind: e.block_kind, name: e.block_name || "", ex: [] }); prev = e.block_index; }
+    out.at(-1).ex.push({ id: e.exercise_id, sets: e.sets.filter((x) => (x.round || 1) === 1).map((x) => [x.set_type || "normal",
+      woNum(x.reps ?? x.target_reps), woNum(x.weight_kg ?? x.target_weight_kg), woNum(x.duration_s ?? x.target_duration_s)]) });
+  }
+  return JSON.stringify(out);
+}
+function woTemplateStructure(blocks) {
+  return JSON.stringify((blocks || []).map((b) => ({ kind: b.kind || "straight", name: b.name || "", ex: b.exercises.map((e) => ({ id: e.exercise_id,
+    sets: e.sets.map((x) => [x.type || "normal", woNum(x.reps), woNum(x.weight_kg), woNum(x.duration_s)]) })) })));
+}
+const woModified = () => (wo.s.template_id ? woStructure() !== woTemplateStructure(wo.s.template_blocks) : wo.s.exercises.length > 0);
+
+// ----- esercizio corrente -----
+function woSetCur(i) {
+  wo.cur = i;
+  try { localStorage.setItem(woCurKey(), String(i ?? -1)); } catch (_) {}
+}
+function woInitCur() {
+  const ex = wo.s.exercises, firstPlanned = ex.findIndex((e) => e.sets.some((x) => x.status === "planned"));
+  let saved = null;
+  try { saved = localStorage.getItem(woCurKey()); } catch (_) {}
+  const n = saved == null ? NaN : Number(saved);
+  if (n >= 0 && n < ex.length) wo.cur = n;
+  else if (n === -1 && firstPlanned < 0) wo.cur = null;
+  else wo.cur = firstPlanned >= 0 ? firstPlanned : null;
+}
+
+// ordine delle serie nei blocchi a giri (superserie, circuiti): si alternano gli esercizi del blocco
 function woQueue() {
   const q = [], ex = wo.s.exercises;
-  const blocks = [...new Set(ex.map((e) => e.block_index))];
-  for (const b of blocks) {
+  for (const b of [...new Set(ex.map((e) => e.block_index))]) {
     const idx = ex.map((e, i) => i).filter((i) => ex[i].block_index === b);
-    if (ex[idx[0]].block_kind === "straight") idx.forEach((i) => ex[i].sets.forEach((_, j) => q.push([i, j])));
-    else {
-      const rounds = Math.max(1, ...idx.flatMap((i) => ex[i].sets.map((s) => s.round || 1)));
-      for (let r = 1; r <= rounds; r++) idx.forEach((i) => ex[i].sets.forEach((s, j) => { if ((s.round || 1) === r) q.push([i, j]); }));
-      // serie aggiunte con un giro oltre l'ultimo previsto finiscono comunque in coda
-    }
+    const rounds = Math.max(1, ...idx.flatMap((i) => ex[i].sets.map((s) => s.round || 1)));
+    for (let r = 1; r <= rounds; r++) idx.forEach((i) => ex[i].sets.forEach((s, j) => { if ((s.round || 1) === r) q.push([i, j]); }));
   }
   return q;
 }
-const woSet = ([i, j]) => wo.s.exercises[i]?.sets[j];
-function woNext() {
-  return woQueue().find((p) => woSet(p).status === "planned") || null;
+
+function woBlocks() {
+  const out = [];
+  wo.s.exercises.forEach((e, i) => {
+    if (!out.length || out.at(-1).bi !== e.block_index) out.push({ bi: e.block_index, kind: e.block_kind, idx: [] });
+    out.at(-1).idx.push(i);
+  });
+  return out;
 }
+// dopo un inserimento: blocchi numerati di nuovo 0, 1, 2… nell'ordine in cui compaiono
+function woRenumber() {
+  let n = -1, prev = NaN;
+  for (const e of wo.s.exercises) {
+    if (e.block_index !== prev) { n++; prev = e.block_index; }
+    e.block_index = n;
+  }
+}
+
+// ----- valori delle serie: la riga modifica l'obiettivo, e anche il fatto se la serie è già completata -----
+const woIsTimed = (x) => x.target_duration_s != null && x.target_reps == null && x.reps == null;
+const woVal = (x, k) => (x.status === "done" ? x[k] ?? x[`target_${k}`] : x[`target_${k}`]);
+function woPut(x, k, raw) {
+  const v = raw === "" || raw == null ? null : Number(raw);
+  const val = v == null || Number.isNaN(v) ? null : k === "weight_kg" ? Math.max(0, Math.round(v * 100) / 100) : Math.max(0, Math.round(v));
+  x[`target_${k}`] = val;
+  if (x.status === "done") x[k] = val;
+}
+const woMove = (arr, from, to) => arr.splice(to, 0, arr.splice(from, 1)[0]);
 
 async function viewWorkout() {
   const { session } = await api("/api/gym/sessions/active");
@@ -58,238 +119,335 @@ async function viewWorkout() {
   }
   wo.s = session;
   wo.last = session.last || {};
-  wo.cur = woNext();
+  wo.open = new Set();
+  wo.lastDone = null;
+  woInitCur();
   woRender();
-}
-
-function woRender() {
-  clearInterval(wo.blockTimer);
-  const s = wo.s;
-  const q = woQueue(), done = q.filter((p) => woSet(p).status !== "planned").length;
-  const cur = wo.cur && woSet(wo.cur) ? wo.cur : null;
-  const e = cur ? s.exercises[cur[0]] : null, set = cur ? woSet(cur) : null;
-  const elapsed = Math.round((Date.now() - new Date(s.started_at)) / 1000);
-  const inBlock = e ? q.filter((p) => s.exercises[p[0]].block_index === e.block_index) : [];
-  const timed = e && ["emom", "amrap", "interval"].includes(e.block_kind);
-
-  $view.innerHTML = `
-    <div class="wo-top">
-      <a class="back" href="#/gym">← Palestra</a>
-      <span class="muted"><span id="wo-clock">${dur(elapsed)}</span> · ${done}/${q.length} serie · <span id="wo-sync">salvato</span></span>
-    </div>
-    <h1 class="wo-title">${esc(s.name)}</h1>
-    ${wo.rest ? `<div class="card wo-rest"><div class="label">Recupero</div><div class="wo-rest-time" id="wo-rest">${dur(Math.max(0, Math.ceil((wo.rest.until - Date.now()) / 1000)))}</div>
-      <div class="actions" style="justify-content:center"><button class="btn" data-rest="-15">−15 s</button><button class="btn" data-rest="15">+15 s</button><button class="btn primary" data-rest="skip">Salta recupero</button></div></div>` : ""}
-    ${e ? `<div class="card wo-focus">
-      ${timed ? `<div class="wo-block-timer"><span class="tag">${BLOCK_KINDS[e.block_kind]}</span> <span id="wo-btimer"></span> <button class="btn small" id="wo-bstart">Avvia timer</button></div>` : ""}
-      ${e.block_kind !== "straight" && !timed ? `<div class="tag">${BLOCK_KINDS[e.block_kind]} · giro ${set.round || 1}</div>` : ""}
-      <div class="wo-ex">
-        ${e.images ? `<img src="${exImg(e.exercise_id)}" alt="" data-tutorial>` : ""}
-        <div><h2>${esc(e.name)}</h2>
-          <div class="muted">Serie ${e.sets.indexOf(set) + 1} di ${e.sets.length} · ${SET_TYPES[set.set_type]}${wo.last[e.exercise_id] ? ` · ultima volta ${esc(wo.last[e.exercise_id])}` : ""}</div>
-          <div class="muted">Obiettivo: ${esc(setTarget(set))}${set.target_rpe ? ` · RPE ${set.target_rpe}` : ""}</div>
-          <a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" target="_blank" class="muted">Tutorial ↗</a></div>
-      </div>
-      <div class="wo-inputs">
-        ${woStepper("reps", "Ripetizioni", set.reps ?? set.target_reps ?? (set.target_duration_s ? null : 0), 1)}
-        ${woStepper("weight_kg", "Kg", set.weight_kg ?? set.target_weight_kg ?? 0, Number(store.get("woStep", "2.5")))}
-        ${set.target_duration_s || set.duration_s ? woStepper("duration_s", "Secondi", set.duration_s ?? set.target_duration_s, 5) : ""}
-      </div>
-      <div class="wo-buttons">
-        <button class="btn" id="wo-skip">Salta</button>
-        <button class="btn primary big" id="wo-done">✓ Completa</button>
-      </div>
-      <div class="wo-more">
-        <button class="btn small" data-m="add-set">＋ Serie</button>
-        <button class="btn small" data-m="warmup">＋ Riscaldamento</button>
-        <button class="btn small" data-m="remove-set">− Serie</button>
-        <button class="btn small" data-m="replace">Cambia esercizio</button>
-        <button class="btn small" data-m="add-ex">＋ Esercizio</button>
-        <button class="btn small" data-m="stretch">＋ Stretching</button>
-        <button class="btn small" data-m="note">Nota</button>
-        <button class="btn small" data-m="step">Passo ${store.get("woStep", "2.5")} kg</button>
-      </div>
-    </div>` : `<div class="card wo-focus"><h2>Serie finite 💪</h2><p class="muted">Aggiungi altri esercizi o termina l'allenamento.</p>
-      <div class="wo-more"><button class="btn" data-m="add-ex">＋ Esercizio</button><button class="btn" data-m="stretch">＋ Stretching</button></div></div>`}
-    <div class="card section"><h2>Tutto l'allenamento</h2>
-      ${s.exercises.map((x, i) => `<div class="wo-ov-ex${e === x ? " current" : ""}">
-        <div class="wo-ov-head"><b>${esc(x.name)}</b>${x.block_kind !== "straight" ? ` <span class="tag">${BLOCK_KINDS[x.block_kind]}</span>` : ""}
-          <span class="spacer"></span>
-          ${x.sets.every((st) => st.status === "planned") ? `<button class="btn ghost small" data-up="${i}" title="Sposta prima">↑</button><button class="btn ghost small" data-down="${i}" title="Sposta dopo">↓</button>` : ""}
-          <button class="btn ghost small" data-rm-ex="${i}" title="Togli dalla sessione">✕</button></div>
-        <div class="wo-ov-sets">${x.sets.map((st, j) => `<button class="wo-pill ${st.status}${cur && cur[0] === i && cur[1] === j ? " current" : ""}" data-go="${i}:${j}" title="${SET_TYPES[st.set_type]}">
-          ${st.set_type === "warmup" ? "R " : ""}${st.status === "done" ? esc(setDone(st)) || "✓" : st.status === "skipped" ? "saltata" : esc(setTarget(st))}</button>`).join("")}</div>
-      </div>`).join("") || `<p class="muted">Nessun esercizio: aggiungine uno.</p>`}
-    </div>
-    <div class="actions"><button class="btn ghost" id="wo-discard">Scarta allenamento</button><button class="btn primary" id="wo-finish">Termina allenamento</button></div>`;
-  woBind(e, set);
   woTick();
 }
 
-function woStepper(key, label, value, step) {
-  return `<div class="wo-step"><span class="label">${label}</span>
-    <div><button class="btn" data-dec="${key}" data-stepv="${step}">−</button>
-    <input class="field" type="number" inputmode="decimal" step="any" min="0" data-in="${key}" value="${value ?? ""}">
-    <button class="btn" data-inc="${key}" data-stepv="${step}">＋</button></div></div>`;
+function woRender() {
+  const s = wo.s, ex = s.exercises;
+  const all = ex.flatMap((e) => e.sets), done = all.filter((x) => x.status === "done");
+  const volume = done.filter((x) => x.set_type !== "warmup").reduce((a, x) => a + (x.reps || 0) * (x.weight_kg || 0), 0);
+  const pct = all.length ? Math.round((done.length / all.length) * 100) : 0;
+  const elapsed = Math.round((Date.now() - new Date(s.started_at)) / 1000);
+
+  $view.innerHTML = `<div class="wo">
+    <div class="wo-hero">
+      <div class="wo-hero-top"><a class="back" href="#/gym">← Palestra</a><span class="wo-sync" id="wo-sync">salvato</span></div>
+      <h1>${esc(s.name)}</h1>
+      <div class="wo-stats">
+        <div><b id="wo-clock">${dur(elapsed)}</b><span>durata</span></div>
+        <div><b>${done.length}<small>/${all.length}</small></b><span>serie</span></div>
+        <div><b>${n0(volume)}<small> kg</small></b><span>volume</span></div>
+      </div>
+      <div class="wo-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
+    </div>
+    ${ex.length ? woBlocks().map(woBlockHtml).join("") : `<div class="card wo-empty">
+      <div class="wo-empty-icon">🏋️</div><h2>Allenamento libero</h2>
+      <p class="muted">Aggiungi gli esercizi man mano che li fai.</p>
+      <button class="btn primary big" data-add-ex>＋ Aggiungi esercizio</button></div>`}
+    ${ex.length ? `<button class="wo-add-block" data-add-block>＋ Aggiungi blocco</button>` : ""}
+    ${ex.length && wo.cur == null ? `<div class="card wo-empty"><div class="wo-empty-icon">💪</div><h2>Esercizi completati</h2>
+      <p class="muted">Aggiungi un altro esercizio o termina l'allenamento.</p>
+      <button class="btn" data-add-ex>＋ Aggiungi esercizio</button></div>` : ""}
+    <div class="wo-footer">
+      <button class="btn" id="wo-save-tpl" disabled>${s.template_id ? "Salva programma" : "Salva come programma"}</button>
+      <button class="btn primary" id="wo-finish">Termina</button>
+    </div>
+  </div>`;
+  woBind();
+  woMeta();
 }
 
-function woRead(set) {
-  $view.querySelectorAll("[data-in]").forEach((inp) => {
-    const v = inp.value === "" ? null : Number(inp.value);
-    set[inp.dataset.in] = inp.dataset.in === "weight_kg" ? v : v == null ? null : Math.round(v);
-  });
-  if (set.weight_kg === 0 && !set.target_weight_kg) set.weight_kg = null;
+function woBlockHtml(b, n) {
+  const ex = wo.s.exercises;
+  const active = b.idx.includes(wo.cur);
+  const finished = b.idx.every((i) => ex[i].sets.length && ex[i].sets.every((x) => x.status !== "planned"));
+  const rounds = Math.max(1, ...b.idx.flatMap((i) => ex[i].sets.map((x) => x.round || 1)));
+  return `<section class="card wo-block${active ? " active" : ""}${finished && !active ? " finished" : ""}">
+    <div class="wo-block-head"><span class="wo-block-name">${esc(ex[b.idx[0]].block_name || `Blocco ${n + 1}`)}</span>
+      ${b.kind !== "straight" ? `<span class="tag">${BLOCK_KINDS[b.kind]}${rounds > 1 ? ` · ${rounds} giri` : ""}</span>` : ""}
+      ${finished && !active ? `<span class="wo-block-done">✓ fatto</span>` : ""}
+      <span class="spacer"></span>
+      <button class="wo-icon" data-rename-block="${b.bi}" title="Rinomina il blocco" aria-label="Rinomina il blocco">✎</button>
+      <button class="wo-icon" data-rm-block="${b.bi}" title="Elimina il blocco" aria-label="Elimina il blocco">✕</button></div>
+    ${b.idx.map((i) => woExHtml(i) + (i === wo.cur ? `<button class="wo-add-ex" data-add-ex>＋ Aggiungi esercizio</button>` : "")).join("")}
+  </section>`;
 }
 
-function woBind(e, set) {
-  const $ = (id) => document.getElementById(id);
-  $view.querySelectorAll("[data-inc],[data-dec]").forEach((b) => b.addEventListener("click", () => {
-    const key = b.dataset.inc || b.dataset.dec, inp = $view.querySelector(`[data-in="${key}"]`);
-    const step = Number(b.dataset.stepv) * (b.dataset.inc ? 1 : -1);
-    inp.value = Math.max(0, Math.round(((Number(inp.value) || 0) + step) * 100) / 100);
-  }));
-  $view.querySelectorAll("[data-rest]").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.rest === "skip") wo.rest = null; else wo.rest.until += Number(b.dataset.rest) * 1000;
+function woExHtml(i) {
+  const e = wo.s.exercises[i], cur = i === wo.cur, open = cur || wo.open.has(i);
+  const sets = e.sets, nDone = sets.filter((x) => x.status === "done").length;
+  const finished = sets.length > 0 && sets.every((x) => x.status !== "planned");
+  const ref = sets.find((x) => x.status === "planned") || sets.at(-1);
+  const sub = cur ? `${nDone} di ${sets.length} serie${wo.last[e.exercise_id] ? ` · l'ultima volta ${esc(wo.last[e.exercise_id])}` : ""}`
+    : finished ? `${nDone} di ${sets.length} serie fatte` : sets.length ? `${sets.length} × ${esc(setTarget(ref))}` : "nessuna serie";
+  const mode = cur ? "active" : finished ? "ro" : "edit";
+  return `<div class="wo-ex ${cur ? "current" : finished ? "finished" : "upcoming"}${open ? " open" : ""}" data-ex="${i}">
+    <button class="wo-ex-head" ${cur ? "disabled" : `data-toggle="${i}"`} aria-expanded="${open}">
+      ${e.images ? `<img src="${exImg(e.exercise_id)}" alt="" loading="lazy">` : `<span class="wo-ex-noimg">🏋️</span>`}
+      <span class="wo-ex-title"><b>${esc(e.name)}</b><small>${sub}</small></span>
+      <span class="wo-ex-state">${cur ? `<span class="wo-now">ora</span>` : finished ? "✓" : open ? "▴" : "▾"}</span>
+    </button>
+    ${open ? woSetsHtml(i, mode) : ""}
+  </div>`;
+}
+
+function woSetsHtml(i, mode) {
+  const e = wo.s.exercises[i];
+  const cur = mode === "active", editable = mode !== "ro";
+  const active = cur ? e.sets.findIndex((x) => x.status === "planned") : -1;
+  const ro = editable ? "" : " disabled";
+  const timed = e.sets.length > 0 && e.sets.every(woIsTimed);
+  const ref = e.sets[active] || e.sets.at(-1) || {};
+  let n = 0;
+  return `<div class="wo-ex-body">
+    <div class="wo-sets" data-sets="${i}">
+      <div class="wo-set wo-set-head"><span></span><span>#</span><span>${timed ? "Secondi" : "Ripetizioni"}</span><span>Kg</span><span></span><span></span></div>
+      ${editable && e.sets.length > 1 ? `<div class="wo-set wo-set-all"><span></span><span>Tutte</span>
+        <input class="field" type="number" inputmode="numeric" min="0" data-all="${timed ? "duration_s" : "reps"}" placeholder="${woVal(ref, timed ? "duration_s" : "reps") ?? "–"}" aria-label="${timed ? "Secondi" : "Ripetizioni"} per tutte le serie da fare">
+        <input class="field" type="number" inputmode="decimal" step="any" min="0" data-all="weight_kg" placeholder="${woVal(ref, "weight_kg") ?? "–"}" aria-label="Kg per tutte le serie da fare">
+        <span></span><span></span></div>` : ""}
+      ${e.sets.map((x, j) => {
+        const state = x.status === "done" ? "done" : x.status === "skipped" ? "skipped" : j === active ? "active" : "next";
+        const k = woIsTimed(x) ? "duration_s" : "reps";
+        const label = x.set_type === "warmup" ? "R" : String(++n);
+        return `<div class="wo-set ${state}" data-row="${j}">
+          ${editable ? `<span class="wo-drag" data-drag="set" title="Trascina per riordinare">⠿</span>` : "<span></span>"}
+          <span class="wo-set-n" title="${SET_TYPES[x.set_type] || ""}">${label}</span>
+          <input class="field" type="number" inputmode="numeric" min="0" data-k="${k}" value="${woVal(x, k) ?? ""}" placeholder="${k === "duration_s" ? "sec" : "–"}" aria-label="${k === "duration_s" ? "Secondi" : "Ripetizioni"}"${ro}>
+          <input class="field" type="number" inputmode="decimal" step="any" min="0" data-k="weight_kg" value="${woVal(x, "weight_kg") ?? ""}" placeholder="–" aria-label="Kg"${ro}>
+          ${cur ? `<button class="wo-check" data-check="${j}" ${state === "active" || state === "done" ? "" : "disabled"} aria-label="${state === "done" ? "Riapri la serie" : "Completa la serie"}">✓</button>`
+            : `<span class="wo-check-off">${state === "done" ? "✓" : ""}</span>`}
+          ${editable ? `<button class="wo-del" data-del="${j}" aria-label="Elimina la serie" title="Elimina la serie">✕</button>` : "<span></span>"}
+        </div>`;
+      }).join("") || `<p class="muted wo-nosets">Nessuna serie.</p>`}
+    </div>
+    ${editable ? `<button class="wo-add-set" data-add-set>＋ Aggiungi serie</button>
+      <div class="wo-ex-actions">
+        <a class="btn ghost small" href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" target="_blank">Come si esegue ↗</a>
+        <button class="btn ghost small" data-rm-ex>Rimuovi</button>
+        <span class="spacer"></span>
+        ${cur ? `<button class="btn primary" data-complete-ex>✓ ${e.block_kind !== "straight" ? "Blocco completato" : "Esercizio completato"}</button>` : ""}
+      </div>` : ""}
+  </div>`;
+}
+
+// aggiorna quello che cambia senza ridisegnare (i campi restano a fuoco)
+function woMeta() {
+  const b = document.getElementById("wo-save-tpl");
+  if (b) b.disabled = !woModified();
+}
+
+function woBind() {
+  const ex = wo.s.exercises;
+  const on = (sel, fn) => $view.querySelectorAll(sel).forEach((el) => el.addEventListener("click", () => fn(el)));
+  on("[data-toggle]", (el) => {
+    const i = Number(el.dataset.toggle);
+    if (wo.open.has(i)) wo.open.delete(i); else wo.open.add(i);
     woRender();
-  }));
-  $("wo-done")?.addEventListener("click", () => {
-    woRead(set);
-    set.status = "done";
-    set.completed_at = new Date().toISOString();
-    set.started_at = set.started_at || wo.setStart || null;
-    const rest = set.rest_s ?? e.rest_s;
-    wo.cur = woNext();
-    if (rest && wo.cur) wo.rest = { until: Date.now() + rest * 1000 };
-    woSave(); woRender();
   });
-  $("wo-skip")?.addEventListener("click", () => { set.status = "skipped"; wo.cur = woNext(); woSave(); woRender(); });
-  $view.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => {
-    const [i, j] = b.dataset.go.split(":").map(Number);
-    const st = wo.s.exercises[i].sets[j];
-    if (st.status !== "planned") {                 // riaprire una serie fatta per correggerla
-      st.status = "planned";
+  on("[data-add-ex]", woAddExercise);
+  on("[data-add-block]", woAddBlock);
+  on("[data-rename-block]", (el) => woRenameBlock(Number(el.dataset.renameBlock)));
+  on("[data-rm-block]", (el) => woRemoveBlock(Number(el.dataset.rmBlock)));
+
+  $view.querySelectorAll(".wo-ex[data-ex]").forEach((card) => {
+    const i = Number(card.dataset.ex), e = ex[i];
+    const box = card.querySelector("[data-sets]");
+    if (!box || box.querySelector("input:disabled")) return;              // chiuso o in sola lettura
+    const within = (sel, fn) => card.querySelectorAll(sel).forEach((el) => el.addEventListener("click", () => fn(el)));
+    const rowSet = (el) => e.sets[Number(el.closest("[data-row]").dataset.row)];
+    box.querySelectorAll("[data-row] input").forEach((inp) => inp.addEventListener("change", () => {
+      woPut(rowSet(inp), inp.dataset.k, inp.value);
       woSave();
-    }
-    wo.cur = [i, j]; wo.rest = null; woRender();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }));
-  $view.querySelectorAll("[data-rm-ex]").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmBox("Togliere questo esercizio dalla sessione di oggi? Il workout non cambia."))) return;
-    wo.s.exercises.splice(Number(b.dataset.rmEx), 1); wo.cur = woNext(); woSave(); woRender();
-  }));
-  const move = (i, d) => {
-    const ex = wo.s.exercises, j = i + d;
-    if (j < 0 || j >= ex.length) return;
-    [ex[i], ex[j]] = [ex[j], ex[i]];
-    [ex[i].block_index, ex[j].block_index] = [ex[j].block_index, ex[i].block_index];
-    wo.cur = woNext(); woSave(); woRender();
-  };
-  $view.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.up), -1)));
-  $view.querySelectorAll("[data-down]").forEach((b) => b.addEventListener("click", () => move(Number(b.dataset.down), 1)));
-  $view.querySelectorAll("[data-m]").forEach((b) => b.addEventListener("click", () => woMenu(b.dataset.m, e, set)));
-  $view.querySelector("[data-tutorial]")?.addEventListener("click", (ev) => {
-    const img = ev.target, n = img.dataset.n === "1" ? 0 : 1;
-    img.dataset.n = n; img.src = exImg(e.exercise_id, n);
+    }));
+    box.querySelectorAll("[data-all]").forEach((inp) => inp.addEventListener("change", () => {
+      if (inp.value === "") return;
+      e.sets.filter((x) => x.status === "planned").forEach((x) => woPut(x, inp.dataset.all, inp.value));
+      woSave(); woRender();
+    }));
+    within("[data-check]", (el) => {
+      const x = e.sets[Number(el.dataset.check)];
+      if (x.status === "done") {
+        x.status = "planned"; x.completed_at = null;
+      } else {
+        el.closest("[data-row]").querySelectorAll("input").forEach((inp) => woPut(x, inp.dataset.k, inp.value));
+        woCompleteSet(e, x);
+      }
+      woSave(); woRender();
+    });
+    within("[data-del]", (el) => { e.sets.splice(Number(el.dataset.del), 1); woSave(); woRender(); });
+    within("[data-add-set]", () => { woAddSet(e); woSave(); woRender(); });
+    within("[data-complete-ex]", woCompleteExercise);
+    within("[data-rm-ex]", async () => {
+      if (!(await modal({ title: "Rimuovere l'esercizio?", html: `${esc(e.name)} esce dall'allenamento di oggi.`, ok: "Rimuovi" }))) return;
+      woRemoveExercises([i]);
+    });
+    makeSortable(box, { item: "[data-row]", handle: '[data-drag="set"]', onEnd: (from, to) => { woMove(e.sets, from, to); woSave(); woRender(); } });
   });
-  $("wo-bstart")?.addEventListener("click", () => woBlockTimer(e));
-  $("wo-finish").addEventListener("click", woFinish);
-  $("wo-discard").addEventListener("click", async () => {
-    if (!(await modal({ title: "Scartare l'allenamento?", html: "Non verrà salvato tra gli allenamenti né tra le attività.", ok: "Scarta" }))) return;
-    wo.s.status = "discarded"; wo.s.ended_at = new Date().toISOString();
-    try { await woSave(); localStorage.removeItem(WO_BACKUP); } catch (_) {}
-    location.hash = "#/gym";
+
+  document.getElementById("wo-save-tpl").addEventListener("click", async () => {
+    const out = await woSaveTemplate();
+    if (out) { woRender(); toast(`Programma «${out.name}» salvato`); }
   });
-  wo.setStart = new Date().toISOString();
+  document.getElementById("wo-finish").addEventListener("click", woFinish);
 }
 
-async function woMenu(action, e, set) {
-  const s = wo.s;
-  const blank = (extra = {}) => ({ id: uuid4(), round: set?.round || 1, set_type: "normal", status: "planned",
-    target_reps: set?.target_reps ?? null, target_weight_kg: set?.target_weight_kg ?? null, target_duration_s: set?.target_duration_s ?? null,
-    rest_s: set?.rest_s ?? e?.rest_s ?? null, ...extra });
-  if (action === "add-set" && e) e.sets.splice(e.sets.indexOf(set) + 1, 0, blank());
-  else if (action === "warmup" && e) {
-    const w = blank({ set_type: "warmup", target_weight_kg: set?.target_weight_kg ? Math.round(set.target_weight_kg * 0.5 / 2.5) * 2.5 : null, target_reps: 10, rest_s: 60 });
-    e.sets.splice(e.sets.indexOf(set), 0, w);
-  } else if (action === "remove-set" && e) {
-    const planned = e.sets.filter((x) => x.status === "planned");
-    if (planned.length) e.sets.splice(e.sets.lastIndexOf(planned.at(-1)), 1);
-  } else if (action === "replace" && e) {
-    const ex = await pickExercise();
-    if (!ex) return;
-    Object.assign(e, { exercise_id: ex.id, name: ex.name, images: ex.images });
-  } else if (action === "add-ex" || action === "stretch") {
-    const ex = await pickExercise();
-    if (!ex) return;
-    const block = Math.max(-1, ...s.exercises.map((x) => x.block_index)) + 1;
-    const stretch = action === "stretch" || ex.category === "stretching";
-    s.exercises.push({ exercise_id: ex.id, name: ex.name, images: ex.images, block_index: block, block_kind: "straight",
-      rest_s: stretch ? 15 : 90, notes: "", sets: Array.from({ length: stretch ? 2 : 3 }, () => ({ id: uuid4(), round: 1,
-        set_type: "normal", status: "planned", target_reps: stretch ? null : 10, target_duration_s: stretch ? 30 : null, rest_s: stretch ? 15 : 90 })) });
-  } else if (action === "note" && e) {
-    const text = await modal({ title: "Nota sulla serie", html: "Es. presa più larga, fastidio alla spalla…", input: true, ok: "Salva" });
-    if (typeof text !== "string") return;
-    set.notes = text;
-  } else if (action === "step") {
-    const steps = ["1.25", "2.5", "5"];
-    store.set("woStep", steps[(steps.indexOf(store.get("woStep", "2.5")) + 1) % steps.length]);
-    woRender();
-    return;
-  } else return;
-  wo.cur = action === "add-ex" || action === "stretch" ? (wo.cur || woNext()) : woNext();
-  if (set && set.status === "planned" && action !== "remove-set") wo.cur = woQueue().find((p) => woSet(p) === set) || wo.cur;
+// toglie degli esercizi e tiene come corrente lo stesso esercizio (o il primo ancora da fare dopo)
+function woRemoveExercises(indices) {
+  const ex = wo.s.exercises;
+  const current = wo.cur != null ? ex[wo.cur] : null;
+  const first = Math.min(...indices);
+  [...indices].sort((a, b) => b - a).forEach((k) => ex.splice(k, 1));
+  woRenumber();
+  wo.open.clear();
+  if (current && ex.includes(current)) woSetCur(ex.indexOf(current));
+  else if (current) {
+    const next = ex.findIndex((x, k) => k >= first && x.sets.some((st) => st.status === "planned"));
+    woSetCur(next >= 0 ? next : null);
+  }
   woSave(); woRender();
 }
 
-function woBlockTimer(e) {
-  const block = wo.s.exercises.filter((x) => x.block_index === e.block_index);
-  const tpl = block[0];
-  // durata: dal workout di partenza; senza, EMOM = un minuto per giro, altrimenti 10 minuti. EMOM vibra ogni minuto
-  const tb = wo.s.template_blocks?.[e.block_index] || {};
-  const rounds = Math.max(1, ...block.flatMap((x) => x.sets.map((st) => st.round || 1)));
-  const cap = tb.time_cap_s || (tpl.block_kind === "emom" ? rounds * 60
-    : tpl.block_kind === "interval" && tb.work_s ? rounds * (tb.work_s + (tb.rest_s || 0)) : 600);
-  const start = Date.now();
-  clearInterval(wo.blockTimer);
-  let lastMinute = 0;
-  wo.blockTimer = setInterval(() => {
-    const el = document.getElementById("wo-btimer");
-    if (!el) { clearInterval(wo.blockTimer); return; }
-    const t = Math.floor((Date.now() - start) / 1000);
-    if (tpl.block_kind === "emom") {
-      el.textContent = `minuto ${Math.floor(t / 60) + 1} · ${60 - (t % 60)} s`;
-      if (Math.floor(t / 60) > lastMinute) { lastMinute = Math.floor(t / 60); navigator.vibrate?.(300); }
-    } else el.textContent = `${dur(Math.max(0, cap - t))} rimasti`;
-    if (t >= cap) { clearInterval(wo.blockTimer); el.textContent = "tempo!"; navigator.vibrate?.([300, 100, 300]); }
-  }, 500);
+async function woRenameBlock(bi) {
+  const items = wo.s.exercises.filter((x) => x.block_index === bi);
+  const name = await modal({ title: "Nome del blocco", html: "Es. Riscaldamento, Petto, Stretching. Vuoto per il nome predefinito.",
+    input: true, type: "text", value: items[0]?.block_name || "", ok: "Salva" });
+  if (typeof name !== "string") return;
+  items.forEach((x) => { x.block_name = name.trim().slice(0, 80); });
+  woSave(); woRender();
 }
 
-// breve segnale acustico a fine recupero (se il browser lo permette)
-function woBeep() {
+async function woRemoveBlock(bi) {
+  const idx = wo.s.exercises.map((x, k) => (x.block_index === bi ? k : -1)).filter((k) => k >= 0);
+  const done = idx.some((k) => wo.s.exercises[k].sets.some((x) => x.status === "done"));
+  if (!(await modal({ title: "Eliminare il blocco?", ok: "Elimina",
+    html: `${idx.length === 1 ? "L'esercizio esce" : `I ${idx.length} esercizi escono`} dall'allenamento di oggi${done ? ", comprese le serie già fatte" : ""}.` }))) return;
+  woRemoveExercises(idx);
+}
+
+// blocco nuovo in fondo, con il primo esercizio
+async function woAddBlock() {
+  const picked = await pickExercise();
+  if (!picked) return;
+  const list = wo.s.exercises;
+  list.push(woNewExercise(picked, Infinity, ""));
+  woRenumber();
+  if (wo.cur == null) woSetCur(list.length - 1);
+  woSave(); woRender();
+  document.querySelector(".wo-block:last-of-type")?.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function woNewExercise(picked, blockIndex, blockName) {
+  const timed = picked.category === "stretching";
+  const item = { exercise_id: picked.id, name: picked.name, images: picked.images, block_index: blockIndex, block_kind: "straight",
+    block_name: blockName, rest_s: null, notes: "", sets: [] };
+  for (let k = 0; k < (timed ? 2 : 3); k++) {
+    item.sets.push({ id: uuid4(), round: 1, set_type: "normal", status: "planned",
+      target_reps: timed ? null : 10, target_weight_kg: null, target_duration_s: timed ? 30 : null });
+  }
+  return item;
+}
+
+function woScrollToCurrent() {
+  document.querySelector(".wo-ex.current")?.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
+function woCompleteSet(e, x) {
+  const now = new Date().toISOString();
+  x.status = "done";
+  x.reps = x.target_reps ?? null;
+  x.weight_kg = x.target_weight_kg ?? null;
+  if (x.target_duration_s != null) x.duration_s = x.target_duration_s;
+  x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
+  x.completed_at = now;
+  wo.lastDone = now;
+  // blocchi a giri: dopo una serie si passa all'esercizio successivo del blocco
+  if (e.block_kind !== "straight") {
+    const next = woQueue().find(([i, j]) => wo.s.exercises[i].block_index === e.block_index && wo.s.exercises[i].sets[j].status === "planned");
+    if (next) woSetCur(next[0]);
+  }
+}
+
+function woAddSet(e) {
+  const base = e.sets.at(-1) || {};
+  e.sets.push({ id: uuid4(), round: base.round || 1, set_type: "normal", status: "planned",
+    target_reps: base.target_reps ?? (base.target_duration_s != null ? null : 10), target_weight_kg: base.target_weight_kg ?? null,
+    target_duration_s: base.target_duration_s ?? null, rest_s: base.rest_s ?? null });
+}
+
+function woCompleteExercise() {
+  const ex = wo.s.exercises, e = ex[wo.cur];
+  const idx = e.block_kind !== "straight" ? ex.map((_, i) => i).filter((i) => ex[i].block_index === e.block_index) : [wo.cur];
+  // le serie non fatte restano nell'allenamento come saltate: non cambiano il programma
+  idx.forEach((i) => ex[i].sets.forEach((x) => { if (x.status === "planned") x.status = "skipped"; }));
+  const last = Math.max(...idx);
+  const next = ex.findIndex((x, i) => i > last && x.sets.some((st) => st.status === "planned"));
+  wo.open.clear();
+  woSetCur(next >= 0 ? next : null);
+  woSave(); woRender(); woScrollToCurrent();
+}
+
+async function woAddExercise() {
+  const picked = await pickExercise();
+  if (!picked) return;
+  const list = wo.s.exercises;
+  const item = woNewExercise(picked, 0, "");
+  let at;
+  const cur = wo.cur != null ? list[wo.cur] : null;
+  if (cur && cur.block_kind === "straight") {            // nello stesso blocco, subito dopo l'esercizio corrente
+    at = wo.cur + 1; item.block_index = cur.block_index; item.block_name = cur.block_name || "";
+  } else if (cur) {                                     // superserie e circuiti restano com'erano: blocco nuovo dopo
+    at = Math.max(...list.map((x, i) => (x.block_index === cur.block_index ? i : -1))) + 1; item.block_index = Infinity;
+  } else {                                              // tutto finito (o allenamento vuoto): in fondo
+    at = list.length;
+    const last = list.at(-1);
+    item.block_index = last && last.block_kind === "straight" ? last.block_index : Infinity;
+    item.block_name = last && last.block_kind === "straight" ? last.block_name || "" : "";
+  }
+  list.splice(at, 0, item);
+  woRenumber();
+  wo.open.clear();
+  if (wo.cur == null) woSetCur(at);
+  woSave(); woRender();
+  if (wo.cur === at) woScrollToCurrent();
+}
+
+// aggiorna il programma di partenza (o ne crea uno) con la struttura di questo allenamento
+async function woSaveTemplate(name) {
+  const s = wo.s;
+  let body = { template_id: s.template_id };
+  if (!s.template_id) {
+    if (name === undefined) {
+      name = await modal({ title: "Salva come programma", html: "Dai un nome al programma: lo ritrovi in Programmi.", input: true, type: "text",
+        value: s.name === "Allenamento libero" ? "" : s.name, placeholder: "es. Gambe, Spinta A", ok: "Salva" });
+    }
+    if (typeof name !== "string" || !name.trim()) return null;
+    body = { name: name.trim() };
+  }
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator();
-    o.frequency.value = 880; o.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.25);
-  } catch (_) {}
+    await wo.saving.catch(() => {});
+    const out = await (await postJson(`/api/gym/sessions/${s.id}/to-template`, body)).json();
+    s.template_id = out.id;
+    s.template_blocks = out.blocks;
+    if (!body.template_id) s.name = out.name;
+    return out;
+  } catch (e) {
+    alertBox("Programma non salvato", e.message);
+    return null;
+  }
 }
 
 function woTick() {
-  clearInterval(wo.restTimer);
-  wo.restTimer = setInterval(() => {
+  clearInterval(wo.timer);
+  wo.timer = setInterval(() => {
     const clock = document.getElementById("wo-clock");
-    if (!clock) { clearInterval(wo.restTimer); return; }
+    if (!clock || !wo.s) { clearInterval(wo.timer); return; }
     clock.textContent = dur(Math.round((Date.now() - new Date(wo.s.started_at)) / 1000));
-    const el = document.getElementById("wo-rest");
-    if (wo.rest && el) {
-      const left = Math.ceil((wo.rest.until - Date.now()) / 1000);
-      el.textContent = dur(Math.max(0, left));
-      if (left <= 0) {
-        wo.rest = null;
-        navigator.vibrate?.([200, 100, 200]);
-        woBeep();
-        woRender();
-      }
-    }
-  }, 500);
+  }, 1000);
 }
 
 async function woFinish() {
@@ -305,20 +463,30 @@ async function woFinish() {
       const rpe = box.querySelector("[name=rpe]").value;
       s.rpe = rpe ? Math.min(10, Math.max(1, Number(rpe))) : null;
       s.notes = box.querySelector("[name=notes]").value;
+      const modified = woModified();
       s.status = "completed"; s.ended_at = new Date().toISOString();
       close();
+      let out;
       try {
-        const out = await woSave();
-        try { localStorage.removeItem(WO_BACKUP); } catch (_) {}
-        const rec = out.records || [];
-        await modal({ title: "Allenamento salvato 💪", cancel: false, html: `${hm(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg
-          ${rec.length ? `<br>Nuovi record: ${rec.map((r) => `${esc(r.name)} (${r.set})`).join(", ")}` : ""}
-          <br>Dal dettaglio puoi aggiornare il workout con le modifiche di oggi o salvarlo come nuovo.` });
-        location.hash = `#/gym/history/${out.id}`;
+        out = await woSave();
       } catch (e) {
         s.status = "in_progress"; s.ended_at = null;
         alertBox("Non salvato", e.message);
+        return;
       }
+      try { localStorage.removeItem(WO_BACKUP); localStorage.removeItem(woCurKey()); } catch (_) {}
+      if (modified) {
+        const answer = s.template_id
+          ? await modal({ title: "Salvare le modifiche nel programma?", ok: "Salva",
+              html: `Il programma «${esc(s.name)}» prende gli esercizi, le serie, le ripetizioni e i pesi di oggi.` })
+          : await modal({ title: "Salvarlo come programma?", ok: "Salva", input: true, type: "text", placeholder: "Nome, es. Gambe",
+              html: "Questo allenamento libero diventa un programma da ripetere. Annulla per non salvarlo." });
+        if (answer) await woSaveTemplate(s.template_id ? undefined : answer);
+      }
+      const rec = out.records || [];
+      await modal({ title: "Allenamento salvato 💪", cancel: false, html: `${hm(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg
+        ${rec.length ? `<br>Nuovi record: ${rec.map((r) => `${esc(r.name)} (${r.set})`).join(", ")}` : ""}` });
+      location.hash = `#/gym/history/${out.id}`;
     };
   });
 }

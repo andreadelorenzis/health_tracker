@@ -705,7 +705,7 @@ function setToken(t) { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStora
 
 // riquadri nella pagina invece di prompt/confirm/alert, che alcuni browser integrati (es. VS Code) non supportano.
 // Risolve con il testo inserito (se input), true per OK, false/"" per Annulla.
-function modal({ title, html, input = false, cancel = true, ok = "OK" }) {
+function modal({ title, html, input = false, cancel = true, ok = "OK", type = "password", value = "", placeholder = "" }) {
   return new Promise((resolve) => {
     const box = document.createElement("div");
     box.className = "modal-bg";
@@ -713,7 +713,7 @@ function modal({ title, html, input = false, cancel = true, ok = "OK" }) {
       <form class="card modal">
         <b>${esc(title)}</b>
         ${html ? `<p class="muted">${html}</p>` : ""}
-        ${input ? `<input class="field" type="password" autocomplete="off" required>` : ""}
+        ${input ? `<input class="field" type="${type}" autocomplete="off" required value="${esc(value)}" placeholder="${esc(placeholder)}">` : ""}
         <div class="actions">${cancel ? `<button type="button" class="btn">Annulla</button>` : ""}<button class="btn primary">${esc(ok)}</button></div>
       </form>`;
     const field = box.querySelector("input");

@@ -90,8 +90,9 @@ def get_template(session: Session, template_id: int) -> WorkoutTemplate:
     return t
 
 
-def create_template(session: Session, data: TemplateIn) -> dict:
-    assert_no_active(session)
+def create_template(session: Session, data: TemplateIn, from_active: bool = False) -> dict:
+    if not from_active:
+        assert_no_active(session)
     _check_exercises(session, data.blocks)
     t = WorkoutTemplate(name=data.name, notes=data.notes,
                         data=TemplateData(blocks=data.blocks).model_dump_json())
@@ -101,8 +102,9 @@ def create_template(session: Session, data: TemplateIn) -> dict:
     return template_dict(session, t)
 
 
-def update_template(session: Session, template_id: int, data: TemplateIn) -> dict:
-    assert_no_active(session)
+def update_template(session: Session, template_id: int, data: TemplateIn, from_active: bool = False) -> dict:
+    if not from_active:
+        assert_no_active(session)
     t = get_template(session, template_id)
     _check_exercises(session, data.blocks)
     t.name, t.notes = data.name, data.notes
@@ -166,7 +168,7 @@ def _plan_from_template(data: dict) -> list[ExerciseDoc]:
                                        target_distance_m=s.get("distance_m"), target_rpe=s.get("rpe"),
                                        rest_s=s.get("rest_s") if s.get("rest_s") is not None else e.get("rest_s")))
             out.append(ExerciseDoc(exercise_id=e["exercise_id"], block_index=bi, block_kind=b["kind"],
-                                   rest_s=e.get("rest_s"), notes=e.get("notes", ""), sets=sets))
+                                   block_name=b.get("name", ""), rest_s=e.get("rest_s"), notes=e.get("notes", ""), sets=sets))
     return out
 
 
@@ -189,7 +191,7 @@ def _write_children(session: Session, session_id: str, exercises: list[ExerciseD
     session.flush()
     for i, e in enumerate(exercises):
         se = SessionExercise(session_id=session_id, position=i, block_index=e.block_index, block_kind=e.block_kind,
-                             exercise_id=e.exercise_id, rest_s=e.rest_s, notes=e.notes)
+                             block_name=e.block_name, exercise_id=e.exercise_id, rest_s=e.rest_s, notes=e.notes)
         session.add(se)
         session.flush()
         for j, s in enumerate(e.sets):
@@ -264,7 +266,7 @@ def session_doc(session: Session, session_id: str) -> SessionDoc:
         template_id=ws.template_id, name=ws.name, started_at=utc_aware(ws.started_at), ended_at=utc_aware(ws.ended_at),
         status=ws.status, notes=ws.notes, rpe=ws.rpe, source=ws.source,
         exercises=[ExerciseDoc(exercise_id=e.exercise_id, block_index=e.block_index, block_kind=e.block_kind,
-                               rest_s=e.rest_s, notes=e.notes,
+                               block_name=e.block_name or "", rest_s=e.rest_s, notes=e.notes,
                                sets=[SetDoc(id=s.id, started_at=utc_aware(s.started_at),
                                             completed_at=utc_aware(s.completed_at),
                                             **{k: getattr(s, k) for k in SET_FIELDS}) for s in sets[e.id]])
@@ -455,10 +457,13 @@ def discard_session(session: Session, session_id: str) -> dict:
 
 def template_from_session(session: Session, session_id: str, template_id: int | None = None,
                           name: str | None = None) -> dict:
-    """Aggiorna un blueprint (o ne crea uno nuovo) con gli esercizi e le serie della sessione."""
+    """Aggiorna un blueprint (o ne crea uno nuovo) con la struttura della sessione: esercizi, serie, ripetizioni, pesi.
+
+    Si può fare anche con la sessione in corso (pulsante «Salva programma» della modalità workout): è l'unica
+    modifica ai blueprint permessa durante un allenamento, perché parte proprio da quell'allenamento."""
     doc = session_doc(session, session_id)
-    if doc.status == "in_progress":
-        raise Conflict("Termina l'allenamento prima di salvarlo come workout")
+    if doc.status == "discarded":
+        raise Conflict("L'allenamento è stato scartato")
     blocks, by_block = [], defaultdict(list)
     for e in doc.exercises:
         by_block[e.block_index].append(e)
@@ -468,7 +473,8 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
         rounds = max((s.round for e in exs for s in e.sets), default=1) if kind != "straight" else 1
         tex = []
         for e in exs:
-            per_round = [s for s in e.sets if s.round == 1 and s.status != "skipped"] or e.sets[:1]
+            # tutte le serie del primo giro, anche quelle non fatte oggi: la struttura non dipende da cosa si è saltato
+            per_round = [s for s in e.sets if s.round == 1] or e.sets[:1]
             if not per_round:
                 continue
             tex.append({"exercise_id": e.exercise_id, "notes": e.notes, "rest_s": e.rest_s, "sets": [
@@ -478,15 +484,24 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
                  "distance_m": s.distance_m if s.distance_m is not None else s.target_distance_m,
                  "rest_s": s.rest_s} for s in per_round]})
         if tex:
-            blocks.append({"kind": kind, "rounds": rounds, "exercises": tex})
+            blocks.append({"kind": kind, "rounds": rounds, "name": exs[0].block_name or "", "exercises": tex})
     data = TemplateIn(name=name or doc.name, notes="", blocks=blocks)
+    from_active = doc.status == "in_progress"
     if template_id:
         t = get_template(session, template_id)
         data.notes = t.notes
         if not name:
             data.name = t.name
-        return update_template(session, template_id, data)
-    return create_template(session, data)
+        out = update_template(session, template_id, data, from_active=from_active)
+    else:
+        out = create_template(session, data, from_active=from_active)
+    # la sessione ora parte dal blueprint salvato: da qui in poi le «modifiche» si contano rispetto a questo
+    ws = get_session_row(session, session_id)
+    t = get_template(session, out["id"])
+    ws.template_id, ws.template_snapshot = t.id, t.data
+    session.add(ws)
+    session.commit()
+    return out
 
 
 # ---------- collegamento con le attività ----------

@@ -80,6 +80,7 @@ class ExerciseDoc(BaseModel):
     exercise_id: str = Field(min_length=1, max_length=120)
     block_index: int = Field(0, ge=0, le=100)
     block_kind: BlockKind = "straight"
+    block_name: str = Field("", max_length=80)
     rest_s: int | None = Field(None, ge=0, le=3600)
     notes: str = Field("", max_length=500)
     sets: list[SetDoc] = Field(default_factory=list, max_length=60)

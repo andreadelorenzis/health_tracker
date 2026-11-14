@@ -4,7 +4,7 @@ const BLOCK_KINDS = {
   straight: "Serie classiche", superset: "Superserie", circuit: "Circuito", emom: "EMOM", amrap: "AMRAP", interval: "Intervalli",
 };
 const SET_TYPES = { warmup: "Riscaldamento", normal: "Normale", drop: "Drop set", failure: "A cedimento", amrap: "Max ripetizioni" };
-const GYM_TABS = [["", "Riepilogo"], ["templates", "Workout"], ["exercises", "Esercizi"], ["history", "Storico"], ["body", "Misure e foto"]];
+const GYM_TABS = [["", "Riepilogo"], ["templates", "Programmi"], ["exercises", "Esercizi"], ["history", "Storico"], ["body", "Misure e foto"]];
 const exImg = (id, n = 0) => `/api/gym/exercises/${encodeURIComponent(id)}/image/${n}`;
 const kg = (v) => (v == null ? "" : `${Number(v).toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`);
 const setTarget = (s) => {
@@ -19,6 +19,53 @@ const setDone = (s) => [s.reps != null ? `${s.reps}` : "", s.weight_kg ? kg(s.we
 const uuid4 = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
   const r = (Math.random() * 16) | 0; return (c === "x" ? r : (r & 3) | 8).toString(16);
 }));
+
+// messaggio breve in basso, che sparisce da solo
+function toast(text) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add("out"), 2200);
+  setTimeout(() => el.remove(), 2700);
+}
+
+// riordino trascinando una maniglia (mouse e touch). onEnd(da, a) riceve le posizioni tra gli elementi `item`.
+// Ogni livello annidato deve avere una maniglia con selettore diverso.
+function makeSortable(list, { item, handle, onEnd }) {
+  list.addEventListener("pointerdown", (ev) => {
+    const h = ev.target.closest(handle);
+    const el = h && h.closest(item);
+    if (!el || el.parentElement !== list) return;
+    ev.preventDefault();
+    document.activeElement?.blur?.();                  // un campo appena modificato salva prima del riordino
+    const items = () => [...list.children].filter((c) => c.matches(item));
+    const from = items().indexOf(el);
+    el.classList.add("dragging");
+    try { h.setPointerCapture(ev.pointerId); } catch (_) {}
+    const move = (e) => {
+      for (const sib of items()) {
+        if (sib === el) continue;
+        const r = sib.getBoundingClientRect();
+        if (e.clientY < r.top || e.clientY > r.bottom) continue;
+        if (e.clientY > r.top + r.height / 2) { if (sib.nextElementSibling !== el) sib.after(el); }
+        else if (sib.previousElementSibling !== el) sib.before(el);
+        break;
+      }
+    };
+    const up = () => {
+      h.removeEventListener("pointermove", move);
+      h.removeEventListener("pointerup", up);
+      h.removeEventListener("pointercancel", up);
+      el.classList.remove("dragging");
+      const to = items().indexOf(el);
+      if (to !== from) onEnd(from, to);
+    };
+    h.addEventListener("pointermove", move);
+    h.addEventListener("pointerup", up);
+    h.addEventListener("pointercancel", up);
+  });
+}
 
 function gymHeader(tab) {
   return `<h1>Palestra</h1>
@@ -116,9 +163,9 @@ async function viewTemplates() {
   const old = archived.templates.filter((t) => t.archived);
   const locked = !!active.session;
   $view.innerHTML = `${gymHeader("templates")}
-    ${locked ? `<div class="card notice">C'è un allenamento in corso: i workout si possono modificare solo dopo averlo terminato. Le modifiche di oggi vanno nella sessione.</div>` : ""}
-    <div class="act-top"><h2 style="margin:0">I miei workout</h2>${locked ? "" : `<a class="btn primary" href="#/gym/templates/new">＋ Nuovo workout</a>`}</div>
-    ${templates.length ? templates.map((t) => templateCardHtml(t, locked)).join("") : `<div class="card empty">Nessun workout. Creane uno con il pulsante qui sopra, oppure chiedi all'assistente.</div>`}
+    ${locked ? `<div class="card notice">C'è un allenamento in corso: i programmi si modificano dopo averlo terminato, oppure con «Salva programma» dall'allenamento.</div>` : ""}
+    <div class="act-top"><h2 style="margin:0">I miei programmi</h2>${locked ? "" : `<a class="btn primary" href="#/gym/templates/new">＋ Nuovo programma</a>`}</div>
+    ${templates.length ? templates.map((t) => templateCardHtml(t, locked)).join("") : `<div class="card empty">Nessun programma. Creane uno con il pulsante qui sopra, oppure chiedi all'assistente.</div>`}
     ${old.length ? `<details class="card section"><summary>Archiviati (${old.length})</summary>${old.map((t) => `<div class="tpl-row"><b>${esc(t.name)}</b>
       ${locked ? "" : `<button class="btn small" data-unarchive="${t.id}">Ripristina</button><button class="btn ghost small" data-del="${t.id}">🗑</button>`}</div>`).join("")}</details>` : ""}`;
   const act = (sel, fn) => $view.querySelectorAll(sel).forEach((b) => b.addEventListener("click", async () => {
@@ -129,7 +176,7 @@ async function viewTemplates() {
   act("[data-archive]", (b) => postJson(`/api/gym/templates/${b.dataset.archive}/archive`, {}));
   act("[data-unarchive]", (b) => authFetch(`/api/gym/templates/${b.dataset.unarchive}/archive?archived=false`, { method: "POST" }));
   $view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmBox("Eliminare definitivamente questo workout?"))) return;
+    if (!(await confirmBox("Eliminare definitivamente questo programma?"))) return;
     try { await authFetch(`/api/gym/templates/${b.dataset.del}`, { method: "DELETE" }); await route(); } catch (e) { alertBox("Errore", e.message); }
   }));
 }
@@ -152,14 +199,15 @@ async function viewTemplateEditor(id) {
   const num = (v) => (v === "" || v == null ? null : Number(v));
 
   const render = () => {
-    $view.innerHTML = `<a class="back" href="#/gym/templates">← I miei workout</a>
-      <h1>${id === "new" ? "Nuovo workout" : "Modifica workout"}</h1>
+    $view.innerHTML = `<a class="back" href="#/gym/templates">← Programmi</a>
+      <h1>${id === "new" ? "Nuovo programma" : "Modifica programma"}</h1>
       <div class="card">
         <input class="field wide-field" data-f="name" placeholder="Nome (es. Spinta A, Gambe, Full body)" value="${esc(draft.name)}" maxlength="120">
         <textarea class="field" data-f="notes" rows="2" placeholder="Note (facoltative)">${esc(draft.notes)}</textarea>
       </div>
-      ${draft.blocks.map((b, bi) => `<div class="card section tpl-edit-block">
+      <div class="tpl-blocks">${draft.blocks.map((b, bi) => `<div class="card section tpl-edit-block" data-block="${bi}">
         <div class="block-head">
+          <span class="drag-handle" data-drag="block" title="Trascina per riordinare i blocchi">⠿</span>
           <select class="field" data-b="${bi}" data-k="kind">${Object.entries(BLOCK_KINDS).map(([k, l]) => `<option value="${k}"${k === b.kind ? " selected" : ""}>${l}</option>`).join("")}</select>
           <input class="field" data-b="${bi}" data-k="name" placeholder="Nome blocco (es. Riscaldamento)" value="${esc(b.name || "")}">
           ${b.kind !== "straight" ? `<label class="mini">Giri <input class="field" type="number" min="1" max="50" data-b="${bi}" data-k="rounds" value="${b.rounds || 1}"></label>` : ""}
@@ -167,16 +215,15 @@ async function viewTemplateEditor(id) {
           ${b.kind === "interval" ? `<label class="mini">Lavoro s <input class="field" type="number" min="1" data-b="${bi}" data-k="work_s" value="${b.work_s ?? ""}"></label>
             <label class="mini">Recupero s <input class="field" type="number" min="0" data-b="${bi}" data-k="rest_s" value="${b.rest_s ?? ""}"></label>` : ""}
           <span class="spacer"></span>
-          <button class="btn ghost small" data-move-block="${bi}" data-dir="-1" title="Su">↑</button>
-          <button class="btn ghost small" data-move-block="${bi}" data-dir="1" title="Giù">↓</button>
           <button class="btn ghost small" data-del-block="${bi}" title="Togli blocco">✕</button>
         </div>
         ${b.exercises.map((e, ei) => `<div class="tpl-edit-ex">
-          <div class="ex-head">${e.exercise_id && !e.exercise_id.startsWith("custom-") ? `<img src="${exImg(e.exercise_id)}" alt="" loading="lazy">` : ""}<b>${esc(e.name || e.exercise_id)}</b>
+          <div class="ex-head"><span class="drag-handle" data-drag="ex" title="Trascina per riordinare gli esercizi">⠿</span>${e.exercise_id && !e.exercise_id.startsWith("custom-") ? `<img src="${exImg(e.exercise_id)}" alt="" loading="lazy">` : ""}<b>${esc(e.name || e.exercise_id)}</b>
             <label class="mini">Recupero s <input class="field" type="number" min="0" data-b="${bi}" data-e="${ei}" data-k="rest_s" value="${e.rest_s ?? ""}"></label>
             <button class="btn ghost small" data-del-ex="${bi}:${ei}" title="Togli esercizio">✕</button></div>
-          <table class="items set-table"><thead><tr><th>Tipo</th><th>Rip.</th><th>Max</th><th>kg</th><th>Sec.</th><th></th></tr></thead><tbody>
+          <table class="items set-table"><thead><tr><th></th><th>Tipo</th><th>Rip.</th><th>Max</th><th>kg</th><th>Sec.</th><th></th></tr></thead><tbody data-sets="${bi}:${ei}">
           ${e.sets.map((s, si) => `<tr>
+            <td><span class="drag-handle" data-drag="set" title="Trascina per riordinare le serie">⠿</span></td>
             <td><select class="field" data-b="${bi}" data-e="${ei}" data-s="${si}" data-k="type">${Object.entries(SET_TYPES).map(([k, l]) => `<option value="${k}"${k === s.type ? " selected" : ""}>${l}</option>`).join("")}</select></td>
             ${["reps", "reps_max", "weight_kg", "duration_s"].map((k) => `<td><input class="field" type="number" min="0" step="${k === "weight_kg" ? "0.25" : "1"}" data-b="${bi}" data-e="${ei}" data-s="${si}" data-k="${k}" value="${s[k] ?? ""}"></td>`).join("")}
             <td><button class="btn ghost small" data-del-set="${bi}:${ei}:${si}" title="Togli serie">✕</button></td></tr>`).join("")}
@@ -184,12 +231,12 @@ async function viewTemplateEditor(id) {
           <button class="btn small" data-add-set="${bi}:${ei}">＋ Serie</button>
         </div>`).join("")}
         <button class="btn small" data-add-ex="${bi}">＋ Esercizio</button>
-      </div>`).join("")}
+      </div>`).join("")}</div>
       <div class="actions" style="justify-content:flex-start">
         <button class="btn" data-add-block="straight">＋ Blocco di serie</button>
         <button class="btn" data-add-block="superset">＋ Superserie / circuito</button>
       </div>
-      <div class="actions"><a class="btn" href="#/gym/templates">Annulla</a><button class="btn primary" id="tpl-save">Salva workout</button></div>`;
+      <div class="actions"><a class="btn" href="#/gym/templates">Annulla</a><button class="btn primary" id="tpl-save">Salva programma</button></div>`;
     bind();
   };
 
@@ -209,9 +256,14 @@ async function viewTemplateEditor(id) {
     const on = (sel, fn) => $view.querySelectorAll(sel).forEach((el) => el.addEventListener("click", () => fn(el)));
     on("[data-add-block]", (el) => { draft.blocks.push({ kind: el.dataset.addBlock, rounds: el.dataset.addBlock === "straight" ? 1 : 3, name: "", exercises: [] }); render(); addExercise(draft.blocks.length - 1); });
     on("[data-del-block]", (el) => { draft.blocks.splice(Number(el.dataset.delBlock), 1); render(); });
-    on("[data-move-block]", (el) => {
-      const i = Number(el.dataset.moveBlock), j = i + Number(el.dataset.dir);
-      if (j >= 0 && j < draft.blocks.length) { [draft.blocks[i], draft.blocks[j]] = [draft.blocks[j], draft.blocks[i]]; render(); }
+    // trascinamento: blocchi nella pagina, esercizi nel loro blocco, serie nel loro esercizio
+    const mv = (arr, from, to) => { arr.splice(to, 0, arr.splice(from, 1)[0]); render(); };
+    makeSortable($view.querySelector(".tpl-blocks"), { item: ".tpl-edit-block", handle: '[data-drag="block"]', onEnd: (a, b) => mv(draft.blocks, a, b) });
+    $view.querySelectorAll("[data-block]").forEach((el) => makeSortable(el, { item: ".tpl-edit-ex", handle: '[data-drag="ex"]',
+      onEnd: (a, b) => mv(draft.blocks[el.dataset.block].exercises, a, b) }));
+    $view.querySelectorAll("tbody[data-sets]").forEach((el) => {
+      const [b, e] = el.dataset.sets.split(":").map(Number);
+      makeSortable(el, { item: "tr", handle: '[data-drag="set"]', onEnd: (from, to) => mv(draft.blocks[b].exercises[e].sets, from, to) });
     });
     on("[data-add-ex]", (el) => addExercise(Number(el.dataset.addEx)));
     on("[data-del-ex]", (el) => { const [b, e] = el.dataset.delEx.split(":").map(Number); draft.blocks[b].exercises.splice(e, 1); render(); });
@@ -229,14 +281,14 @@ async function viewTemplateEditor(id) {
   }
 
   async function save() {
-    if (!draft.name.trim()) { alertBox("Manca il nome", "Dai un nome al workout."); return; }
+    if (!draft.name.trim()) { alertBox("Manca il nome", "Dai un nome al programma."); return; }
     const blocks = draft.blocks.filter((b) => b.exercises.length).map((b) => ({ ...b,
       exercises: b.exercises.map(({ name, ...e }) => e) }));
     try {
       if (id === "new") await postJson("/api/gym/templates", { ...draft, blocks });
       else await sendJson("PUT", `/api/gym/templates/${id}`, { ...draft, blocks });
       location.hash = "#/gym/templates";
-    } catch (e) { alertBox("Workout non salvato", e.message); }
+    } catch (e) { alertBox("Programma non salvato", e.message); }
   }
   render();
 }
@@ -350,8 +402,8 @@ async function viewGymSession(id) {
     <div class="card section">${sessionDetailHtml(s)}</div>
     <div class="actions">
       ${s.run_id ? `<a class="btn" href="#/run/${s.run_id}">Attività collegata</a>` : ""}
-      <button class="btn" id="to-new">Salva come nuovo workout</button>
-      ${s.template_id ? `<button class="btn" id="to-tpl">Aggiorna il workout</button>` : ""}
+      <button class="btn" id="to-new">Salva come nuovo programma</button>
+      ${s.template_id ? `<button class="btn" id="to-tpl">Aggiorna il programma</button>` : ""}
       <button class="btn ghost" id="sess-del">Elimina</button>
     </div>`;
   document.getElementById("to-new").onclick = async () => {
@@ -359,7 +411,7 @@ async function viewGymSession(id) {
     catch (e) { alertBox("Errore", e.message); }
   };
   document.getElementById("to-tpl")?.addEventListener("click", async () => {
-    if (!(await modal({ title: "Aggiornare il workout?", html: "Esercizi, serie, ripetizioni e pesi del workout diventano quelli di questa sessione.", ok: "Aggiorna" }))) return;
+    if (!(await modal({ title: "Aggiornare il programma?", html: "Esercizi, serie, ripetizioni e pesi del programma diventano quelli di questa sessione.", ok: "Aggiorna" }))) return;
     try { await postJson(`/api/gym/sessions/${id}/to-template`, { template_id: s.template_id }); location.hash = "#/gym/templates"; }
     catch (e) { alertBox("Errore", e.message); }
   });
@@ -408,7 +460,7 @@ async function viewBody() {
   document.getElementById("media-file").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const tag = await modal({ title: "Che foto è?", html: "Scrivi fronte, lato o retro (facoltativo).", input: true, ok: "Carica" });
+    const tag = await modal({ title: "Che foto è?", html: "Scrivi fronte, lato o retro (facoltativo).", input: true, type: "text", ok: "Carica" });
     const fd = new FormData();
     fd.append("file", file); fd.append("tag", typeof tag === "string" ? tag : "");
     try { await authFetch("/api/gym/media", { method: "POST", body: fd }); route(); } catch (err) { alertBox("Caricamento non riuscito", err.message); }

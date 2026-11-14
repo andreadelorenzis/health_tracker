@@ -189,3 +189,40 @@ def test_samsung_workout_arriving_later_takes_over_the_link(client):
     s = client.get(f"/api/gym/sessions/{sid}").json()
     assert s["run_id"] == acts[0]["id"] and s["exercises"][0]["sets"][0]["hr_max"] == 96
     assert client.get(f"/api/runs/{gym_run}").status_code == 404
+
+
+def test_save_structure_from_active_session(client):
+    """«Salva programma» durante l'allenamento: aggiorna il blueprint (o ne crea uno) e la sessione riparte da lì."""
+    t = client.post("/api/gym/templates", json=BLUEPRINT).json()
+    s = client.post("/api/gym/sessions", json={"template_id": t["id"]}).json()
+    doc = client.get(f"/api/gym/sessions/{s['id']}").json()
+    put = {k: doc[k] for k in ("template_id", "name", "started_at", "status", "notes")}
+    put["exercises"] = [{k: e[k] for k in ("exercise_id", "block_index", "block_kind", "rest_s", "notes", "sets")} for e in doc["exercises"]]
+    bench = put["exercises"][0]["sets"]
+    bench[2].update(target_reps=6, target_weight_kg=75)
+    bench[1].update(status="skipped")                                    # saltata oggi: resta nella struttura
+    put["exercises"][0]["sets"].append({"id": str(uuid.uuid4()), "target_reps": 5, "target_weight_kg": 80})
+    put["exercises"][0]["block_name"] = "Petto"                         # blocco rinominato durante l'allenamento
+    client.put(f"/api/gym/sessions/{s['id']}", json=put)
+    assert client.get(f"/api/gym/sessions/{s['id']}").json()["exercises"][0]["block_name"] == "Petto"
+
+    # gli altri blueprint restano bloccati, questo si aggiorna
+    assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 409
+    out = client.post(f"/api/gym/sessions/{s['id']}/to-template", json={"template_id": t["id"]}).json()
+    sets = out["blocks"][0]["exercises"][0]["sets"]
+    assert [(x["reps"], x["weight_kg"]) for x in sets] == [(10, 40), (8, 70), (6, 75), (5, 80)]
+    assert out["blocks"][1]["rounds"] == 3 and out["name"] == "Spinta A"
+    assert out["blocks"][0]["name"] == "Petto"
+    active = client.get("/api/gym/sessions/active").json()["session"]
+    assert active["status"] == "in_progress"
+    assert len(active["template_blocks"][0]["exercises"][0]["sets"]) == 4   # le modifiche ora si contano da qui
+
+    # allenamento libero: crea un programma nuovo e la sessione ci si collega
+    client.put(f"/api/gym/sessions/{s['id']}", json={**put, "status": "discarded"})
+    free = client.post("/api/gym/sessions", json={}).json()
+    fdoc = {"name": free["name"], "started_at": free["started_at"], "status": "in_progress", "exercises": [
+        {"exercise_id": "Barbell_Squat", "block_index": 0, "sets": [{"id": str(uuid.uuid4()), "target_reps": 5, "target_weight_kg": 100}]}]}
+    client.put(f"/api/gym/sessions/{free['id']}", json=fdoc)
+    new = client.post(f"/api/gym/sessions/{free['id']}/to-template", json={"name": "Gambe"}).json()
+    assert new["name"] == "Gambe" and new["exercise_count"] == 1
+    assert client.get("/api/gym/sessions/active").json()["session"]["template_id"] == new["id"]

@@ -58,6 +58,7 @@ class SessionExercise(SQLModel, table=True):
     position: int = 0
     block_index: int = 0
     block_kind: str = "straight"             # straight | superset | circuit | emom | amrap | interval
+    block_name: str = ""                     # nome del blocco (es. Riscaldamento), uguale per gli esercizi del blocco
     exercise_id: str
     rest_s: int | None = None
     notes: str = ""
