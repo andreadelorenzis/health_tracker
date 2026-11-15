@@ -85,3 +85,60 @@ def test_reimport_splits_old_bad_merges(client, tmp_path):
     acts = client.get("/api/activities").json()["activities"]
     assert sorted(a["exercise_type"] for a in acts) == ["running", "walking"]
     assert next(a for a in acts if a["exercise_type"] == "running")["has_route"]
+
+
+def add_running_details(path):
+    """Aggiunge all'export la cadenza nei campioni, la tecnica di corsa (Myotest) e le soglie di FC."""
+    t0 = 1741588200000
+    jdir = "samsunghealth_test_20251107/jsons/com.samsung.shealth.exercise/a/"
+    live = [{"start_time": t0 + i * 10000, "heart_rate": 150, "speed": 2.78, "cadence": 160 + i % 5} for i in range(180)]
+    chart = [{"duration": i * 10000, "value": 30000.0 + i, "score": 1} for i in range(10)] + \
+            [{"duration": 100000, "value": 0.0, "score": 3}]                       # campione senza misura
+    additional = {"data": [{"service_name": "Myotest", "sampling_rate": 10000, "advanced_metrics": [
+        {"data_type": "stiffness", "overall_score": 1, "score_ratio": [10.0, 80.0, 10.0], "chart_data": chart},
+        {"data_type": "sconosciuta", "overall_score": 1, "chart_data": chart}]}]}
+    sensing = {"heart_rate": {"is_valid": True, "at": 132, "ant": 178, "rhr": 53}}
+    src = zipfile.ZipFile(path)
+    files = {n: src.read(n) for n in src.namelist()}
+    src.close()
+    files[f"{jdir}{UUID_RUN}.com.samsung.health.exercise.live_data.json"] = json.dumps(live)
+    files[f"{jdir}{UUID_RUN}.live_data_internal.json"] = json.dumps([{"elapsed_time": 1, "start_time": t0}])
+    files[f"{jdir}{UUID_RUN}.additional_internal.json"] = json.dumps(additional)
+    files[f"{jdir}{UUID_RUN}.sensing_status.json"] = json.dumps(sensing)
+    with zipfile.ZipFile(path, "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    return path
+
+
+def test_running_details_from_export(client, tmp_path):
+    zp = add_running_details(build_zip(tmp_path / "export.zip"))
+    r = read_runs(zp)[0]
+    assert len(r.cadence) == 180 and len(r.hr) == 180          # live_data_internal non sostituisce live_data
+    assert set(r.dynamics) == {"stiffness"} and len(r.dynamics["stiffness"].samples) == 10
+    assert r.extra_metrics == {"aerobic_threshold_bpm": 132, "anaerobic_threshold_bpm": 178, "resting_hr_bpm": 53}
+    with zp.open("rb") as f:
+        client.post("/api/import/samsung-export", files={"file": ("export.zip", f)})
+    run_id = client.get("/api/runs").json()["runs"][0]["id"]
+    d = client.get(f"/api/runs/{run_id}").json()
+    assert d["cadence"] and 160 <= d["cadence"][0][1] <= 165
+    st = d["dynamics"]["stiffness"]
+    assert st["overall_score"] == 1 and abs(st["mean"] - 30004.5) < 0.01 and len(st["samples"]) == 10
+    assert d["extra_metrics"]["anaerobic_threshold_bpm"] == 178
+    # riassunto senza serie (tool dell'assistente): media sì, campioni no
+    from sqlmodel import Session
+    from app.activities import run_detail
+    from app.db import get_engine
+    with Session(get_engine()) as s:
+        brief = run_detail(s, run_id, streams=False)
+    assert "samples" not in brief["dynamics"]["stiffness"] and brief["dynamics"]["stiffness"]["mean"]
+
+
+def test_extra_from_another_source_only_fills_gaps(client):
+    from tests.factories import make_run
+    run = {**make_run("shd:x"), "extra_metrics": {"max_cadence": 170, "min_hr": 90, "chiave_ignota": 1}}
+    client.post("/api/ingest/runs", json={"runs": [run]})
+    other = {**make_run("samsung:x", source="samsung_export"), "extra_metrics": {"max_cadence": 175, "vo2_max": 48}}
+    client.post("/api/ingest/runs", json={"runs": [other]})
+    rid = client.get("/api/runs").json()["runs"][0]["id"]
+    assert client.get(f"/api/runs/{rid}").json()["extra_metrics"] == {"max_cadence": 170, "min_hr": 90, "vo2_max": 48}

@@ -1,12 +1,14 @@
 """Schema dei payload e logica di upsert/dedup, condivisa da API e importer."""
+import json
 from datetime import datetime, timedelta, timezone
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from . import analysis
-from .models import RUN_TYPES, BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample, utcnow
+from .models import (RUN_TYPES, BestEffort, CadenceSample, HrSample, RoutePoint, Run, RunExtra, RunSource,
+                     SpeedSample, utcnow)
 
 DEDUP_WINDOW = timedelta(seconds=60)
 
@@ -25,6 +27,28 @@ class HrIn(BaseModel):
 class SpeedIn(BaseModel):
     t: datetime
     mps: float = Field(ge=0, lt=15)
+
+
+class CadenceIn(BaseModel):
+    t: datetime
+    spm: float = Field(ge=0, lt=300)
+
+
+# metriche singole accettate in RunIn.extra_metrics (unità nel nome)
+EXTRA_KEYS = {
+    "vo2_max", "sweat_loss_ml", "max_cadence", "max_speed_mps", "min_hr",
+    "aerobic_threshold_bpm", "anaerobic_threshold_bpm", "resting_hr_bpm",
+    "altitude_loss_m", "max_altitude_m", "min_altitude_m", "incline_distance_m", "decline_distance_m",
+    "mean_power_w", "max_power_w",
+}
+# tecnica di corsa (Myotest sull'orologio Samsung)
+DYNAMICS_KEYS = {"asymmetry", "regularity", "stiffness", "undulation", "effective_contact_time", "effective_flight_time"}
+
+
+class DynamicsIn(BaseModel):
+    overall_score: int | None = None
+    score_ratio: list[float] = []            # % del tempo per punteggio 0, 1, 2
+    samples: list[tuple[float, float, int | None]] = []   # (secondi dall'inizio, valore, punteggio)
 
 
 class RouteIn(BaseModel):
@@ -52,7 +76,20 @@ class RunIn(BaseModel):
     max_hr: float | None = None
     hr: list[HrIn] = []
     speed: list[SpeedIn] = []
+    cadence: list[CadenceIn] = []
     route: list[RouteIn] = []
+    extra_metrics: dict[str, float] = {}
+    dynamics: dict[str, DynamicsIn] = {}
+
+    @field_validator("extra_metrics")
+    @classmethod
+    def _known_metrics(cls, v):
+        return {k: x for k, x in v.items() if k in EXTRA_KEYS}
+
+    @field_validator("dynamics")
+    @classmethod
+    def _known_dynamics(cls, v):
+        return {k: x for k, x in v.items() if k in DYNAMICS_KEYS}
 
 
 class IngestIn(BaseModel):
@@ -116,12 +153,34 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
 
     put(HrSample, r.hr, lambda h: HrSample(run_id=run.id, ts=to_utc_naive(h.t), bpm=h.bpm))
     put(SpeedSample, r.speed, lambda s: SpeedSample(run_id=run.id, ts=to_utc_naive(s.t), mps=s.mps))
+    put(CadenceSample, r.cadence, lambda c: CadenceSample(run_id=run.id, ts=to_utc_naive(c.t), spm=c.spm))
     put(RoutePoint, r.route, lambda p: RoutePoint(run_id=run.id, ts=to_utc_naive(p.t),
                                                   lat=p.lat, lon=p.lon, alt=p.alt))
+    _put_extra(session, run.id, r, overwrite=same_source_id or status == "created")
     session.flush()
     recompute(session, run)
     run.updated_at = utcnow()
     return run, status
+
+
+def _put_extra(session: Session, run_id: int, r: RunIn, overwrite: bool):
+    """Metriche in più: dalla stessa fonte si aggiornano, da un'altra fonte riempiono solo quelle mancanti."""
+    if not r.extra_metrics and not r.dynamics:
+        return
+    row = session.get(RunExtra, run_id) or RunExtra(run_id=run_id)
+    data = json.loads(row.data or "{}")
+    for key, new in (("metrics", r.extra_metrics), ("dynamics", {k: d.model_dump() for k, d in r.dynamics.items()})):
+        cur = data.setdefault(key, {})
+        for k, v in new.items():
+            if overwrite or k not in cur:
+                cur[k] = v
+    row.data = json.dumps(data)
+    session.add(row)
+
+
+def run_extra(session: Session, run_id: int) -> dict:
+    row = session.get(RunExtra, run_id)
+    return json.loads(row.data) if row else {}
 
 
 def recompute(session: Session, run: Run):

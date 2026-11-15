@@ -32,6 +32,12 @@ TABLE_NOTES = {
     "runsource": "Da quale fonte è arrivata ogni attività (samsung_health, samsung_export, manual...).",
     "hrsample": "Campioni di frequenza cardiaca (bpm) durante un'attività. Molte righe: aggrega sempre.",
     "speedsample": "Campioni di velocità (m/s) durante un'attività. Molte righe: aggrega sempre.",
+    "cadencesample": "Campioni di cadenza (spm, passi al minuto) durante un'attività. Molte righe: aggrega sempre.",
+    "runextra": "Metriche in più di un'attività (run_id), colonna data in JSON: data.metrics (vo2_max, sweat_loss_ml, "
+                "max_cadence, max_speed_mps, min_hr, soglie aerobic/anaerobic_threshold_bpm, resting_hr_bpm, quote...) e "
+                "data.dynamics (tecnica di corsa: asymmetry, regularity, stiffness N/m, undulation m, "
+                "effective_contact_time ms, effective_flight_time ms, ognuna con overall_score 0-2 e samples). "
+                "Usa json_extract(data, '$.metrics.vo2_max'). La media della tecnica di corsa è più comoda con get_activity.",
     "routepoint": "Punti GPS dell'attività. Molte righe: aggrega sempre.",
     "besteffort": "Miglior tempo (time_s) su distanze standard (distance_m: 400, 1000, 5000, 10000, 21097...) "
                   "dentro una corsa. estimated=1 se stimato dal passo medio.",

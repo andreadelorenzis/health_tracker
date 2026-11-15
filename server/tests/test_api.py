@@ -93,3 +93,13 @@ def test_cadence_from_source_wins_and_fills_later(client):
     # la sincronizzazione successiva porta la cadenza media della fonte (151 spm su Samsung Health)
     client.post("/api/ingest/runs", json={"runs": [{**run, "avg_cadence": 151.0, "steps": 4000}]})
     assert client.get("/api/runs").json()["runs"][0]["avg_cadence"] == 151.0
+
+
+def test_best_effort_rank_across_runs(client):
+    from datetime import timedelta
+    base = datetime(2026, 10, 1, 7, 0, tzinfo=timezone.utc)
+    for i, p in enumerate([300, 280, 320]):                     # passi: 5:00, 4:40, 5:20 al km
+        client.post("/api/ingest/runs", json={"runs": [make_run(f"r{i}", start=base + timedelta(days=i), pace_s=p)]})
+    runs = {r["pace_s_per_km"] // 1: r["id"] for r in client.get("/api/runs").json()["runs"]}
+    rank = lambda rid: {e["distance_m"]: e["rank"] for e in client.get(f"/api/runs/{rid}").json()["best_efforts"]}
+    assert rank(runs[280])[1000] == 1 and rank(runs[300])[1000] == 2 and rank(runs[320])[5000] == 3

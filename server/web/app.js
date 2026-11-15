@@ -276,6 +276,7 @@ async function viewRun(id) {
     <div class="grid two section">
       ${r.hr.length ? `<div class="card"><h2>Frequenza cardiaca</h2><div class="chart"><canvas id="hr"></canvas></div></div>` : ""}
       ${r.speed.length ? `<div class="card"><h2>Passo</h2><div class="chart"><canvas id="pace"></canvas></div></div>` : ""}
+      ${r.cadence?.length ? `<div class="card"><h2>Cadenza</h2><div class="chart"><canvas id="cadence"></canvas></div></div>` : ""}
       ${zt ? `<div class="card"><h2>Tempo nelle zone <span class="muted" style="font-weight:400">(FC max
           <input id="hrmax" type="number" value="${hrMax}" min="120" max="230" style="width:4.2em">)</span></h2>
         <div class="zones">${ZONES.map((z, i) => `
@@ -286,8 +287,12 @@ async function viewRun(id) {
       ${r.elevation.length > 1 ? `<div class="card"><h2>Altitudine</h2><div class="chart"><canvas id="elev"></canvas></div></div>` : ""}
       ${r.best_efforts.length ? `<div class="card"><h2>Migliori tempi in questa corsa</h2>
         <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">${r.best_efforts.map((e) =>
-          kpi(DIST_LABEL[e.distance_m] || `${e.distance_m} m`, dur(e.time_s), "", e.estimated ? "stimato" : `${pace(e.time_s * 1000 / e.distance_m)} /km`)).join("")}</div></div>` : ""}
-    </div>`;
+          kpi(DIST_LABEL[e.distance_m] || `${e.distance_m} m`, dur(e.time_s), "",
+            (RANK_BADGE[e.rank] ? `<span class="tag rank r${e.rank}">${RANK_BADGE[e.rank]}</span> ` : "") +
+            (e.estimated ? "stimato" : `${pace(e.time_s * 1000 / e.distance_m)} /km`))).join("")}</div></div>` : ""}
+    </div>
+    ${dynamicsCard(r.dynamics)}
+    ${extraMetricsCard(r.extra_metrics)}`;
 
   const hrInput = document.getElementById("hrmax");
   if (hrInput) hrInput.addEventListener("change", () => {
@@ -336,6 +341,30 @@ async function viewRun(id) {
     });
   }
 
+  if (r.cadence?.length) {
+    chart("cadence", {
+      type: "line",
+      data: { datasets: [{ data: r.cadence.map(([x, y]) => ({ x, y })), borderColor: css("--z2"), borderWidth: 1.5, pointRadius: 0, tension: 0.3 }] },
+      options: baseChartOptions({
+        scales: { x: xTime, y: { grid: { color: css("--grid") }, ticks: { color: css("--muted") } } },
+        plugins: { legend: { display: false }, tooltip: { displayColors: false, callbacks: { ...tooltipTime, label: (i) => `${Math.round(i.parsed.y)} spm` } } },
+      }),
+    });
+  }
+
+  for (const [k, d] of Object.entries(r.dynamics || {})) {
+    const def = DYNAMICS[k];
+    if (!def || !d.samples?.length || !document.getElementById(`dyn-${k}`)) continue;
+    chart(`dyn-${k}`, {
+      type: "line",
+      data: { datasets: [{ data: d.samples.map(([x, y]) => ({ x, y: def.value(y) })), borderColor: css(SCORE[d.overall_score]?.color || "--muted"), borderWidth: 1.2, pointRadius: 0, tension: 0.3 }] },
+      options: baseChartOptions({
+        scales: { x: { ...xTime, min: 0, max: d.samples[d.samples.length - 1][0], ticks: { ...xTime.ticks, maxTicksLimit: 4 } }, y: { grid: { color: css("--grid") }, ticks: { color: css("--muted"), maxTicksLimit: 4 } } },
+        plugins: { legend: { display: false }, tooltip: { displayColors: false, callbacks: { ...tooltipTime, label: (i) => `${def.fmt(i.parsed.y)} ${def.unit}` } } },
+      }),
+    });
+  }
+
   if (r.splits.length) {
     const full = r.splits.filter((s) => s.distance_m >= 999);
     const best = Math.min(...(full.length ? full : r.splits).map((s) => s.pace_s_per_km));
@@ -371,6 +400,73 @@ async function viewRun(id) {
       }),
     });
   }
+}
+
+// ---------- tecnica di corsa e altre metriche ----------
+const RANK_BADGE = { 1: "🏆 Record", 2: "🥈 2° tempo", 3: "🥉 3° tempo" };
+
+// punteggio dell'orologio per la tecnica di corsa (0-2); score_ratio = % del tempo in ciascun punteggio
+const SCORE = [
+  { label: "da migliorare", color: "--z5" },
+  { label: "nella media", color: "--z3" },
+  { label: "ottimo", color: "--z2" },
+];
+// value: dal dato grezzo all'unità mostrata
+const DYNAMICS = {
+  stiffness: { label: "Rigidità", unit: "kN/m", value: (v) => v / 1000, fmt: (v) => v.toFixed(1),
+    hint: "Quanto la gamba lavora da molla: più alta, più energia restituita a ogni passo." },
+  effective_contact_time: { label: "Tempo di contatto", unit: "ms", value: (v) => v, fmt: (v) => Math.round(v),
+    hint: "Quanto resta il piede a terra a ogni passo." },
+  effective_flight_time: { label: "Tempo di volo", unit: "ms", value: (v) => v, fmt: (v) => Math.round(v),
+    hint: "Quanto si resta in aria tra un appoggio e l'altro." },
+  undulation: { label: "Oscillazione verticale", unit: "cm", value: (v) => v * 100, fmt: (v) => v.toFixed(1),
+    hint: "Quanto sale e scende il corpo a ogni passo." },
+  regularity: { label: "Regolarità", unit: "%", value: (v) => v * 100, fmt: (v) => v.toFixed(1),
+    hint: "Quanto sono uguali tra loro i passi." },
+  asymmetry: { label: "Asimmetria", unit: "%", value: (v) => Math.abs(v) * 100, fmt: (v) => v.toFixed(1),
+    hint: "Differenza tra gamba sinistra e destra." },
+};
+
+function dynamicsCard(dyn) {
+  const keys = Object.keys(DYNAMICS).filter((k) => dyn?.[k]);
+  if (!keys.length) return "";
+  return `<div class="card section"><h2>Tecnica di corsa</h2><div class="dyn-grid">${keys.map((k) => {
+    const def = DYNAMICS[k], d = dyn[k], sc = SCORE[d.overall_score];
+    const ratio = (d.score_ratio || []).slice(0, 3);
+    return `<div class="dyn">
+      <div class="dyn-head"><b>${def.label}</b>${sc ? `<span class="tag" style="background:color-mix(in srgb, var(${sc.color}) 16%, transparent);color:var(${sc.color})">${sc.label}</span>` : ""}</div>
+      <div class="dyn-val">${d.mean != null ? def.fmt(def.value(d.mean)) : "–"}<small>${def.unit}</small></div>
+      ${ratio.length === 3 ? `<div class="ratio" title="${ratio.map((x, i) => `${SCORE[i].label}: ${Math.round(x)}%`).join(" · ")}">${ratio.map((x, i) =>
+        `<span style="width:${x}%;background:var(${SCORE[i].color})"></span>`).join("")}</div>` : ""}
+      <div class="hint">${def.hint}</div>
+      ${d.samples?.length ? `<div class="chart small"><canvas id="dyn-${k}"></canvas></div>` : ""}
+    </div>`;
+  }).join("")}</div></div>`;
+}
+
+const EXTRA_METRICS = [
+  ["vo2_max", "VO2max", "ml/kg/min", (v) => v.toFixed(1)],
+  ["sweat_loss_ml", "Sudore perso", "ml", Math.round],
+  ["max_cadence", "Cadenza max", "spm", Math.round],
+  ["max_speed_mps", "Passo più veloce", "/km", (v) => pace(1000 / v)],
+  ["min_hr", "FC minima", "bpm", Math.round],
+  ["resting_hr_bpm", "FC a riposo", "bpm", Math.round],
+  ["aerobic_threshold_bpm", "Soglia aerobica", "bpm", Math.round],
+  ["anaerobic_threshold_bpm", "Soglia anaerobica", "bpm", Math.round],
+  ["altitude_loss_m", "Dislivello negativo", "m", Math.round],
+  ["max_altitude_m", "Quota massima", "m", Math.round],
+  ["min_altitude_m", "Quota minima", "m", Math.round],
+  ["incline_distance_m", "Tratti in salita", "m", Math.round],
+  ["decline_distance_m", "Tratti in discesa", "m", Math.round],
+  ["mean_power_w", "Potenza media", "W", Math.round],
+  ["max_power_w", "Potenza max", "W", Math.round],
+];
+
+function extraMetricsCard(m) {
+  const rows = EXTRA_METRICS.filter(([k]) => m?.[k] != null);
+  if (!rows.length) return "";
+  return `<div class="card section"><h2>Altre metriche</h2>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">${rows.map(([k, label, unit, f]) => kpi(label, f(m[k]), unit)).join("")}</div></div>`;
 }
 
 // ---------- attività ----------

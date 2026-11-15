@@ -123,6 +123,28 @@ class SamsungHealthReader(private val store: HealthDataStore) {
         }
         json.put("speed", speed)
 
+        val cadence = JSONArray()
+        log.forEach { l ->
+            val spm = l.cadence ?: return@forEach
+            if (spm > 0f && spm < 300f) cadence.put(JSONObject().put("t", l.timestamp.toString()).put("spm", spm.toDouble()))
+        }
+        json.put("cadence", cadence)
+
+        // metriche in più (stesse chiavi dell'import dall'export; tecnica di corsa e VO2max l'SDK non li espone)
+        val extra = JSONObject()
+        fun put(key: String, v: Float?) { if (v != null && v != 0f && !v.isNaN()) extra.put(key, v.toDouble()) }
+        put("max_cadence", s.maxCadence)
+        put("max_speed_mps", s.maxSpeed)
+        put("min_hr", s.minHeartRate)
+        put("altitude_loss_m", s.altitudeLoss)
+        put("max_altitude_m", s.maxAltitude)
+        put("min_altitude_m", s.minAltitude)
+        put("incline_distance_m", s.inclineDistance)
+        put("decline_distance_m", s.declineDistance)
+        put("mean_power_w", s.meanPower)
+        put("max_power_w", s.maxPower)
+        json.put("extra_metrics", extra)
+
         val route = JSONArray()
         (s.route ?: emptyList()).forEach { p ->
             val pt = JSONObject().put("t", p.timestamp.toString())

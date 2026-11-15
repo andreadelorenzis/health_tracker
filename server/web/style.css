@@ -513,3 +513,17 @@ tr[data-sleep], tr[data-ds] { cursor: pointer; }
   .act-bits { grid-column: 2; text-align: left; color: var(--muted); }
   .brand { font-size: 0.95rem; }
 }
+
+/* tecnica di corsa e record nel dettaglio della corsa */
+.dyn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.dyn { border: 1px solid var(--grid); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dyn-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.dyn-head .tag { white-space: nowrap; }
+.dyn-val { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dyn-val small { font-size: 0.85rem; color: var(--muted); font-weight: 500; margin-left: 3px; }
+.dyn .hint { color: var(--muted); font-size: 0.78rem; }
+.ratio { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--grid); }
+.ratio span { display: block; height: 100%; }
+.chart.small { height: 90px; }
+.tag.rank { background: color-mix(in srgb, var(--z3) 22%, transparent); color: inherit; }
+.tag.rank.r1 { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }

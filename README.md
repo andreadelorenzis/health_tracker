@@ -93,6 +93,12 @@ Le sessioni più corte di `MIN_ACTIVITY_S` secondi (default 60: allenamenti avvi
 
 Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuove dall'app HealthSync.
 
+**Dettaglio di una corsa**: mappa, frequenza cardiaca con le zone, passo, **cadenza campione per campione**, splits, altitudine e i migliori tempi della corsa, con il badge 🏆 Record / 🥈 2° / 🥉 3° tempo quando sono tra i tuoi migliori di sempre su quella distanza. Sotto:
+- **Tecnica di corsa**: rigidità, tempo di contatto, tempo di volo, oscillazione verticale, regolarità e asimmetria, con la media, il giudizio dell'orologio (da migliorare / nella media / ottimo), la quota di tempo per giudizio e l'andamento durante la corsa;
+- **Altre metriche**: VO2max, sudore perso, cadenza massima, passo più veloce, FC minima e a riposo, soglie aerobica e anaerobica, quote, tratti in salita e discesa, potenza.
+
+La tecnica di corsa, il VO2max, il sudore perso e le soglie arrivano **solo dall'export** (il Samsung Health Data SDK usato da HealthSync non li espone); cadenza campione per campione e le altre metriche arrivano anche con la sincronizzazione.
+
 ## Palestra
 
 La sezione **Palestra** (`#/gym`) è un workout tracker completo:

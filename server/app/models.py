@@ -59,6 +59,24 @@ class SpeedSample(SQLModel, table=True):
     mps: float
 
 
+class CadenceSample(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    run_id: int = Field(foreign_key="run.id", index=True, ondelete="CASCADE")
+    ts: NaiveDatetime
+    spm: float                               # passi al minuto
+
+
+class RunExtra(SQLModel, table=True):
+    """Metriche in più di un'attività, come JSON: {"metrics": {chiave: valore}, "dynamics": {...}}.
+
+    - metrics: valori singoli (VO2max, sudore perso, cadenza massima, soglie di FC...), chiavi in ingest.EXTRA_KEYS;
+    - dynamics: tecnica di corsa dell'orologio (rigidità, tempo di contatto...), per metrica
+      {"overall_score", "score_ratio", "samples": [[secondi dall'inizio, valore, punteggio], ...]}.
+    """
+    run_id: int = Field(foreign_key="run.id", primary_key=True, ondelete="CASCADE")
+    data: str = "{}"
+
+
 class RoutePoint(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     run_id: int = Field(foreign_key="run.id", index=True, ondelete="CASCADE")

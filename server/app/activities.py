@@ -10,8 +10,9 @@ from sqlmodel import Session, select
 
 from . import analysis, config
 from .errors import NotFound, ServiceError
-from .ingest import RunIn, recompute, upsert_run
-from .models import RUN_TYPES, BestEffort, HrSample, RoutePoint, Run, RunSource, SpeedSample, utcnow
+from .ingest import RunIn, recompute, run_extra, upsert_run
+from .models import (RUN_TYPES, BestEffort, CadenceSample, HrSample, RoutePoint, Run, RunExtra, RunSource,
+                     SpeedSample, utcnow)
 from .timeutil import iso, local, to_utc_naive
 
 ExerciseType = Literal["running", "treadmill", "walking", "hiking", "cycling", "swimming",
@@ -75,6 +76,8 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
     speed = session.exec(select(SpeedSample).where(SpeedSample.run_id == run_id).order_by(SpeedSample.ts)).all()
     efforts = session.exec(select(BestEffort).where(BestEffort.run_id == run_id)).all()
     sources = session.exec(select(RunSource.source).where(RunSource.run_id == run_id)).all()
+    extra = run_extra(session, run_id)
+    run_is_visible = session.exec(select(Run.id).where(Run.id == run_id, IS_RUN, visible())).first() is not None
 
     t0 = run.start_time
     pts = analysis.build_timeline(t0, route=route, speed=None if route else speed,
@@ -83,8 +86,11 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
         **run_summary(run),
         "sources": sorted(set(sources)),
         "splits": analysis.splits(pts),
-        "best_efforts": [{"distance_m": e.distance_m, "time_s": e.time_s, "estimated": e.estimated}
+        "best_efforts": [{"distance_m": e.distance_m, "time_s": e.time_s, "estimated": e.estimated,
+                          "rank": None if e.estimated or not run_is_visible else effort_rank(session, e)}
                          for e in sorted(efforts, key=lambda e: e.distance_m)],
+        "extra_metrics": extra.get("metrics", {}),
+        "dynamics": {k: _dynamics_summary(d, full=streams) for k, d in extra.get("dynamics", {}).items()},
     }
     if not streams:
         return out
@@ -96,10 +102,32 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
         **out,
         "hr": analysis.downsample([((h.ts - t0).total_seconds(), h.bpm) for h in hr]),
         "speed": speed_series,
+        "cadence": analysis.downsample([((c.ts - t0).total_seconds(), c.spm) for c in session.exec(
+            select(CadenceSample).where(CadenceSample.run_id == run_id).order_by(CadenceSample.ts)).all()]),
         "route": analysis.downsample([(p.lat, p.lon) for p in route], 2000),
         "elevation": analysis.downsample(
             [((p.ts - t0).total_seconds(), p.alt) for p in route if p.alt is not None]),
     }
+
+
+def effort_rank(session: Session, e: BestEffort) -> int:
+    """Posizione del tempo tra tutte le corse (1 = record): quante corse hanno fatto meglio su quella distanza."""
+    better = session.exec(select(func.count(func.distinct(BestEffort.run_id)))
+                          .join(Run, Run.id == BestEffort.run_id)
+                          .where(BestEffort.distance_m == e.distance_m, BestEffort.estimated == False,  # noqa: E712
+                                 BestEffort.time_s < e.time_s, BestEffort.run_id != e.run_id, IS_RUN, visible())).one()
+    return better + 1
+
+
+def _dynamics_summary(d: dict, full: bool) -> dict:
+    """Media e serie (ridotta) di una metrica di tecnica di corsa."""
+    samples = d.get("samples") or []
+    values = [v for _, v, _ in samples]
+    out = {"overall_score": d.get("overall_score"), "score_ratio": d.get("score_ratio") or [],
+           "mean": sum(values) / len(values) if values else None}
+    if full:
+        out["samples"] = analysis.downsample([(t, v) for t, v, _ in samples], 300)
+    return out
 
 
 def _bucket(d: date, period: str) -> date:
@@ -257,8 +285,10 @@ def activity_snapshot(session: Session, run_id: int) -> dict:
     def rows(model):
         return [r.model_dump(mode="json", exclude={"id", "run_id"})
                 for r in session.exec(select(model).where(model.run_id == run_id)).all()]
+    extra = session.get(RunExtra, run_id)
     return {"run": run.model_dump(mode="json"), "sources": rows(RunSource),
-            "hr": rows(HrSample), "speed": rows(SpeedSample), "route": rows(RoutePoint)}
+            "hr": rows(HrSample), "speed": rows(SpeedSample), "cadence": rows(CadenceSample),
+            "route": rows(RoutePoint), "extra": extra.data if extra else None}
 
 
 def restore_activity(session: Session, snap: dict) -> dict:
@@ -273,8 +303,10 @@ def restore_activity(session: Session, snap: dict) -> dict:
     for s in snap["sources"]:
         if s["external_id"] not in taken:        # nel frattempo una sync può averla ricreata
             session.add(RunSource.model_validate({**s, "run_id": run.id}))
-    for key, model in (("hr", HrSample), ("speed", SpeedSample), ("route", RoutePoint)):
-        session.add_all([model.model_validate({**r, "run_id": run.id}) for r in snap[key]])
+    for key, model in (("hr", HrSample), ("speed", SpeedSample), ("cadence", CadenceSample), ("route", RoutePoint)):
+        session.add_all([model.model_validate({**r, "run_id": run.id}) for r in snap.get(key, [])])
+    if snap.get("extra"):
+        session.add(RunExtra(run_id=run.id, data=snap["extra"]))
     session.flush()
     recompute(session, run)
     session.commit()

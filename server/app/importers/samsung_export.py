@@ -5,6 +5,8 @@ Struttura tipica dell'export (ZIP o cartella estratta):
     com.samsung.shealth.exercise.<timestamp>.csv
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.live_data.json
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.location_data.json
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.additional_internal.json   (tecnica di corsa, giri)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.sensing_status.json        (soglie di FC dell'allenamento)
 
 Il CSV ha una prima riga di metadati, poi l'header. Le colonne possono avere il prefisso
 "com.samsung.health.exercise." (lo togliamo). Gli orari sono in UTC.
@@ -22,7 +24,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from ..ingest import HrIn, RouteIn, RunIn, SpeedIn, upsert_run
+from ..ingest import DYNAMICS_KEYS, CadenceIn, DynamicsIn, HrIn, RouteIn, RunIn, SpeedIn, upsert_run
 
 # exercise_type di Samsung Health -> tipo usato dal server (gli stessi nomi li manda l'app Android).
 # Codici non elencati -> "other". 10001-10099 sono esercizi di forza (pesi, corpo libero).
@@ -116,15 +118,65 @@ def _ms(v) -> datetime | None:
         return None
 
 
-def _load_json(reader: ExportReader, uuid: str, kind: str):
-    names = reader.find(lambda n: uuid in n and kind in n and n.endswith(".json"))
+def _load_raw(reader: ExportReader, uuid: str, kind: str):
+    # ".live_data.json" non deve prendere anche "live_data_internal.json"
+    names = reader.find(lambda n: uuid in n and n.endswith(f".{kind}.json"))
     if not names:
-        return []
+        return None
     try:
-        data = json.loads(reader.read(names[0]))
+        return json.loads(reader.read(names[0]))
     except (json.JSONDecodeError, UnicodeDecodeError):
-        return []
+        return None
+
+
+def _load_json(reader: ExportReader, uuid: str, kind: str) -> list:
+    data = _load_raw(reader, uuid, kind)
     return data if isinstance(data, list) else []
+
+
+def _load_obj(reader: ExportReader, uuid: str, kind: str) -> dict:
+    data = _load_raw(reader, uuid, kind)
+    return data if isinstance(data, dict) else {}
+
+
+# colonne del CSV -> metriche in più dell'attività
+CSV_METRICS = {
+    "vo2_max": "vo2_max", "sweat_loss": "sweat_loss_ml", "max_cadence": "max_cadence", "max_speed": "max_speed_mps",
+    "min_heart_rate": "min_hr", "altitude_loss": "altitude_loss_m", "max_altitude": "max_altitude_m",
+    "min_altitude": "min_altitude_m", "incline_distance": "incline_distance_m", "decline_distance": "decline_distance_m",
+    "mean_power": "mean_power_w", "max_power": "max_power_w",
+}
+INVALID_SCORE = 3          # Myotest: campione senza misura (pausa, segnale assente)
+
+
+def extra_metrics(row: dict, sensing: dict) -> dict:
+    out = {key: v for col, key in CSV_METRICS.items() if (v := _num(row.get(col))) is not None and v != 0}
+    hr = sensing.get("heart_rate") or {}
+    if hr.get("is_valid"):
+        for src, key in (("at", "aerobic_threshold_bpm"), ("ant", "anaerobic_threshold_bpm"), ("rhr", "resting_hr_bpm")):
+            if isinstance(hr.get(src), (int, float)) and hr[src] > 0:
+                out[key] = float(hr[src])
+    return out
+
+
+def dynamics(additional: dict) -> dict:
+    """Tecnica di corsa calcolata dall'orologio (servizio "Myotest" in additional_internal)."""
+    out = {}
+    for service in additional.get("data") or []:
+        if service.get("service_name") != "Myotest":
+            continue
+        for m in service.get("advanced_metrics") or []:
+            key = m.get("data_type")
+            if key not in DYNAMICS_KEYS:
+                continue
+            samples = [(c["duration"] / 1000, float(c["value"]), c.get("score"))
+                       for c in m.get("chart_data") or []
+                       if isinstance(c.get("duration"), (int, float)) and isinstance(c.get("value"), (int, float))
+                       and c.get("score") != INVALID_SCORE]
+            if samples:
+                out[key] = DynamicsIn(overall_score=m.get("overall_score"),
+                                      score_ratio=m.get("score_ratio") or [], samples=samples)
+    return out
 
 
 def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
@@ -142,8 +194,8 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
     if not end:
         return None
 
-    hr, speed, route = [], [], []
-    for s in _load_json(reader, uuid, "live_data"):
+    hr, speed, cadence, route = [], [], [], []
+    for s in _load_json(reader, uuid, "com.samsung.health.exercise.live_data"):
         t = _ms(s.get("start_time"))
         if not t:
             continue
@@ -151,7 +203,9 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
             hr.append(HrIn(t=t, bpm=int(float(b))))
         if (v := s.get("speed")) is not None and 0 <= float(v) < 15:
             speed.append(SpeedIn(t=t, mps=float(v)))
-    for p in _load_json(reader, uuid, "location_data"):
+        if (c := s.get("cadence")) is not None and 0 < float(c) < 300:
+            cadence.append(CadenceIn(t=t, spm=float(c)))
+    for p in _load_json(reader, uuid, "com.samsung.health.exercise.location_data"):
         t = _ms(p.get("start_time"))
         lat, lon = p.get("latitude"), p.get("longitude")
         if t and lat is not None and lon is not None and not (lat == 0 and lon == 0):
@@ -170,7 +224,10 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
         avg_hr=_num(row.get("mean_heart_rate")) or None,
         max_hr=_num(row.get("max_heart_rate")) or None,
         steps=int(_num(row.get("count"))) if _num(row.get("count")) else None,
-        hr=hr, speed=speed, route=route,
+        avg_cadence=_num(row.get("mean_cadence")) or None,
+        hr=hr, speed=speed, cadence=cadence, route=route,
+        extra_metrics=extra_metrics(row, _load_obj(reader, uuid, "sensing_status")),
+        dynamics=dynamics(_load_obj(reader, uuid, "additional_internal")),
     )
 
 
