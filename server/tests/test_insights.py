@@ -66,8 +66,11 @@ def test_nutrition_goals_and_gym_day_alert(client):
 
     client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g di proteine
     sid = str(uuid.uuid4())
-    start = datetime.now(timezone.utc) - timedelta(hours=1)
-    client.put(f"/api/gym/sessions/{sid}", json={"name": "Gambe", "started_at": z(start), "ended_at": z(start + timedelta(minutes=40)),
+    # oggi in ora locale anche subito dopo mezzanotte: inizia al più tardi alla mezzanotte locale
+    now = datetime.now(timezone.utc)
+    midnight = datetime.now(config.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    start = max(now - timedelta(hours=1), midnight)
+    client.put(f"/api/gym/sessions/{sid}", json={"name": "Gambe", "started_at": z(start), "ended_at": z(min(start + timedelta(minutes=40), now)),
                                                  "status": "completed", "exercises": []})
     out = client.get("/api/food/goals").json()
     today = out["days"][-1]
