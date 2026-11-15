@@ -176,5 +176,15 @@ def delete_activity(run_id: int, session: Session = Depends(get_session)):
 app.router.routes.append(Route("/mcp", endpoint=mcp_server.endpoint))
 app.router.routes.append(Route("/mcp/", endpoint=mcp_server.endpoint))
 
+class WebFiles(StaticFiles):
+    """File della dashboard con "no-cache": il browser li ricontrolla a ogni apertura (risposta 304 se uguali),
+    così dopo un aggiornamento non resta con un app.js vecchio e un index.html nuovo, o viceversa."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
 # la dashboard statica va montata per ultima, così non oscura /api
-app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")
+app.mount("/", WebFiles(directory=config.WEB_DIR, html=True), name="web")

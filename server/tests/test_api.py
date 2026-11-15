@@ -103,3 +103,8 @@ def test_best_effort_rank_across_runs(client):
     runs = {r["pace_s_per_km"] // 1: r["id"] for r in client.get("/api/runs").json()["runs"]}
     rank = lambda rid: {e["distance_m"]: e["rank"] for e in client.get(f"/api/runs/{rid}").json()["best_efforts"]}
     assert rank(runs[280])[1000] == 1 and rank(runs[300])[1000] == 2 and rank(runs[320])[5000] == 3
+
+
+def test_dashboard_files_are_revalidated(client):
+    assert client.get("/app.js").headers["cache-control"] == "no-cache"
+    assert client.get("/").headers["cache-control"] == "no-cache"

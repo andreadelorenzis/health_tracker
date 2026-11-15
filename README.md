@@ -173,10 +173,10 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 
 ## Assistente
 
-La sezione **Assistente** (`#/ai`) è una chat con l'IA sui tuoi dati: corse, attività, pasti, integratori.
+L'**Assistente IA** è una chat con l'IA sui tuoi dati: corse, attività, pasti, integratori. Non ha una pagina sua: è il pulsante **✨ Assistente IA** in basso a destra, su ogni pagina. Aperto mostra la chat, il modello e lo storico delle chat, e resta aperto con la sua conversazione anche cambiando pagina. La card «Chiedi all'Assistente IA» della Dashboard lo apre con la domanda già inviata.
 
 - **Domande**: il modello usa dei tool per leggere il database. Ci sono tool specifici (attività, riepiloghi di corsa, record, pasti, totali giornalieri, catalogo, ricerca alimenti) e un tool `query_sql` per le domande che non rientrano. Sotto ogni risposta si vedono i passi fatti e i token usati.
-- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**. In fondo alla pagina c'è il registro delle modifiche, con **Annulla modifica**.
+- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**. In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
 
 ### Sicurezza
 - `query_sql` gira su una connessione SQLite aperta in sola lettura. Accetta solo una SELECT alla volta, con un filtro che blocca scritture, `ATTACH`, `PRAGMA` ed estensioni, un timeout di 3 s e al massimo 200 righe.
@@ -220,13 +220,13 @@ Il provider `openai_compat` parla con qualsiasi server compatibile con le API di
 Per un provider con un'API diversa servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
 
 ### Report del coach
-Ogni settimana l'assistente scrive un report della settimana conclusa (corsa, altri allenamenti, alimentazione, recupero, tre consigli), usando solo i tool di lettura. Lo trovi in cima alla pagina Assistente, con l'elenco dei report passati e il pulsante **Rigenera**.
+Ogni settimana l'assistente scrive un report della settimana conclusa (corsa, altri allenamenti, alimentazione, recupero, tre consigli), usando solo i tool di lettura. Lo trovi nella card **Report del coach** della Dashboard, con l'elenco dei report passati e il pulsante **Rigenera**.
 
 Il server non è sempre acceso, quindi non c'è un orario fisso: il report viene scritto al primo avvio utile dopo lunedì alle 06:00, e poi il server ricontrolla ogni ora. `COACH_MODEL_ID` sceglie il modello; `COACH_AUTO=false` spegne la generazione automatica.
 
 ## Backup del database
 
-Ogni notte, dopo le 03:00 (o al primo avvio utile se il PC era spento), il server copia il database in `data/backups/` con la backup API di SQLite, quindi la copia è consistente anche mentre il server scrive. Si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane. In fondo alla pagina **Altri dati** ci sono l'elenco, **Backup adesso** e **Ripristina**: prima di ripristinare il server fa un backup dello stato attuale, così si può tornare indietro.
+Ogni notte, dopo le 03:00 (o al primo avvio utile se il PC era spento), il server copia il database in `data/backups/` con la backup API di SQLite, quindi la copia è consistente anche mentre il server scrive. Si tengono un backup al giorno per gli ultimi 7 giorni (anche quelli fatti con **Backup adesso**), una copia a settimana per 4 settimane e una sola copia «prima del ripristino», con lo stato prima dell'ultimo ripristino. Nella pagina **Impostazioni** (l'ingranaggio ⚙ in alto a destra) ci sono l'elenco, **Backup adesso** e **Ripristina**. Il ripristino chiede conferma scrivendo `RIPRISTINA`, e prima di ripristinare il server fa un backup dello stato attuale, così si può tornare indietro.
 
 I backup vanno sull'**HDD esterno** (ext4, montato su `/mnt/backup_hdd` come in `homelab/backup_manager.sh`): `docker-compose.yml` monta `/mnt/backup_hdd/health-tracker` nel container. Va preparato una volta:
 
@@ -235,7 +235,7 @@ sudo mkdir -p /mnt/backup_hdd/health-tracker
 sudo touch /mnt/backup_hdd/health-tracker/HEALTH_BACKUPS
 ```
 
-Il file `HEALTH_BACKUPS` serve a riconoscere l'HDD: se manca (HDD non montato), i backup ripiegano su `data/backups/` e la pagina Altri dati mostra un avviso, invece di riempire di nascosto l'SSD. Per un altro percorso imposta `BACKUP_HOST_DIR` nel file `.env`.
+Il file `HEALTH_BACKUPS` serve a riconoscere l'HDD: se manca (HDD non montato), i backup ripiegano su `data/backups/` e la pagina Impostazioni mostra un avviso, invece di riempire di nascosto l'SSD. Per un altro percorso imposta `BACKUP_HOST_DIR` nel file `.env`.
 
 ## Server MCP
 

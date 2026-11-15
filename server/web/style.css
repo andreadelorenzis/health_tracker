@@ -415,7 +415,7 @@ tr.set-skipped td { color: var(--muted); text-decoration: line-through; }
 .wo-footer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; position: sticky; bottom: 0; padding: 14px 0 calc(10px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 35%); }
 .wo-footer .btn { padding-block: 10px; }
 #wo-save-tpl:disabled { cursor: not-allowed; opacity: .45; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; z-index: 100; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); transition: opacity .4s; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 0.9rem; z-index: 3000; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); transition: opacity .4s; }
 .toast.out { opacity: 0; }
 @media (max-width: 600px) {
   .bars div { grid-template-columns: 6.5em 1fr 2em; }
@@ -527,3 +527,47 @@ tr[data-sleep], tr[data-ds] { cursor: pointer; }
 .chart.small { height: 90px; }
 .tag.rank { background: color-mix(in srgb, var(--z3) 22%, transparent); color: inherit; }
 .tag.rank.r1 { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+
+/* ---------- Assistente IA: card volante ---------- */
+.ai-dock { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; align-items: flex-end; }
+.ai-fab { border: 0; border-radius: 999px; padding: 11px 18px; background: var(--accent); color: #fff; font: inherit; font-weight: 600;
+  cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
+.ai-fab:hover { filter: brightness(1.06); }
+.ai-fab:focus-visible { outline: 2px solid var(--text, currentColor); outline-offset: 2px; }
+.ai-panel { box-sizing: border-box; overflow: hidden; width: min(440px, calc(100vw - 32px)); height: min(680px, calc(100vh - 96px)); display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); margin: 0; }
+.ai-panel[hidden] { display: none; }
+.ai-head { display: flex; justify-content: space-between; align-items: center; }
+.ai-panel > *, .ai-panel .agent-bar > * { min-width: 0; }
+.ai-panel select.field { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+.ai-panel .agent-bar { margin-bottom: 0; }
+.ai-panel .agent-bar #agent-model { flex: 1 1 100%; }
+.ai-panel .agent-bar #agent-conv { flex: 1 1 0; min-width: 0; }
+.ai-panel .chat { flex: 1 1 auto; min-height: 0; max-height: none; }
+.ai-panel .msg { max-width: 92%; }
+.ai-panel #action-box summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); }
+.ai-panel .action-log { max-height: 180px; overflow-y: auto; }
+@media (max-width: 600px) {
+  .ai-dock { right: 12px; bottom: 12px; }
+  .ai-panel { width: calc(100vw - 24px); height: calc(100vh - 80px); }
+  .ai-panel .chat { max-height: none; }
+}
+
+/* ---------- impostazioni ---------- */
+.topbar nav { margin-left: auto; }
+.gear { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--muted); }
+.gear:hover { color: var(--text, inherit); background: var(--bg); }
+.gear.active { background: var(--accent-soft); color: var(--accent); }
+.btn.danger { background: var(--z5); border-color: var(--z5); color: #fff; }
+.btn.danger:disabled { opacity: 0.4; cursor: not-allowed; }
+.ct-label { font-size: 0.85rem; margin-top: 4px; }
+.toast.bad { background: var(--z5); color: #fff; }
+.modal.busy { display: flex; align-items: center; gap: 12px; width: auto; }
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.ct-hint { font-size: 0.8rem; min-height: 1.1em; color: var(--muted); }
+.ct-hint.good { color: var(--z2); }
+.ct-hint.warn { color: var(--z3); }
+#ct-input.ok { border-color: var(--z2); }
+tr.fresh td { background: color-mix(in srgb, var(--z2) 14%, transparent); transition: background 2s; }

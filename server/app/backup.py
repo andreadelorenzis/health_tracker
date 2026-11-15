@@ -4,6 +4,7 @@ Ogni notte (dopo le 03:00, o al primo avvio utile se il server era spento) una c
 backup API di SQLite in data/backups/. Si tengono gli ultimi 7 giornalieri e uno per settimana per 4 settimane.
 Il ripristino fa prima un backup dello stato attuale, poi copia il backup scelto nel database.
 """
+import json
 import re
 import sqlite3
 import threading
@@ -18,7 +19,9 @@ from .deps import require_dashboard
 from .errors import NotFound, ServiceError
 
 router = APIRouter(prefix="/api/backups", dependencies=[Depends(require_dashboard)])
-NAME = re.compile(r"^health-(\d{8})-(\d{6})(?:-[a-z]+)?\.db$")
+# nome: health-AAAAMMGG-HHMMSS[-etichetta].db; l'etichetta può avere trattini ("prima-del-ripristino")
+NAME = re.compile(r"^health-(\d{8})-(\d{6})(?:-([a-z]+(?:-[a-z]+)*))?\.db$")
+SAFETY = "prima-del-ripristino"          # stato prima dell'ultimo ripristino: se ne tiene uno solo
 _lock = threading.Lock()
 
 
@@ -51,11 +54,14 @@ def _db_path() -> Path:
     return Path(config.DB_URL.removeprefix("sqlite:///"))
 
 
-def make_backup(tag: str = "") -> dict:
+def make_backup(tag: str = "", rotate_after: bool = True) -> dict:
     with _lock:
         now = datetime.now(config.LOCAL_TZ)
-        name = f"health-{now:%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.db"
-        target = backup_dir() / name
+        while True:                              # due backup nello stesso secondo non si sovrascrivono
+            target = backup_dir() / f"health-{now:%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.db"
+            if not target.exists():
+                break
+            now += timedelta(seconds=1)
         src = sqlite3.connect(_db_path())
         dst = sqlite3.connect(target)
         try:
@@ -63,14 +69,31 @@ def make_backup(tag: str = "") -> dict:
         finally:
             dst.close()
             src.close()
-        rotate()
+        if rotate_after:
+            rotate()
         return info(target)
+
+
+def _meta(p: Path) -> Path:
+    """File accanto al backup "prima del ripristino": quando è stato fatto il ripristino e da quale backup."""
+    return p.with_name(p.name + ".json")
 
 
 def info(p: Path) -> dict:
     m = NAME.match(p.name)
     when = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S") if m else None
-    return {"name": p.name, "size": p.stat().st_size, "created": when.isoformat() if when else None}
+    out = {"name": p.name, "size": p.stat().st_size, "created": when.isoformat() if when else None}
+    if _meta(p).exists():
+        try:
+            out["restore"] = json.loads(_meta(p).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def _remove(p: Path):
+    p.unlink(missing_ok=True)
+    _meta(p).unlink(missing_ok=True)
 
 
 def list_backups() -> list[dict]:
@@ -78,8 +101,14 @@ def list_backups() -> list[dict]:
 
 
 def rotate(keep_daily: int = 7, keep_weekly: int = 4):
-    """Tiene l'ultimo backup di ognuno degli ultimi 7 giorni e l'ultimo di ognuna delle 4 settimane precedenti."""
-    files = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), reverse=True)
+    """Tiene l'ultimo backup di ognuno degli ultimi 7 giorni, l'ultimo di ognuna delle 4 settimane precedenti
+    e solo l'ultimo "prima del ripristino" (lo stato prima dell'ultimo ripristino: conto a parte, così un
+    backup della stessa giornata non lo cancella). I backup manuali contano come quelli giornalieri."""
+    every = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), reverse=True)
+    safety = [p for p in every if NAME.match(p.name).group(3) == SAFETY]
+    for p in safety[1:]:
+        _remove(p)
+    files = [p for p in every if NAME.match(p.name).group(3) != SAFETY]
     keep, days, weeks = set(), [], []
     for p in files:
         d = datetime.strptime(NAME.match(p.name).group(1), "%Y%m%d").date()
@@ -91,7 +120,7 @@ def rotate(keep_daily: int = 7, keep_weekly: int = 4):
                 weeks.append(wk); keep.add(p)
     for p in files:
         if p not in keep:
-            p.unlink(missing_ok=True)
+            _remove(p)
 
 
 def restore(name: str) -> dict:
@@ -100,7 +129,9 @@ def restore(name: str) -> dict:
     src_path = backup_dir() / name
     if not src_path.exists():
         raise NotFound("Backup non trovato")
-    safety = make_backup("prima-del-ripristino")
+    # la rotazione va fatta dopo: se si sta ripristinando proprio il vecchio "prima del ripristino",
+    # cancellarlo adesso toglierebbe il file da copiare
+    safety = make_backup(SAFETY, rotate_after=False)
     with _lock:
         src = sqlite3.connect(src_path)
         dst = sqlite3.connect(_db_path())
@@ -111,6 +142,12 @@ def restore(name: str) -> dict:
             src.close()
     from .db import get_engine
     get_engine().dispose()                       # le connessioni aperte rileggono il database ripristinato
+    src_info = info(src_path)
+    _meta(backup_dir() / safety["name"]).write_text(json.dumps({
+        "restored_at": datetime.now(config.LOCAL_TZ).replace(tzinfo=None).isoformat(timespec="seconds"),
+        "restored_from": name, "restored_from_created": src_info["created"],
+    }), encoding="utf-8")
+    rotate()
     return {"restored": name, "safety_backup": safety["name"]}
 
 

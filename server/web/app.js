@@ -105,15 +105,6 @@ async function viewHome() {
       ${kpi("Quest'anno", km(c.year.distance_m), "km", `${c.year.runs} corse · ${hours(c.year.duration_s)} h`)}
       ${kpi("Ultima corsa", km(last.distance_m), "km", dateFmt.format(new Date(last.start_time)))}
     </div>
-    <div class="card">
-      <div class="card-head">
-        <h2 id="volume-title"></h2>
-        <div class="seg" role="group" aria-label="Periodo">
-          <button data-period="week">Settimana</button><button data-period="month">Mese</button>
-        </div>
-      </div>
-      <div class="chart"><canvas id="volume"></canvas></div>
-    </div>
     <h2 class="section">Record personali</h2>
     <div class="records">
       ${records.best_efforts.map((e) => `
@@ -126,6 +117,15 @@ async function viewHome() {
           <div class="label">Corsa più lunga</div>
           <div class="value">${km(records.longest_run.distance_m)}<small>km</small></div>
           <div class="hint">${shortDate.format(new Date(records.longest_run.start_time))}</div></a>` : ""}
+    </div>
+    <div class="card section">
+      <div class="card-head">
+        <h2 id="volume-title"></h2>
+        <div class="seg" role="group" aria-label="Periodo">
+          <button data-period="week">Settimana</button><button data-period="month">Mese</button>
+        </div>
+      </div>
+      <div class="chart"><canvas id="volume"></canvas></div>
     </div>
     <div class="card section" id="runs-card">${runsTableHtml(list, page)}</div>`;
 
@@ -821,6 +821,27 @@ function modal({ title, html, input = false, cancel = true, ok = "OK", type = "p
     (field || box.querySelector(".primary")).focus();
   });
 }
+// messaggio breve in basso, che sparisce da solo (ok=false: errore, resta un po' di più)
+function toast(text, ok = true) {
+  const el = document.createElement("div");
+  el.className = `toast${ok ? "" : " bad"}`;
+  el.setAttribute("role", "status");
+  el.textContent = text;
+  document.body.appendChild(el);
+  const ms = ok ? 2600 : 5000;
+  setTimeout(() => el.classList.add("out"), ms);
+  setTimeout(() => el.remove(), ms + 500);
+}
+
+/** Velo con messaggio durante un'operazione lunga; restituisce la funzione che lo toglie. */
+function busyOverlay(text) {
+  const box = document.createElement("div");
+  box.className = "modal-bg";
+  box.innerHTML = `<div class="card modal busy" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><b>${esc(text)}</b></div>`;
+  document.body.appendChild(box);
+  return () => box.remove();
+}
+
 const confirmBox = (title) => modal({ title, ok: "Elimina" });
 const alertBox = (title, text) => modal({ title, html: esc(text), cancel: false });
 
@@ -1566,29 +1587,69 @@ function sendAgent() {
   });
 }
 
-async function viewAgent() {
-  $view.innerHTML = `
-    <h1>Assistente</h1>
-    <p class="sub">Domande sui tuoi dati e modifiche guidate. Ogni modifica va confermata e si può annullare.</p>
-    <div class="card" id="coach-card"><p class="muted">Caricamento…</p></div>
-    <div class="agent-bar section">
-      <select class="field" id="agent-model" title="Modello"></select>
-      <select class="field" id="agent-conv" title="Conversazione"><option value="">＋ Nuova chat</option></select>
-      <button class="btn" id="agent-new" title="Nuova chat">＋</button>
-      <button class="btn ghost" id="agent-del" title="Elimina questa chat">🗑</button>
-    </div>
-    <div class="card chat-card">
+// ---------- Assistente IA: card volante in basso a destra ----------
+// Montata una volta sola fuori dalla vista, così resta aperta (con la sua chat) quando si cambia pagina.
+const aiDock = { ready: false };
+
+function mountAiDock() {
+  if (document.getElementById("ai-dock")) return;
+  const $dock = document.createElement("div");
+  $dock.id = "ai-dock";
+  $dock.className = "ai-dock";
+  $dock.innerHTML = `
+    <button class="ai-fab" id="ai-fab" aria-expanded="false" aria-controls="ai-panel">✨ Assistente IA</button>
+    <section class="ai-panel card" id="ai-panel" hidden aria-label="Assistente IA">
+      <div class="ai-head">
+        <b>✨ Assistente IA</b>
+        <button class="btn ghost small" id="ai-close" title="Chiudi" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="agent-bar">
+        <select class="field" id="agent-model" title="Modello" aria-label="Modello"></select>
+        <select class="field" id="agent-conv" title="Storico delle chat" aria-label="Storico delle chat"><option value="">＋ Nuova chat</option></select>
+        <button class="btn small" id="agent-new" title="Nuova chat" aria-label="Nuova chat">＋</button>
+        <button class="btn ghost small" id="agent-del" title="Elimina questa chat" aria-label="Elimina questa chat">🗑</button>
+      </div>
       <div id="chat" class="chat"></div>
       <form id="agent-form" class="ask">
         <textarea id="agent-text" class="field" rows="2" placeholder="Es. quanti km ho corso a ottobre?"></textarea>
         <button class="btn primary" id="agent-send">Invia</button>
       </form>
-    </div>
-    <details class="card section" id="action-box">
-      <summary><b>Modifiche fatte dall'assistente</b></summary>
-      <div id="action-log" class="action-log"><p class="muted">Caricamento…</p></div>
-    </details>`;
+      <details id="action-box">
+        <summary>Modifiche fatte dall'assistente</summary>
+        <div id="action-log" class="action-log"><p class="muted">Caricamento…</p></div>
+      </details>
+    </section>`;
+  document.body.appendChild($dock);
+  document.getElementById("ai-fab").addEventListener("click", () => openAiDock());
+  document.getElementById("ai-close").addEventListener("click", () => closeAiDock());
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.getElementById("ai-panel").hidden) closeAiDock(); });
+}
 
+function closeAiDock() {
+  document.getElementById("ai-panel").hidden = true;
+  const $fab = document.getElementById("ai-fab");
+  $fab.hidden = false;
+  $fab.setAttribute("aria-expanded", "false");
+  $fab.focus();
+}
+
+/** Apre la card; con `question` la invia subito (card "Chiedi all'assistente" della Dashboard). */
+async function openAiDock(question = "") {
+  mountAiDock();
+  document.getElementById("ai-panel").hidden = false;
+  const $fab = document.getElementById("ai-fab");
+  $fab.hidden = true;
+  $fab.setAttribute("aria-expanded", "true");
+  if (!aiDock.ready) {
+    aiDock.ready = true;
+    await initAgent();
+  }
+  const $text = document.getElementById("agent-text");
+  $text.focus();
+  if (question) { $text.value = question; sendAgent(); }
+}
+
+async function initAgent() {
   const $model = document.getElementById("agent-model");
   try {
     const { models, default: def } = await (await authFetch("/api/agent/models")).json();
@@ -1599,7 +1660,8 @@ async function viewAgent() {
       document.getElementById("chat").insertAdjacentHTML("beforebegin", `<div class="notice">Nessun modello disponibile: imposta <code>GEMINI_API_KEY</code> nel file <code>.env</code>.</div>`);
     }
   } catch (e) {
-    $view.querySelector(".chat-card").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    aiDock.ready = false;                      // riprova alla prossima apertura
+    document.getElementById("chat").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     return;
   }
   $model.addEventListener("change", () => store.set(AGENT_MODEL, $model.value));
@@ -1617,14 +1679,7 @@ async function viewAgent() {
     await openConversation("");
     loadConversations();
   });
-
-  mountCoachCard(document.getElementById("coach-card"), { compact: true });
-  // domanda scritta nella card "Chiedi all'assistente" della Dashboard
-  const draft = store.get("agentDraft", "");
-  if (draft) store.set("agentDraft", "");
   await Promise.all([openConversation(store.get(AGENT_CONV, "")), loadConversations(), loadActionLog()]);
-  document.getElementById("agent-text").focus();
-  if (draft) { document.getElementById("agent-text").value = draft; sendAgent(); }
 }
 
 // ---------- router ----------
@@ -1640,7 +1695,7 @@ const LIST_ROUTES = ["#/activities", "#/runs"];
 registerView("#/activities", "activities", () => viewActivities());
 registerView("#/runs", "runs", () => viewHome());
 registerView("#/food", "food", () => viewFood());
-registerView("#/ai", "ai", () => viewAgent());
+registerView("#/ai", "", () => { location.replace("#/"); openAiDock(); });
 
 async function route() {
   routeSeq++;

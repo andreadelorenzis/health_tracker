@@ -1,5 +1,5 @@
 "use strict";
-// ---------- carico e recupero, obiettivi nutrizionali, backup ----------
+// ---------- carico e recupero, obiettivi nutrizionali ----------
 const ZONE_LABEL = { basso: "Carico basso", ottimale: "Carico ottimale", attenzione: "Attenzione", rischio: "Rischio sovraccarico" };
 const ZONE_COLOR = { basso: "--z1", ottimale: "--z2", attenzione: "--z3", rischio: "--z5" };
 const readinessColor = (r) => (r == null ? "--muted" : r >= 70 ? "--z2" : r >= 45 ? "--z3" : "--z5");
@@ -125,26 +125,3 @@ registerDashCard("nutrition_goals", {
     return `<a href="#/food">${goalBarsHtml(d.days[d.days.length - 1], d.targets)}${d.alerts.length ? `<div class="hint err">⚠️ proteine basse in un giorno di palestra</div>` : ""}</a>`;
   },
 });
-
-// ----- backup del database (in fondo alla pagina Altri dati) -----
-async function mountBackups($el) {
-  let list;
-  try { list = await (await authFetch("/api/backups")).json(); }
-  catch (e) { $el.innerHTML = `<h2>Backup del database</h2><p class="muted">${esc(e.message)}</p>`; return; }
-  const size = (b) => `${(b / 1048576).toFixed(1)} MB`;
-  $el.innerHTML = `<div class="card-head"><h2>Backup del database</h2><button class="btn small" data-now>Backup adesso</button></div>
-    <p class="muted" style="margin-top:0">Ogni notte una copia in <code>${esc(list.dir)}</code>: si tengono gli ultimi 7 giorni e una copia a settimana per 4 settimane.</p>
-    ${list.warning ? `<p class="err">⚠️ ${esc(list.warning)}</p>` : ""}
-    ${list.backups.length ? `<table class="items"><tbody>${list.backups.map((b) => `<tr><td>${b.created ? dateFmt.format(new Date(b.created)) + " " + timeFmt.format(new Date(b.created)) : esc(b.name)}</td>
-      <td class="muted">${esc(b.name.replace(/^health-\d{8}-\d{6}-?|\.db$/g, "").replace(/-/g, " "))}</td><td>${size(b.size)}</td>
-      <td><button class="btn ghost small" data-restore="${esc(b.name)}">Ripristina</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Ancora nessun backup.</p>`}`;
-  $el.querySelector("[data-now]").onclick = async () => {
-    try { await authFetch("/api/backups", { method: "POST" }); mountBackups($el); } catch (e) { alertBox("Backup non riuscito", e.message); }
-  };
-  $el.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await modal({ title: "Ripristinare questo backup?", html: "Tutti i dati tornano com'erano in quel momento. Prima viene fatto un backup dello stato attuale, così puoi tornare indietro.", ok: "Ripristina" }))) return;
-    try { const r = await (await authFetch(`/api/backups/${encodeURIComponent(b.dataset.restore)}/restore`, { method: "POST" })).json();
-      await modal({ title: "Ripristinato", html: `Copia di sicurezza dello stato precedente: ${esc(r.safety_backup)}`, cancel: false }); route(); }
-    catch (e) { alertBox("Ripristino non riuscito", e.message); }
-  }));
-}

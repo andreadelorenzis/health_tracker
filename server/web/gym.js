@@ -20,16 +20,6 @@ const uuid4 = () => (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4x
   const r = (Math.random() * 16) | 0; return (c === "x" ? r : (r & 3) | 8).toString(16);
 }));
 
-// messaggio breve in basso, che sparisce da solo
-function toast(text) {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.textContent = text;
-  document.body.appendChild(el);
-  setTimeout(() => el.classList.add("out"), 2200);
-  setTimeout(() => el.remove(), 2700);
-}
-
 // riordino trascinando una maniglia (mouse e touch). onEnd(da, a) riceve le posizioni tra gli elementi `item`.
 // Ogni livello annidato deve avere una maniglia con selettore diverso.
 function makeSortable(list, { item, handle, onEnd }) {

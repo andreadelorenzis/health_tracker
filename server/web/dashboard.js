@@ -155,15 +155,16 @@ registerDashCard("coach", {
   async load() { return { html: `<div class="coach-slot"></div>`, after($body) { mountCoachCard($body.querySelector(".coach-slot"), { compact: true }); } }; },
 });
 registerDashCard("assistant", {
-  title: "Chiedi all'assistente", group: "Assistente", size: "wide",
+  title: "Chiedi all'Assistente IA", group: "Assistente", size: "wide",
   async load() {
     return { html: `<form class="ask dash-ask"><input class="field" placeholder="Es. come è andata la settimana?" aria-label="Domanda"><button class="btn primary">Chiedi</button></form>`,
       after($body) {
         $body.querySelector("form").addEventListener("submit", (e) => {
           e.preventDefault();
-          const text = e.target.querySelector("input").value.trim();
-          if (text) store.set("agentDraft", text);
-          location.hash = "#/ai";
+          const $in = e.target.querySelector("input");
+          const text = $in.value.trim();
+          $in.value = "";
+          openAiDock(text);
         });
       } };
   },

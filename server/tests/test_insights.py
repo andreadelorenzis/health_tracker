@@ -100,6 +100,17 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
     assert len(client.get("/api/activities").json()["activities"]) == 2
     out = client.post(f"/api/backups/{b['name']}/restore").json()
     assert out["safety_backup"].endswith("-prima-del-ripristino.db")
+    names = [x["name"] for x in client.get("/api/backups").json()["backups"]]
+    assert out["safety_backup"] in names and b["name"] in names              # stesso giorno: restano entrambi
+    # ripristinare il "prima del ripristino" stesso: funziona e ne resta uno solo, con lo stato appena sostituito
+    out2 = client.post(f"/api/backups/{out['safety_backup']}/restore").json()
+    assert len(client.get("/api/activities").json()["activities"]) == 2
+    names = [x["name"] for x in client.get("/api/backups").json()["backups"]]
+    assert [n for n in names if n.endswith("-prima-del-ripristino.db")] == [out2["safety_backup"]]
+    safety = next(x for x in client.get("/api/backups").json()["backups"] if x["name"] == out2["safety_backup"])
+    assert safety["restore"]["restored_from"] == out["safety_backup"] and safety["restore"]["restored_at"]
+    assert not list((tmp_path / "bk").glob(f"{out['safety_backup']}.json"))      # tolto insieme al suo backup
+    client.post(f"/api/backups/{b['name']}/restore")
     assert len(client.get("/api/activities").json()["activities"]) == 1          # tornato come al backup
     assert client.post("/api/backups/passwd/restore").status_code == 404
     assert client.post("/api/backups/health-20990101-000000.db/restore").status_code == 404
@@ -115,6 +126,12 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
     backup.rotate()
     kept = sorted(p.name for p in folder.glob("*.db"))
     assert len(kept) == 11 and kept[-1] == "health-20261113-030000.db"
+    # "prima del ripristino": se ne tiene solo l'ultimo, e un automatico dello stesso giorno non lo cancella
+    for i in range(3):
+        (folder / f"health-20261113-04{i:02d}00-prima-del-ripristino.db").write_bytes(b"x")
+    backup.rotate()
+    assert [p.name for p in folder.glob("*-prima-del-ripristino.db")] == ["health-20261113-040200-prima-del-ripristino.db"]
+    assert (folder / "health-20261113-030000.db").exists()
 
 
 def test_maybe_backup_once_a_day_after_3am(client, tmp_path, monkeypatch):
