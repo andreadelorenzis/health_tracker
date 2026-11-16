@@ -292,7 +292,7 @@ async function viewRun(id) {
             (e.estimated ? "stimato" : `${pace(e.time_s * 1000 / e.distance_m)} /km`))).join("")}</div></div>` : ""}
     </div>
     ${dynamicsCard(r.dynamics)}
-    ${extraMetricsCard(r.extra_metrics)}`;
+    ${extraMetricsCard({ steps: r.steps, ...r.extra_metrics })}`;
 
   const hrInput = document.getElementById("hrmax");
   if (hrInput) hrInput.addEventListener("change", () => {
@@ -445,6 +445,7 @@ function dynamicsCard(dyn) {
 }
 
 const EXTRA_METRICS = [
+  ["steps", "Passi totali", "", (v) => Math.round(v).toLocaleString("it-IT")],
   ["vo2_max", "VO2max", "ml/kg/min", (v) => v.toFixed(1)],
   ["sweat_loss_ml", "Sudore perso", "ml", Math.round],
   ["max_cadence", "Cadenza max", "spm", Math.round],

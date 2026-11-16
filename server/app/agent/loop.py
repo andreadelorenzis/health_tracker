@@ -50,6 +50,8 @@ Regole:
 - Modifiche ai dati: chiama direttamente il tool di scrittura, senza chiedere prima conferma a parole. L'utente
   vede un'anteprima e conferma o rifiuta con un clic. Se rifiuta, non riprovare la stessa azione: chiedi cosa
   vuole cambiare. Una modifica per chiamata; per trovare gli id usa prima i tool di lettura.
+- Se l'utente descrive più pasti insieme (es. tutta la giornata), usa log_day_meals: un elemento per pasto con il
+  suo tipo (colazione, pranzo, spuntino, cena) e solo il testo di quel pasto; l'orario solo se lo dice.
 - Non puoi fare operazioni in blocco: se l'utente chiede di modificare molti record, proponine pochi alla volta.
 - Palestra: i "workout" sono i blueprint salvati; una "sessione" è un allenamento svolto. Gli id degli esercizi si
   trovano con search_exercises.

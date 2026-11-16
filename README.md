@@ -95,7 +95,7 @@ Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuo
 
 **Dettaglio di una corsa**: mappa, frequenza cardiaca con le zone, passo, **cadenza campione per campione**, splits, altitudine e i migliori tempi della corsa, con il badge 🏆 Record / 🥈 2° / 🥉 3° tempo quando sono tra i tuoi migliori di sempre su quella distanza. Sotto:
 - **Tecnica di corsa**: rigidità, tempo di contatto, tempo di volo, oscillazione verticale, regolarità e asimmetria, con la media, il giudizio dell'orologio (da migliorare / nella media / ottimo), la quota di tempo per giudizio e l'andamento durante la corsa;
-- **Altre metriche**: VO2max, sudore perso, cadenza massima, passo più veloce, FC minima e a riposo, soglie aerobica e anaerobica, quote, tratti in salita e discesa, potenza.
+- **Altre metriche**: passi totali, VO2max, sudore perso, cadenza massima, passo più veloce, FC minima e a riposo, soglie aerobica e anaerobica, quote, tratti in salita e discesa, potenza.
 
 La tecnica di corsa, il VO2max, il sudore perso e le soglie arrivano **solo dall'export** (il Samsung Health Data SDK usato da HealthSync non li espone); cadenza campione per campione e le altre metriche arrivano anche con la sincronizzazione.
 
@@ -176,32 +176,36 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 L'**Assistente IA** è una chat con l'IA sui tuoi dati: corse, attività, pasti, integratori. Non ha una pagina sua: è il pulsante **✨ Assistente IA** in basso a destra, su ogni pagina. Aperto mostra la chat, il modello e lo storico delle chat, e resta aperto con la sua conversazione anche cambiando pagina. La card «Chiedi all'Assistente IA» della Dashboard lo apre con la domanda già inviata.
 
 - **Domande**: il modello usa dei tool per leggere il database. Ci sono tool specifici (attività, riepiloghi di corsa, record, pasti, totali giornalieri, catalogo, ricerca alimenti) e un tool `query_sql` per le domande che non rientrano. Sotto ogni risposta si vedono i passi fatti e i token usati.
-- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**. In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
+- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**.
+- **Pasti di tutta la giornata**: descrivi i pasti in un messaggio, indicando di quale si tratta (es. «a colazione yogurt e una banana, a pranzo 100 g di pasta al pomodoro, a cena salmone e insalata»). L'assistente crea un pasto per ciascuno, con il suo tipo, in un'unica card da confermare. Senza orario usa 08:00, 13:00, 16:30 e 20:00; un giorno diverso da oggi va detto («ieri», «il 12»). In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
 
 ### Sicurezza
 - `query_sql` gira su una connessione SQLite aperta in sola lettura. Accetta solo una SELECT alla volta, con un filtro che blocca scritture, `ATTACH`, `PRAGMA` ed estensioni, un timeout di 3 s e al massimo 200 righe.
-- I tool di scrittura toccano un record per chiamata, con al massimo 5 modifiche per messaggio, e validano i valori con gli stessi limiti delle API.
+- I tool di scrittura toccano un record per chiamata (fanno eccezione i pasti di una giornata, al massimo 8 in una card), con al massimo 5 modifiche per messaggio, e validano i valori con gli stessi limiti delle API.
 - Alla conferma il server esegue gli argomenti che ha salvato lui, cioè quelli mostrati nella card, non quelli che arrivano dal browser.
 - Ogni modifica viene registrata nella tabella `agentaction` con lo stato precedente del dato, ed è da lì che si annulla.
 - Le API `/api/agent/*` richiedono `INGEST_TOKEN`, perché anche una sola domanda consuma credito del provider.
-- **Privacy**: le domande e i dati letti dai tool vengono inviati al provider del modello (Google, per Gemini).
+- **Privacy**: le domande e i dati letti dai tool vengono inviati al provider del modello (Google per Gemini, Anthropic per Claude).
 
 ### Modelli
-Senza configurazione c'è solo Gemini, con `GEMINI_API_KEY` e il modello `AGENT_MODEL` del file `.env`. Per scegliere fra più modelli crea `data/agent_models.json`:
+Senza configurazione ci sono Gemini (con `GEMINI_API_KEY` e il modello `AGENT_MODEL` del file `.env`), **Claude Opus 5.5** e **Claude Sonnet 5.5** (con `ANTHROPIC_API_KEY`, chiave da console.anthropic.com). Un modello senza chiave compare nel selettore come non disponibile. Per scegliere altri modelli crea `data/agent_models.json`:
 
 ```json
 [
   {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.1-flash-lite",
    "api_key_env": "GEMINI_API_KEY"},
   {"id": "gemini-pro", "label": "Gemini Pro (sola lettura)", "provider": "gemini", "model": "<modello>",
-   "api_key_env": "GEMINI_API_KEY", "allow_write": false}
+   "api_key_env": "GEMINI_API_KEY", "allow_write": false},
+  {"id": "claude", "label": "Claude Sonnet 5.5", "provider": "anthropic", "model": "claude-sonnet-5-5",
+   "api_key_env": "ANTHROPIC_API_KEY", "options": {"max_tokens": 8000}}
 ]
 ```
 
 - `api_key_env`: il **nome** della variabile del `.env` che contiene la chiave. La chiave non va mai nel JSON.
 - `allow_write: false`: il modello non riceve i tool di scrittura.
 - `tool_set: "simple"`: niente SQL, solo i tool specifici. Serve ai modelli piccoli.
-- `options`: parametri del provider, per esempio `{"temperature": 0.2}`.
+- `options`: parametri del provider, per esempio `{"temperature": 0.2}`. Per Claude vanno nel corpo della richiesta: `max_tokens` (default 8192), `thinking` (`{"type": "adaptive"}` per farlo ragionare prima di rispondere), `timeout`.
+- Claude: il provider `anthropic` usa la cache dei prompt (istruzioni, tool e conversazione), quindi i passaggi successivi della stessa risposta costano molto meno. Opus è il più capace, Sonnet costa meno ed è più veloce.
 
 #### Modelli locali e altri provider
 Il provider `openai_compat` parla con qualsiasi server compatibile con le API di OpenAI: Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter. Cambiano solo `base_url` e la chiave, che per i server locali non serve.

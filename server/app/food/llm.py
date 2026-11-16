@@ -4,6 +4,7 @@
 la dashboard la mostra in streaming, e ogni passo viene anche stampato nei log del container.
 """
 import json
+import threading
 import time
 from typing import Callable
 
@@ -18,14 +19,18 @@ from .search import search_foods
 Emit = Callable[..., None]
 
 _client = None
+_client_lock = threading.Lock()
 
 
 def get_client():
+    """Client condiviso. Il lock serve ai pasti analizzati in parallelo: due client creati insieme farebbero
+    chiudere al garbage collector la connessione di quello scartato mentre è ancora in uso."""
     global _client
-    if _client is None:
-        from google import genai
-        _client = genai.Client(api_key=config.GEMINI_API_KEY)
-    return _client
+    with _client_lock:
+        if _client is None:
+            from google import genai
+            _client = genai.Client(api_key=config.GEMINI_API_KEY)
+        return _client
 
 
 class FoodLog(BaseModel):

@@ -1,6 +1,6 @@
 """Registro dei modelli disponibili per l'assistente.
 
-L'elenco sta in `data/agent_models.json` (facoltativo; senza file c'è solo Gemini, dal .env).
+L'elenco sta in `data/agent_models.json` (facoltativo; senza file: Gemini e Claude, con le chiavi del .env).
 Le chiavi non vanno mai nel JSON: ogni voce indica il NOME della variabile d'ambiente che la contiene.
 
     [{"id": "gemini", "label": "Gemini", "provider": "gemini", "model": "gemini-3.1-flash-lite",
@@ -9,6 +9,7 @@ Le chiavi non vanno mai nel JSON: ogni voce indica il NOME della variabile d'amb
 - provider: chiave di PROVIDERS qui sotto
 - tool_set: "full" (anche query_sql) | "simple" (solo i tool specifici, per modelli piccoli)
 - allow_write: false toglie del tutto i tool di scrittura
+- provider "anthropic" (Claude): chiave in ANTHROPIC_API_KEY, se api_key_env non dice altro
 - base_url: obbligatorio per "openai_compat" (Ollama, LM Studio, DeepSeek, OpenAI...); lì la chiave è facoltativa
 """
 import json
@@ -30,8 +31,13 @@ def _openai_compat(entry: "ModelEntry", api_key: str):
     return OpenAICompatProvider(model=entry.model, base_url=entry.base_url, api_key=api_key, **entry.options)
 
 
+def _anthropic(entry: "ModelEntry", api_key: str):
+    from .providers.anthropic import AnthropicProvider
+    return AnthropicProvider(model=entry.model, api_key=api_key, base_url=entry.base_url, **entry.options)
+
+
 # provider -> factory(entry, api_key). Per aggiungerne uno: un modulo in providers/ e una riga qui.
-PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat}
+PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat, "anthropic": _anthropic}
 
 
 @dataclass
@@ -50,6 +56,8 @@ class ModelEntry:
         key = os.environ.get(self.api_key_env, "") if self.api_key_env else ""
         if not key and self.provider == "gemini":
             key = config.GEMINI_API_KEY
+        if not key and self.provider == "anthropic":
+            key = os.environ.get("ANTHROPIC_API_KEY", "")
         return key
 
     def problem(self) -> str | None:
@@ -62,6 +70,8 @@ class ModelEntry:
             return f"manca {self.api_key_env} nel file .env"
         if self.provider == "gemini" and not self.api_key():
             return "manca GEMINI_API_KEY nel file .env"
+        if self.provider == "anthropic" and not self.api_key():
+            return "manca ANTHROPIC_API_KEY nel file .env"
         return None
 
     def public(self) -> dict:
@@ -72,7 +82,9 @@ class ModelEntry:
 
 def _default() -> list[ModelEntry]:
     return [ModelEntry(id="gemini", label=f"Gemini ({config.AGENT_MODEL})", provider="gemini",
-                       model=config.AGENT_MODEL, api_key_env=None)]
+                       model=config.AGENT_MODEL, api_key_env=None),
+            ModelEntry(id="claude-opus", label="Claude Opus 5.5", provider="anthropic", model="claude-opus-5-5"),
+            ModelEntry(id="claude-sonnet", label="Claude Sonnet 5.5", provider="anthropic", model="claude-sonnet-5-5")]
 
 
 def load_models() -> list[ModelEntry]:

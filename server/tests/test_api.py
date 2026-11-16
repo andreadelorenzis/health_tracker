@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from app import config
 
 from tests.factories import make_run
 
@@ -49,10 +50,17 @@ def test_detail_splits_and_best_efforts(client):
     assert d["speed"] and d["elevation"]
 
 
+def this_week(now, back):
+    """`now - back`, ma dentro la settimana, il mese e l'anno locali correnti (i test girano anche il lunedì all'una)."""
+    day = now.astimezone(config.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    starts = [day - timedelta(days=day.weekday()), day.replace(day=1), day.replace(month=1, day=1)]
+    return max(now - back, *(d.astimezone(timezone.utc) for d in starts))
+
+
 def test_stats_and_records(client):
     now = datetime.now(timezone.utc).replace(microsecond=0)
     client.post("/api/ingest/runs", json={"runs": [
-        make_run("a", start=now - timedelta(hours=3), km=5, pace_s=330),
+        make_run("a", start=this_week(now, timedelta(hours=3)), km=5, pace_s=330),
         make_run("b", start=now - timedelta(days=40), km=10, pace_s=290),
     ]})
     s = client.get("/api/stats/summary?period=week&count=10").json()
@@ -79,7 +87,7 @@ def test_dashboard_served(client):
 
 def test_current_month_and_year_totals(client):
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    client.post("/api/ingest/runs", json={"runs": [make_run("x", start=now - timedelta(hours=2), km=8)]})
+    client.post("/api/ingest/runs", json={"runs": [make_run("x", start=this_week(now, timedelta(hours=2)), km=8)]})
     cur = client.get("/api/stats/summary?period=week").json()["current"]
     assert cur["week"]["runs"] == cur["month"]["runs"] == cur["year"]["runs"] == 1
     assert cur["year"]["distance_m"] == 8000

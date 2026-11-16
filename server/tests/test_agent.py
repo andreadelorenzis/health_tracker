@@ -274,6 +274,35 @@ def test_log_meal_freezes_analyzed_items(client, agent, monkeypatch):
     assert client.get("/api/meals").json()["meals"] == []
 
 
+def test_log_day_meals_one_preview_for_the_whole_day(client, agent, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    seen = []
+
+    def fake_analyze(text, emit):
+        seen.append(text)
+        return [fake_item(name=text.capitalize())]
+    monkeypatch.setattr(llm, "analyze_meal", fake_analyze)
+
+    agent(call("log_day_meals", day="2026-11-10", meals=[
+        {"meal_type": "colazione", "text": "una banana"},
+        {"meal_type": "pranzo", "text": "una mela", "time": "13:30"},
+        {"meal_type": "cena", "text": "una pera"}]))
+    ev = chat(client, "oggi: banana a colazione, mela a pranzo alle 13:30, pera a cena")
+    pending = [e["action"] for e in ev if e["type"] == "pending"]
+    assert len(pending) == 1 and "3 pasti del 10/11/2026" in pending[0]["title"]
+    assert any(d.startswith("Pranzo · 13:30") for d in pending[0]["details"])
+    assert client.get("/api/meals").json()["meals"] == []
+
+    confirm(client, ev[0]["conversation_id"], pending[0]["id"])
+    assert sorted(seen) == ["una banana", "una mela", "una pera"]           # analizzati una volta sola
+    got = {m["meal_type"]: m["local_time"][:16] for m in client.get("/api/meals").json()["meals"]}
+    assert got == {"colazione": "2026-11-10T08:00", "pranzo": "2026-11-10T13:30", "cena": "2026-11-10T20:00"}
+
+    client.post(f"/api/agent/actions/{pending[0]['id']}/undo")
+    assert client.get("/api/meals").json()["meals"] == []
+
+
 def test_meal_item_update_and_undo(client, agent):
     meal = client.post("/api/meals", json={"items": [fake_item(), fake_item(name="Mela", amount_g=150)]}).json()
     item_id = meal["items"][0]["id"]

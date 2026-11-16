@@ -42,7 +42,7 @@ def run_summary(r: Run) -> dict:
         "distance_m": r.distance_m, "duration_s": r.duration_s,
         "pace_s_per_km": pace(r.distance_m, r.duration_s),
         "avg_hr": r.avg_hr, "max_hr": r.max_hr, "calories": r.calories,
-        "elevation_gain_m": r.elevation_gain_m, "avg_cadence": r.avg_cadence,
+        "elevation_gain_m": r.elevation_gain_m, "avg_cadence": r.avg_cadence, "steps": r.steps,
         "has_route": r.has_route, "auto_detected": r.auto_detected,
     }
 

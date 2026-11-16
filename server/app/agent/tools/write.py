@@ -2,13 +2,15 @@
 
 Regole: un solo record per chiamata, niente operazioni in blocco, validazione Pydantic con limiti.
 """
-from datetime import datetime
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session
 
-from ... import activities, food
+from ... import activities, config, food
 from ...activities import ExerciseType, ManualActivityIn
 from ...food import service as meals
 from ...food.service import CatalogIn, MealIn, MealItemIn
@@ -96,6 +98,63 @@ def log_meal(session: Session, a: LogMealIn, frozen: dict):
     m = meals.create_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type, raw_text=a.text,
                                           source="assistant", items=frozen["items"]))
     return WriteResult(m, {"kind": "delete_meal", "id": m["id"]})
+
+
+# orario usato quando l'utente non lo dice
+MEAL_TIMES = {"colazione": time(8, 0), "pranzo": time(13, 0), "spuntino": time(16, 30), "cena": time(20, 0)}
+
+
+class DayMealIn(BaseModel):
+    meal_type: MealType
+    text: str = Field(min_length=3, max_length=1000, description="Cosa ha mangiato in quel pasto, con le quantità")
+    time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$",
+                             description="Ora locale HH:MM, solo se l'utente la dice")
+
+
+class LogDayMealsIn(BaseModel):
+    day: date | None = Field(None, description="Giorno locale YYYY-MM-DD. Default oggi")
+    meals: list[DayMealIn] = Field(min_length=1, max_length=8)
+
+
+def _day_meal_at(day: date | None, m: DayMealIn) -> datetime:
+    t = time.fromisoformat(m.time) if m.time else MEAL_TIMES[m.meal_type]
+    return datetime.combine(day or datetime.now(config.LOCAL_TZ).date(), t)
+
+
+def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
+    lock = threading.Lock()
+
+    def one(m: DayMealIn):
+        def tagged(icon, msg, level="info"):
+            with lock:
+                emit(icon, f"{m.meal_type}: {msg}", level)
+        return _analyze(m.text, tagged)
+
+    # un'analisi per pasto, in parallelo: con 4-5 pasti è molto più veloce
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        analyzed = list(pool.map(one, a.meals))
+    details, frozen, total = [], [], 0.0
+    for m, items in zip(a.meals, analyzed):
+        at = _day_meal_at(a.day, m)
+        kcal = sum((i["base_calories_100g"] or 0) * i["amount_g"] / 100 for i in items)
+        total += kcal
+        details.append(f"{m.meal_type.capitalize()} · {at:%H:%M} · {kcal:.0f} kcal")
+        details += [f"   {_item_line(i)}" for i in items]
+        frozen.append({"meal_type": m.meal_type, "eaten_at": at.isoformat(), "text": m.text, "items": items})
+    day = _day_meal_at(a.day, a.meals[0])
+    return Preview(title=f"Registra {len(a.meals)} pasti del {day:%d/%m/%Y} · {total:.0f} kcal",
+                   details=details, args={"meals": frozen})
+
+
+@tool("write", preview=_preview_log_day_meals)
+def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
+    """Registra in una volta sola tutti i pasti di una giornata descritti dall'utente (colazione, pranzo,
+    spuntino, cena...): un elemento di `meals` per pasto, con il suo tipo e la sua descrizione. Usalo al posto di
+    più log_meal quando l'utente racconta più pasti insieme. Un'unica anteprima da confermare."""
+    created = [meals.create_meal(session, MealIn(eaten_at=datetime.fromisoformat(m["eaten_at"]), meal_type=m["meal_type"],
+                                                 raw_text=m["text"], source="assistant", items=m["items"]))
+               for m in frozen["meals"]]
+    return WriteResult({"meals": created}, {"kind": "delete_meals", "ids": [m["id"] for m in created]})
 
 
 class AddToMealIn(BaseModel):
@@ -369,6 +428,7 @@ def _undo_delete_meal(session, u):
 
 UNDO = {
     "delete_meal": _undo_delete_meal,
+    "delete_meals": lambda s, u: [_undo_delete_meal(s, {"id": i}) for i in u["ids"]],
     "restore_meal": lambda s, u: meals.restore_meal(s, u["snapshot"]),
     "delete_catalog": lambda s, u: meals.delete_catalog_item(s, u["id"]),
     "restore_catalog": lambda s, u: meals.restore_catalog_item(s, u["snapshot"]),
