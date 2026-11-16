@@ -72,14 +72,34 @@ function pickExercise() {
       const $q = box.querySelector("[name=q]"), $list = box.querySelector(".ex-pick");
       let timer = null;
       const search = async () => {
-        const { exercises } = await (await fetch(`/api/gym/exercises?q=${encodeURIComponent($q.value)}&limit=40`)).json();
-        $list.innerHTML = exercises.map((e) => `<button class="ex-row" data-id="${esc(e.id)}">
+        const q = $q.value.trim();
+        const { exercises, muscles } = await (await fetch(`/api/gym/exercises?q=${encodeURIComponent(q)}&limit=40`)).json();
+        $list.innerHTML = (exercises.map((e) => `<button class="ex-row" data-id="${esc(e.id)}">
           ${e.images ? `<img src="${exImg(e.id)}" alt="" loading="lazy">` : `<span class="ex-noimg">🏋️</span>`}
           <span><b>${esc(e.name)}</b><small class="muted">${esc(e.muscles_it.join(", "))} · ${esc(e.equipment_it || "")}</small></span></button>`).join("")
-          || `<p class="muted">Nessun esercizio trovato.</p>`;
+          || `<p class="muted">Nessun esercizio trovato.</p>`)
+          + (q.length >= 2 ? `<button class="btn ex-create" data-create>＋ Crea «${esc(q)}»</button>` : "");
         $list.querySelectorAll("[data-id]").forEach((b) => b.addEventListener("click", () => {
           close(); resolve(exercises.find((e) => e.id === b.dataset.id));
         }));
+        $list.querySelector("[data-create]")?.addEventListener("click", () => {
+          // esercizio libero, non presente nella libreria: nome già scritto, muscolo facoltativo
+          $list.innerHTML = `<div class="ex-new">
+            <input class="field" name="new-name" maxlength="120" value="${esc(q)}" aria-label="Nome dell'esercizio">
+            <select class="field" name="new-muscle"><option value="">Muscolo principale (facoltativo)</option>${Object.entries(muscles || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+            <div class="actions"><button class="btn" data-back>Indietro</button><button class="btn primary" data-make>Crea e aggiungi</button></div></div>`;
+          $list.querySelector("[data-back]").onclick = search;
+          $list.querySelector("[data-make]").onclick = async (ev) => {
+            const name = $list.querySelector("[name=new-name]").value.trim(), m = $list.querySelector("[name=new-muscle]").value;
+            if (name.length < 2) return;
+            ev.currentTarget.disabled = true;
+            try {
+              const e = await postJson("/api/gym/exercises", { name, primary_muscles: m ? [m] : [] }).then((r) => r.json());
+              close(); resolve({ ...e, images: 0 });
+            } catch (err) { ev.currentTarget.disabled = false; alertBox("Esercizio non creato", err.message); }
+          };
+          $list.querySelector("[name=new-name]").focus();
+        });
       };
       $q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 200); });
       box.querySelector("[data-close]").onclick = () => { close(); resolve(null); };
@@ -143,7 +163,7 @@ function sessionListHtml(list) {
     <span class="act-icon">${s.status === "in_progress" ? "⏱" : "🏋️"}</span>
     <span class="act-main"><b>${esc(s.name)}</b> <span class="muted">${dateFmt.format(new Date(s.started_at))}</span>
       <span class="muted">${esc(s.exercises.map((e) => e.name).slice(0, 4).join(" · "))}${s.exercises.length > 4 ? "…" : ""}</span></span>
-    <span class="act-bits">${hm(s.duration_s)} · ${s.sets_done} serie${s.volume_kg ? ` · ${n0(s.volume_kg)} kg` : ""}</span></a>`).join("")}</div>`;
+    <span class="act-bits">${hm(s.duration_s)} · ${s.sets_done} serie${s.volume_kg ? ` · ${n0(s.volume_kg)} kg` : ""}${s.rpe ? ` · fatica ${n0(s.rpe)}/10` : ""}</span></a>`).join("")}</div>`;
 }
 
 // ----- blueprint -----
@@ -210,6 +230,7 @@ async function viewTemplateEditor(id) {
         ${b.exercises.map((e, ei) => `<div class="tpl-edit-ex">
           <div class="ex-head"><span class="drag-handle" data-drag="ex" title="Trascina per riordinare gli esercizi">⠿</span>${e.exercise_id && !e.exercise_id.startsWith("custom-") ? `<img src="${exImg(e.exercise_id)}" alt="" loading="lazy">` : ""}<b>${esc(e.name || e.exercise_id)}</b>
             <label class="mini">Recupero s <input class="field" type="number" min="0" data-b="${bi}" data-e="${ei}" data-k="rest_s" value="${e.rest_s ?? ""}"></label>
+            <button class="btn ghost small" data-swap-ex="${bi}:${ei}" title="Scegli un altro esercizio, tenendo le serie" aria-label="Cambia esercizio">✎</button>
             <button class="btn ghost small" data-del-ex="${bi}:${ei}" title="Togli esercizio">✕</button></div>
           <table class="items set-table"><thead><tr><th></th><th>Tipo</th><th>Rip.</th><th>Max</th><th>kg</th><th>Sec.</th><th></th></tr></thead><tbody data-sets="${bi}:${ei}">
           ${e.sets.map((s, si) => `<tr>
@@ -256,6 +277,13 @@ async function viewTemplateEditor(id) {
       makeSortable(el, { item: "tr", handle: '[data-drag="set"]', onEnd: (from, to) => mv(draft.blocks[b].exercises[e].sets, from, to) });
     });
     on("[data-add-ex]", (el) => addExercise(Number(el.dataset.addEx)));
+    on("[data-swap-ex]", async (el) => {
+      const [b, e] = el.dataset.swapEx.split(":").map(Number);
+      const ex = await pickExercise();
+      if (!ex) return;
+      Object.assign(draft.blocks[b].exercises[e], { exercise_id: ex.id, name: ex.name });
+      render();
+    });
     on("[data-del-ex]", (el) => { const [b, e] = el.dataset.delEx.split(":").map(Number); draft.blocks[b].exercises.splice(e, 1); render(); });
     on("[data-add-set]", (el) => { const [b, e] = el.dataset.addSet.split(":").map(Number); const sets = draft.blocks[b].exercises[e].sets; sets.push({ ...(sets.at(-1) || { type: "normal" }) }); render(); });
     on("[data-del-set]", (el) => { const [b, e, s] = el.dataset.delSet.split(":").map(Number); const sets = draft.blocks[b].exercises[e].sets; if (sets.length > 1) sets.splice(s, 1); render(); });
@@ -370,9 +398,9 @@ async function viewGymHistory() {
 function sessionDetailHtml(s) {
   return s.exercises.map((e) => `<div class="sess-ex">
     <div class="card-head"><b>${esc(e.name)}</b><span class="muted">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></div>
-    <table class="items"><thead><tr><th>#</th><th>Tipo</th><th>Obiettivo</th><th>Fatto</th><th class="hide-sm">FC</th></tr></thead><tbody>
-    ${e.sets.map((x, i) => `<tr class="set-${x.status}"><td>${i + 1}</td><td>${SET_TYPES[x.set_type] || x.set_type}</td><td>${esc(setTarget(x))}</td>
-      <td>${x.status === "done" ? esc(setDone(x)) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
+    <table class="items"><thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="hide-sm">FC</th></tr></thead><tbody>
+    ${e.sets.map((x, i) => `<tr class="set-${x.status}"><td>${i + 1}</td><td>${esc(setTarget(x))}</td>
+      <td>${x.status === "done" ? esc(setDone(x)) || "✓" : x.status === "skipped" ? "saltata" : "–"}${x.rest_taken_s != null ? `<br><small class="muted">recupero ${dur(x.rest_taken_s)}</small>` : ""}</td>
       <td class="hide-sm">${x.hr_avg ? `${n0(x.hr_avg)} / ${n0(x.hr_max)} bpm` : ""}</td></tr>`).join("")}</tbody></table></div>`).join("");
 }
 
@@ -497,6 +525,6 @@ registerDashCard("gym_last", {
     const { sessions } = await dget("/api/gym/sessions?limit=1");
     const s = sessions[0];
     if (!s) return dashEmpty("Nessun allenamento registrato");
-    return `<a href="#/gym/history/${s.id}">${dashValue(esc(s.name), "", `${dateFmt.format(new Date(s.started_at))} · ${s.sets_done} serie${s.volume_kg ? ` · ${n0(s.volume_kg)} kg` : ""}`)}</a>`;
+    return `<a href="#/gym/history/${s.id}">${dashValue(esc(s.name), "", `${dateFmt.format(new Date(s.started_at))} · ${s.sets_done} serie${s.volume_kg ? ` · ${n0(s.volume_kg)} kg` : ""}${s.rpe ? ` · fatica ${n0(s.rpe)}/10` : ""}`)}</a>`;
   },
 });

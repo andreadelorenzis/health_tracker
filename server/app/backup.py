@@ -63,13 +63,17 @@ def make_backup(tag: str = "", rotate_after: bool = True) -> dict:
             if not target.exists():
                 break
             now += timedelta(seconds=1)
-        src = sqlite3.connect(_db_path())
-        dst = sqlite3.connect(target)
         try:
-            src.backup(dst)
-        finally:
-            dst.close()
-            src.close()
+            src = sqlite3.connect(_db_path())
+            dst = sqlite3.connect(target)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+                src.close()
+        except Exception:
+            target.unlink(missing_ok=True)       # un backup fallito non deve restare come file vuoto (conterebbe come fatto)
+            raise
         if rotate_after:
             rotate()
         return info(target)

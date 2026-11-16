@@ -64,6 +64,7 @@ class SetDoc(BaseModel):
     target_distance_m: float | None = Field(None, ge=0, le=100_000)
     target_rpe: float | None = Field(None, ge=1, le=10)
     rest_s: int | None = Field(None, ge=0, le=3600)
+    rest_taken_s: int | None = Field(None, ge=0, le=24 * 3600, description="Recupero effettivo prima della serie, in secondi")
     reps: int | None = Field(None, ge=0, le=1000)
     weight_kg: float | None = Field(None, ge=0, le=1000)
     duration_s: int | None = Field(None, ge=0, le=24 * 3600)

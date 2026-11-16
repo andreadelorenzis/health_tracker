@@ -31,8 +31,10 @@ def get_engine():
             with Session(_engine) as s:
                 seed_catalog(s)
         from .gym.exercises import seed_exercises
+        from .gym.service import promote_linked_runs
         with Session(_engine) as s:
             seed_exercises(s)                    # aggiunge solo quelli che mancano
+            promote_linked_runs(s)
     return _engine
 
 

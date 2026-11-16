@@ -24,7 +24,7 @@ from .models import (BodyMeasurement, Exercise, ProgressMedia, SessionExercise, 
 from .schema import ExerciseDoc, SessionDoc, SetDoc, TemplateData, TemplateIn
 
 SET_FIELDS = ("round", "set_type", "status", "target_reps", "target_reps_max", "target_weight_kg",
-              "target_duration_s", "target_distance_m", "target_rpe", "rest_s", "reps", "weight_kg", "duration_s",
+              "target_duration_s", "target_distance_m", "target_rpe", "rest_s", "rest_taken_s", "reps", "weight_kg", "duration_s",
               "distance_m", "rpe", "hr_avg", "hr_max", "notes")
 
 
@@ -523,8 +523,11 @@ def _link_activity(session: Session, ws: WorkoutSession):
         best, _ = upsert_run(session, RunIn(external_id=f"gym:{ws.id}", source="gym", start_time=start, end_time=end,
                                             exercise_type="workout", title=ws.name,
                                             duration_s=(end - start).total_seconds()))
-    elif not best.title:
-        best.title = ws.name
+    else:
+        if not best.title:
+            best.title = ws.name
+        if best.exercise_type == "other":         # l'orologio l'ha registrata come attività generica
+            best.exercise_type = "workout"
         session.add(best)
     ws.run_id = best.id
     session.add(ws)
@@ -589,11 +592,25 @@ def relink_new_runs(session: Session, runs: list[Run]):
             ws.run_id = run.id
             if not run.title:
                 run.title = ws.name
+            if run.exercise_type == "other":
+                run.exercise_type = "workout"
             session.add_all([ws, run])
             session.delete(old)
             session.flush()
             _fill_heart_rate(session, ws)
             break
+
+
+def promote_linked_runs(session: Session) -> int:
+    """Attività generiche ("other") collegate a una sessione di palestra: diventano "workout".
+    Serve per quelle collegate prima di questa regola; all'avvio, idempotente."""
+    rows = session.exec(select(Run).join(WorkoutSession, WorkoutSession.run_id == Run.id)
+                        .where(Run.exercise_type == "other")).all()
+    for r in rows:
+        r.exercise_type = "workout"
+        session.add(r)
+    session.commit()
+    return len(rows)
 
 
 def session_for_run(session: Session, run_id: int) -> dict | None:

@@ -5,9 +5,19 @@
 // Si passa all'esercizio successivo solo con «Esercizio completato».
 // Le modifiche cambiano la sessione; il programma di partenza cambia solo con «Salva programma».
 
-const wo = { s: null, cur: null, open: new Set(), saving: Promise.resolve(), last: {}, lastDone: null };
+const wo = { s: null, cur: null, open: new Set(), saving: Promise.resolve(), last: {}, lastDone: null,
+  restAdj: 0, seq: 0, inflight: false, lastTry: 0 };
+// copia locale della sessione: {id, s, pending, at}. pending = modifiche che il server non ha ancora confermato
 const WO_BACKUP = "workoutBackup";
 const woCurKey = () => `woCur:${wo.s.id}`;
+const woRestKey = () => `woRest:${wo.s.id}`;
+
+function woReadBackup() {
+  try { return JSON.parse(localStorage.getItem(WO_BACKUP) || "null"); } catch (_) { return null; }
+}
+function woWriteBackup(pending) {
+  try { localStorage.setItem(WO_BACKUP, JSON.stringify({ id: wo.s.id, s: wo.s, pending, at: new Date().toISOString() })); } catch (_) {}
+}
 
 function woDoc() {
   const s = wo.s;
@@ -21,18 +31,23 @@ function woDoc() {
 
 // ogni modifica viene salvata subito, in ordine; una copia resta anche nel browser
 function woSave() {
-  const doc = woDoc(), id = wo.s.id;
-  try { localStorage.setItem(WO_BACKUP, JSON.stringify({ id, doc })); } catch (_) {}
+  const doc = woDoc(), id = wo.s.id, seq = ++wo.seq;
+  woWriteBackup(true);
   const sync = (t, err = false) => {
     const el = document.getElementById("wo-sync");
     if (el) { el.textContent = t; el.classList.toggle("err", err); }
   };
   sync("salvo…");
+  wo.inflight = true;
+  wo.lastTry = Date.now();
   wo.saving = wo.saving.catch(() => {}).then(() => sendJson("PUT", `/api/gym/sessions/${id}`, doc)).then((r) => r.json()).then((out) => {
+    wo.inflight = false;
+    if (seq === wo.seq && wo.s?.id === id) woWriteBackup(false);     // il server ha l'ultima versione
     sync("salvato");
     return out;
   }).catch((e) => {
-    sync(`non salvato: ${e.message}`, true);
+    wo.inflight = false;
+    sync("modifiche non ancora inviate · salvate nel telefono, riprovo", true);
     throw e;
   });
   woMeta();
@@ -112,18 +127,49 @@ function woPut(x, k, raw) {
 const woMove = (arr, from, to) => arr.splice(to, 0, arr.splice(from, 1)[0]);
 
 async function viewWorkout() {
-  const { session } = await api("/api/gym/sessions/active");
+  let session = null, offline = null;
+  try { ({ session } = await api("/api/gym/sessions/active")); } catch (e) { offline = e; }
+  // la copia nel telefono ha modifiche che il server non ha ricevuto (crash del browser, Wi-Fi assente): vale quella
+  const bk = woReadBackup();
+  const restore = bk && bk.pending && bk.s?.status === "in_progress" && (session ? session.id === bk.id : offline);
+  if (restore) session = { ...(session || {}), ...bk.s, last: session?.last ?? bk.s.last, template_blocks: session?.template_blocks ?? bk.s.template_blocks };
   if (!session) {
+    if (offline) throw offline;
     $view.innerHTML = `<a class="back" href="#/gym">← Palestra</a><div class="card empty">Nessun allenamento in corso. <a href="#/gym">Iniziane uno</a>.</div>`;
     return;
   }
   wo.s = session;
   wo.last = session.last || {};
   wo.open = new Set();
-  wo.lastDone = null;
+  woInitRest();
   woInitCur();
   woRender();
   woTick();
+  if (restore) {
+    toast("Ripristinate le modifiche rimaste nel telefono");
+    woSave().catch(() => {});
+  }
+}
+
+// ----- cronometro del recupero: dal completamento più recente; «−10 s» toglie tempo se si è dimenticato «Completa» -----
+function woInitRest() {
+  const done = wo.s.exercises.flatMap((e) => e.sets).filter((x) => x.status === "done" && x.completed_at).map((x) => x.completed_at);
+  wo.lastDone = done.length ? done.reduce((a, b) => (new Date(a) > new Date(b) ? a : b)) : null;
+  wo.restAdj = 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(woRestKey()) || "null");
+    if (saved && saved.since === wo.lastDone) wo.restAdj = saved.adj || 0;
+  } catch (_) {}
+}
+function woSaveRest() {
+  try { localStorage.setItem(woRestKey(), JSON.stringify({ since: wo.lastDone, adj: wo.restAdj })); } catch (_) {}
+}
+const woRestRaw = () => (wo.lastDone ? Math.max(0, Math.round((Date.now() - new Date(wo.lastDone)) / 1000)) : 0);
+const woRest = () => Math.max(0, woRestRaw() - wo.restAdj);
+const woRestShown = () => wo.lastDone != null && wo.cur != null;
+function woRestUpdate() {
+  const $t = document.getElementById("wo-rest-t");
+  if ($t) $t.textContent = dur(woRest());
 }
 
 function woRender() {
@@ -134,6 +180,10 @@ function woRender() {
   const elapsed = Math.round((Date.now() - new Date(s.started_at)) / 1000);
 
   $view.innerHTML = `<div class="wo">
+    <div class="wo-rest" id="wo-rest"${woRestShown() ? "" : " hidden"}>
+      <span>Recupero</span><b id="wo-rest-t">${dur(woRest())}</b>
+      <button class="btn small" id="wo-rest-minus" title="Togli 10 secondi al recupero" aria-label="Togli 10 secondi al recupero">−10 s</button>
+    </div>
     <div class="wo-hero">
       <div class="wo-hero-top"><a class="back" href="#/gym">← Palestra</a><span class="wo-sync" id="wo-sync">salvato</span></div>
       <h1>${esc(s.name)}</h1>
@@ -159,6 +209,9 @@ function woRender() {
   </div>`;
   woBind();
   woMeta();
+  // il cronometro del recupero resta subito sotto la barra in alto, che è anch'essa fissa
+  const bar = document.querySelector("body > header");
+  if (bar) document.documentElement.style.setProperty("--top-bar", `${bar.offsetHeight}px`);
 }
 
 function woBlockHtml(b, n) {
@@ -228,6 +281,7 @@ function woSetsHtml(i, mode) {
     ${editable ? `<button class="wo-add-set" data-add-set>＋ Aggiungi serie</button>
       <div class="wo-ex-actions">
         <a class="btn ghost small" href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" target="_blank">Come si esegue ↗</a>
+        <button class="btn ghost small" data-swap-ex title="Scegli un altro esercizio, tenendo le serie">✎ Cambia</button>
         <button class="btn ghost small" data-rm-ex>Rimuovi</button>
         <span class="spacer"></span>
         ${cur ? `<button class="btn primary" data-complete-ex>✓ ${e.block_kind !== "straight" ? "Blocco completato" : "Esercizio completato"}</button>` : ""}
@@ -272,7 +326,8 @@ function woBind() {
     within("[data-check]", (el) => {
       const x = e.sets[Number(el.dataset.check)];
       if (x.status === "done") {
-        x.status = "planned"; x.completed_at = null;
+        x.status = "planned"; x.completed_at = null; x.rest_taken_s = null;
+        woInitRest();
       } else {
         el.closest("[data-row]").querySelectorAll("input").forEach((inp) => woPut(x, inp.dataset.k, inp.value));
         woCompleteSet(e, x);
@@ -282,6 +337,12 @@ function woBind() {
     within("[data-del]", (el) => { e.sets.splice(Number(el.dataset.del), 1); woSave(); woRender(); });
     within("[data-add-set]", () => { woAddSet(e); woSave(); woRender(); });
     within("[data-complete-ex]", woCompleteExercise);
+    within("[data-swap-ex]", async () => {
+      const picked = await pickExercise();
+      if (!picked || picked.id === e.exercise_id) return;
+      Object.assign(e, { exercise_id: picked.id, name: picked.name, images: picked.images });
+      woSave(); woRender();
+    });
     within("[data-rm-ex]", async () => {
       if (!(await modal({ title: "Rimuovere l'esercizio?", html: `${esc(e.name)} esce dall'allenamento di oggi.`, ok: "Rimuovi" }))) return;
       woRemoveExercises([i]);
@@ -294,6 +355,11 @@ function woBind() {
     if (out) { woRender(); toast(`Programma «${out.name}» salvato`); }
   });
   document.getElementById("wo-finish").addEventListener("click", woFinish);
+  document.getElementById("wo-rest-minus").addEventListener("click", () => {
+    wo.restAdj = Math.min(wo.restAdj + 10, woRestRaw());
+    woSaveRest();
+    woRestUpdate();
+  });
 }
 
 // toglie degli esercizi e tiene come corrente lo stesso esercizio (o il primo ancora da fare dopo)
@@ -363,8 +429,11 @@ function woCompleteSet(e, x) {
   x.weight_kg = x.target_weight_kg ?? null;
   if (x.target_duration_s != null) x.duration_s = x.target_duration_s;
   x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
+  x.rest_taken_s = wo.lastDone ? woRest() : null;     // dal completamento precedente, meno i «−10 s»
   x.completed_at = now;
   wo.lastDone = now;
+  wo.restAdj = 0;
+  woSaveRest();
   // blocchi a giri: dopo una serie si passa all'esercizio successivo del blocco
   if (e.block_kind !== "straight") {
     const next = woQueue().find(([i, j]) => wo.s.exercises[i].block_index === e.block_index && wo.s.exercises[i].sets[j].status === "planned");
@@ -447,6 +516,9 @@ function woTick() {
     const clock = document.getElementById("wo-clock");
     if (!clock || !wo.s) { clearInterval(wo.timer); return; }
     clock.textContent = dur(Math.round((Date.now() - new Date(wo.s.started_at)) / 1000));
+    woRestUpdate();
+    // modifiche non arrivate al server: si riprova ogni 20 s
+    if (!wo.inflight && Date.now() - wo.lastTry > 20000 && woReadBackup()?.pending) woSave().catch(() => {});
   }, 1000);
 }
 
@@ -474,7 +546,7 @@ async function woFinish() {
         alertBox("Non salvato", e.message);
         return;
       }
-      try { localStorage.removeItem(WO_BACKUP); localStorage.removeItem(woCurKey()); } catch (_) {}
+      try { localStorage.removeItem(WO_BACKUP); localStorage.removeItem(woCurKey()); localStorage.removeItem(woRestKey()); } catch (_) {}
       if (modified) {
         const answer = s.template_id
           ? await modal({ title: "Salvare le modifiche nel programma?", ok: "Salva",

@@ -1644,6 +1644,10 @@ function mountAiDock() {
       </details>
     </section>`;
   document.body.appendChild($dock);
+  // durante l'allenamento il pulsante coprirebbe «Termina»: lì non c'è
+  const hideOnWorkout = () => document.body.classList.toggle("no-ai", location.hash.startsWith("#/gym/session"));
+  window.addEventListener("hashchange", hideOnWorkout);
+  hideOnWorkout();
   document.getElementById("ai-fab").addEventListener("click", () => openAiDock());
   document.getElementById("ai-close").addEventListener("click", () => closeAiDock());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.getElementById("ai-panel").hidden) closeAiDock(); });

@@ -78,6 +78,7 @@ class SessionSet(SQLModel, table=True):
     target_distance_m: float | None = None
     target_rpe: float | None = None
     rest_s: int | None = None
+    rest_taken_s: int | None = None          # recupero effettivo prima di questa serie (dal completamento precedente)
     reps: int | None = None
     weight_kg: float | None = None
     duration_s: int | None = None

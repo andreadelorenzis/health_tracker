@@ -160,3 +160,16 @@ def test_assistant_tools(client):
         t = TOOLS["training_load"]
         assert len(t.fn(s, t.validate({"days": 14}))["series"]) == 14
     assert insights.TYPE_RPE["walking"] < insights.TYPE_RPE["running"]
+
+
+def test_failed_backup_leaves_no_file(client, tmp_path, monkeypatch):
+    (tmp_path / "bk3").mkdir()
+    (tmp_path / "bk3" / "HEALTH_BACKUPS").write_text("")
+    monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk3"))
+    monkeypatch.setattr(backup, "_db_path", lambda: tmp_path / "manca" / "health.db")
+    try:
+        backup.make_backup("manuale")
+    except Exception:
+        pass
+    assert not list((tmp_path / "bk3").glob("*.db"))
+    assert not backup.has_daily_backup(datetime.now(config.LOCAL_TZ).strftime("%Y%m%d"))

@@ -133,6 +133,8 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
     # scalari: aggiornamento dalla stessa fonte => sovrascrive; merge => riempie solo i vuoti
     for f in SCALARS:
         v = getattr(r, f)
+        if f == "exercise_type" and v == "other" and status != "created" and run.exercise_type not in (None, "other"):
+            continue        # l'orologio dice solo "altro": resta il tipo più preciso (es. palestra collegata)
         if v is not None and (same_source_id or status == "created" or getattr(run, f) is None):
             setattr(run, f, v)
     if status != "merged":

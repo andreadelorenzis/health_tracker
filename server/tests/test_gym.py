@@ -226,3 +226,32 @@ def test_save_structure_from_active_session(client):
     new = client.post(f"/api/gym/sessions/{free['id']}/to-template", json={"name": "Gambe"}).json()
     assert new["name"] == "Gambe" and new["exercise_count"] == 1
     assert client.get("/api/gym/sessions/active").json()["session"]["template_id"] == new["id"]
+
+
+def test_generic_watch_activity_becomes_workout_and_stays_so(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=3)
+    watch = make_run("sh-other", start=start, km=0.001, pace_s=3_600_000, with_route=False)
+    watch.update(exercise_type="other", end_time=z(start + timedelta(minutes=50)), distance_m=None)
+    client.post("/api/ingest/runs", json={"runs": [watch]})
+    sid = str(uuid.uuid4())
+    t1, t2 = start + timedelta(minutes=10), start + timedelta(minutes=13)
+    doc = {"name": "Allenamento libero", "started_at": z(start), "ended_at": z(start + timedelta(minutes=49)),
+           "status": "completed", "rpe": 7, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
+               {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100, "completed_at": z(t1)},
+               {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100, "completed_at": z(t2),
+                "rest_taken_s": 150}]}]}
+    out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
+    assert [s["rest_taken_s"] for s in out["exercises"][0]["sets"]] == [None, 150]       # recupero salvato
+    act = client.get(f"/api/runs/{out['run_id']}").json()
+    assert act["exercise_type"] == "workout" and act["gym_session"]["id"] == sid
+    # l'orologio risincronizza la stessa attività come "altro": resta palestra
+    client.post("/api/ingest/runs", json={"runs": [watch]})
+    assert client.get(f"/api/runs/{out['run_id']}").json()["exercise_type"] == "workout"
+    assert client.get("/api/gym/sessions?limit=1").json()["sessions"][0]["rpe"] == 7
+
+
+def test_bulgarian_split_squat_is_findable(client):
+    found = client.get("/api/gym/exercises?q=bulgaro").json()["exercises"]
+    names = {e["id"]: e["name"] for e in found}
+    assert names.get("Split_Squat_with_Dumbbells") == "Affondo bulgaro con manubri"
+    assert "Smith_Single-Leg_Split_Squat" in names

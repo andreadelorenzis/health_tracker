@@ -39,6 +39,15 @@ CATEGORY_IT = {
 }
 
 
+# id -> (vecchio nome italiano, nuovo nome, alias per la ricerca)
+RENAMED = {
+    "Split_Squat_with_Dumbbells": ("Split squat con manubri", "Affondo bulgaro con manubri",
+                                   "bulgaro, bulgarian split squat, split squat, affondi bulgari"),
+    "Smith_Single-Leg_Split_Squat": ("Affondo bulgaro al multipower", "Affondo bulgaro al multipower",
+                                     "bulgaro, bulgarian split squat, smith machine, affondi bulgari"),
+}
+
+
 def seed_exercises(session: Session) -> int:
     """Aggiunge gli esercizi del dataset che mancano e i nomi italiani nuovi (non tocca le modifiche fatte a mano)."""
     data = json.loads((DATA / "exercises.json").read_text(encoding="utf-8"))
@@ -48,6 +57,14 @@ def seed_exercises(session: Session) -> int:
     for e in session.exec(select(Exercise).where(Exercise.name_it == "", Exercise.id.in_(list(names_it)))).all():
         e.name_it = names_it[e.id]
         session.add(e)
+    # nomi corretti: si cambiano solo se sono ancora quelli vecchi (non modificati a mano); alias solo se vuoti
+    for ex_id, (old, new, aliases) in RENAMED.items():
+        if (e := session.get(Exercise, ex_id)) is not None:
+            if e.name_it in ("", old):
+                e.name_it = new
+            if not e.aliases:
+                e.aliases = aliases
+            session.add(e)
     added = 0
     for e in data:
         if e["id"] in have:
