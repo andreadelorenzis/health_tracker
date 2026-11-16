@@ -29,7 +29,11 @@ def get_client():
     with _client_lock:
         if _client is None:
             from google import genai
-            _client = genai.Client(api_key=config.GEMINI_API_KEY)
+            from google.genai import types
+            # piano gratuito: 15 richieste al minuto; con più pasti insieme si sfora, quindi si riprova con attesa
+            retry = types.HttpRetryOptions(attempts=6, initial_delay=4, max_delay=30, exp_base=2,
+                                           http_status_codes=[429, 500, 502, 503, 504])
+            _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(retry_options=retry))
         return _client
 
 

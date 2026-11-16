@@ -29,6 +29,8 @@ def require_food():
 
 class AnalyzeIn(BaseModel):
     query: str
+    # true = il testo può contenere più pasti: il risultato è {"meals": [{meal_type, eaten_at, text, foods}]}
+    split: bool = False
 
 
 def _check_query(q: str):
@@ -52,8 +54,13 @@ def analyze(payload: AnalyzeIn):
 
     def worker():
         try:
-            foods = analyze_meal(payload.query.strip(), emit)
-            events.put({"type": "result", "foods": foods, "t": round(time.monotonic() - t0, 2)})
+            if payload.split:
+                from .day import plan_meals
+                meals = plan_meals(payload.query.strip(), emit)
+                events.put({"type": "result", "meals": meals, "t": round(time.monotonic() - t0, 2)})
+            else:
+                foods = analyze_meal(payload.query.strip(), emit)
+                events.put({"type": "result", "foods": foods, "t": round(time.monotonic() - t0, 2)})
         except Exception as e:
             print(f"[food] ❌ {e}", flush=True)
             events.put({"type": "error", "detail": str(e), "t": round(time.monotonic() - t0, 2)})

@@ -571,3 +571,8 @@ tr[data-sleep], tr[data-ds] { cursor: pointer; }
 .ct-hint.warn { color: var(--z3); }
 #ct-input.ok { border-color: var(--z2); }
 tr.fresh td { background: color-mix(in srgb, var(--z2) 14%, transparent); transition: background 2s; }
+
+/* pasti: anteprima divisa per pasto */
+.draft-meal + .draft-meal { margin-top: 14px; }
+.draft-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.draft-note { font-size: 0.82rem; margin: 10px 0 0; }

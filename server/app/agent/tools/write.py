@@ -2,16 +2,15 @@
 
 Regole: un solo record per chiamata, niente operazioni in blocco, validazione Pydantic con limiti.
 """
-import threading
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import Session
 
-from ... import activities, config, food
+from ... import activities, food
 from ...activities import ExerciseType, ManualActivityIn
+from ...food import day as meal_day
 from ...food import service as meals
 from ...food.service import CatalogIn, MealIn, MealItemIn
 from ...models import Meal
@@ -100,10 +99,6 @@ def log_meal(session: Session, a: LogMealIn, frozen: dict):
     return WriteResult(m, {"kind": "delete_meal", "id": m["id"]})
 
 
-# orario usato quando l'utente non lo dice
-MEAL_TIMES = {"colazione": time(8, 0), "pranzo": time(13, 0), "spuntino": time(16, 30), "cena": time(20, 0)}
-
-
 class DayMealIn(BaseModel):
     meal_type: MealType
     text: str = Field(min_length=3, max_length=1000, description="Cosa ha mangiato in quel pasto, con le quantità")
@@ -117,22 +112,20 @@ class LogDayMealsIn(BaseModel):
 
 
 def _day_meal_at(day: date | None, m: DayMealIn) -> datetime:
-    t = time.fromisoformat(m.time) if m.time else MEAL_TIMES[m.meal_type]
-    return datetime.combine(day or datetime.now(config.LOCAL_TZ).date(), t)
+    return meal_day.meal_datetime(m.meal_type, day, m.time)
 
 
 def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
-    lock = threading.Lock()
-
-    def one(m: DayMealIn):
-        def tagged(icon, msg, level="info"):
-            with lock:
-                emit(icon, f"{m.meal_type}: {msg}", level)
-        return _analyze(m.text, tagged)
-
-    # un'analisi per pasto, in parallelo: con 4-5 pasti è molto più veloce
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        analyzed = list(pool.map(one, a.meals))
+    if not food.enabled():
+        raise ToolError("Il motore dei pasti non è configurato (GEMINI_API_KEY e TIDB_* nel .env)")
+    try:   # un'analisi per pasto, in parallelo
+        found = meal_day.analyze_parts([m.text for m in a.meals], lambda icon, msg, level="info": emit(icon, msg, level),
+                                       [m.meal_type for m in a.meals])
+    except Exception as e:
+        raise ToolError(f"Analisi dei pasti non riuscita: {e}") from e
+    if not all(found):
+        raise ToolError("Nessun alimento riconosciuto in uno dei pasti")
+    analyzed = [[MealItemIn.model_validate(f).model_dump() for f in items] for items in found]
     details, frozen, total = [], [], 0.0
     for m, items in zip(a.meals, analyzed):
         at = _day_meal_at(a.day, m)

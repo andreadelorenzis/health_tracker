@@ -909,10 +909,6 @@ const n1 = (v) => (v == null ? "–" : (Math.round(v * 10) / 10).toLocaleString(
 const qty = (amount, unit) => `${n1(amount)} ${unit}`;
 const dayFmt = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long" });
 
-function guessMealType(d = new Date()) {
-  const h = d.getHours() + d.getMinutes() / 60;
-  return h < 10.5 ? "colazione" : h < 15 ? "pranzo" : h < 18.5 ? "spuntino" : "cena";
-}
 function localInputValue(d = new Date()) {
   const p = (x) => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -933,50 +929,72 @@ function draftItem(f) {
 }
 const itemValue = (it, m) => (it[`base_${m}_100g`] * it.amount_g) / 100;
 
+const dayLabel = (d) => {
+  const t = new Date(), y = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1);
+  return d.toDateString() === t.toDateString() ? "oggi" : d.toDateString() === y.toDateString() ? "ieri" : dateFmt.format(d);
+};
+
 function renderPreview() {
   const $p = document.getElementById("preview");
   if (!$p) return;
   if (!foodDraft) { $p.innerHTML = ""; return; }
-  const items = foodDraft.items;
-  if (!items.length) {
+  const meals = foodDraft.meals.filter((m) => m.items.length);
+  if (!meals.length) {
     $p.innerHTML = `<p class="muted">Nessun alimento riconosciuto.</p>
       <div class="actions"><button class="btn" id="cancel-meal">Chiudi</button></div>`;
     document.getElementById("cancel-meal").onclick = () => { foodDraft = null; renderPreview(); };
     return;
   }
-  const tot = Object.fromEntries(MACROS.map((m) => [m, items.reduce((a, it) => a + itemValue(it, m), 0)]));
-  $p.innerHTML = `
-    <div class="table-wrap" style="margin:0"><table class="items">
+  const totals = (items) => Object.fromEntries(MACROS.map((m) => [m, items.reduce((a, it) => a + itemValue(it, m), 0)]));
+  const table = (meal, mi) => {
+    const tot = totals(meal.items), at = new Date(meal.eaten_at);
+    return `<div class="draft-meal">
+      <div class="draft-head">
+        <span><span class="tag">${esc(meal.meal_type)}</span> <b>${esc(dayLabel(at))}, ${timeFmt.format(at)}</b>
+          <span class="muted">· ${n0(tot.calories)} kcal</span></span>
+        ${foodDraft.meals.length > 1 ? `<button class="btn ghost small" data-del-meal="${mi}" title="Togli questo pasto">✕</button>` : ""}
+      </div>
+      <div class="table-wrap" style="margin:0"><table class="items">
       <thead><tr><th>Alimento</th><th>Quantità</th><th>kcal</th><th>P</th><th>C</th><th>G</th><th class="hide-sm">Fibre</th><th></th></tr></thead>
-      <tbody>${items.map((it, i) => `
+      <tbody>${meal.items.map((it, i) => `
         <tr>
           <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""}
             ${it.kind === "supplement" ? '<span class="tag">integratore</span>' : ""}
             ${it.source === "catalog" ? '<span class="tag">catalogo</span>' : ""}
             ${it.estimated_amount ? `<span class="tag" title="${n0(it.amount_g)} g stimati">stimato</span>` : ""}</td>
-          <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-i="${i}"> ${esc(it.unit)}</td>
+          <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-m="${mi}" data-i="${i}"> ${esc(it.unit)}</td>
           <td>${n0(itemValue(it, "calories"))}</td><td>${n1(itemValue(it, "protein"))}</td>
           <td>${n1(itemValue(it, "carbs"))}</td><td>${n1(itemValue(it, "fat"))}</td>
           <td class="hide-sm">${n1(itemValue(it, "fiber"))}</td>
-          <td><button class="btn ghost small" data-del="${i}" title="Togli">✕</button></td>
+          <td><button class="btn ghost small" data-del="${i}" data-m="${mi}" title="Togli">✕</button></td>
         </tr>`).join("")}</tbody>
       <tfoot><tr><td>Totale</td><td></td><td>${n0(tot.calories)}</td><td>${n1(tot.protein)}</td>
         <td>${n1(tot.carbs)}</td><td>${n1(tot.fat)}</td><td class="hide-sm">${n1(tot.fiber)}</td><td></td></tr></tfoot>
-    </table></div>
+      </table></div></div>`;
+  };
+  const n = meals.length;
+  $p.innerHTML = `${foodDraft.meals.map(table).join("")}
+    <p class="muted draft-note">Tipo, giorno e ora li ha dedotti dal testo: si possono correggere dopo con <b>Modifica</b> nello storico.</p>
     <div class="actions">
       <button class="btn" id="cancel-meal">Annulla</button>
-      <button class="btn primary" id="save-meal">Salva pasto</button>
+      <button class="btn primary" id="save-meal">${n > 1 ? `Salva ${n} pasti` : "Salva pasto"}</button>
     </div>`;
 
   $p.querySelectorAll("input[data-i]").forEach((inp) => inp.addEventListener("change", () => {
-    const it = items[inp.dataset.i];
+    const it = foodDraft.meals[inp.dataset.m].items[inp.dataset.i];
     it.amount = Math.max(0, Number(inp.value) || 0);
     it.amount_g = it.unit === "g" ? it.amount : it.unit === "mg" ? it.amount / 1000 : it.amount * it.g_per_unit;
     if (it.unit === "g") it.estimated_amount = false;
     renderPreview();
   }));
   $p.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
-    items.splice(Number(b.dataset.del), 1);
+    const meal = foodDraft.meals[b.dataset.m];
+    meal.items.splice(Number(b.dataset.del), 1);
+    if (!meal.items.length && foodDraft.meals.length > 1) foodDraft.meals.splice(Number(b.dataset.m), 1);
+    renderPreview();
+  }));
+  $p.querySelectorAll("[data-del-meal]").forEach((b) => b.addEventListener("click", () => {
+    foodDraft.meals.splice(Number(b.dataset.delMeal), 1);
     renderPreview();
   }));
   document.getElementById("cancel-meal").onclick = () => { foodDraft = null; renderPreview(); };
@@ -986,19 +1004,24 @@ function renderPreview() {
 async function saveMeal() {
   const btn = document.getElementById("save-meal");
   btn.disabled = true;
+  const todo = foodDraft.meals.filter((m) => m.items.length);
+  const done = [];
   try {
-    await postJson("/api/meals", {
-      eaten_at: document.getElementById("meal-time").value || null,
-      meal_type: document.getElementById("meal-type").value || null,
-      raw_text: foodDraft.text,
-      items: foodDraft.items.map(({ g_per_unit, ...it }) => it),
-    });
+    for (const m of todo) {
+      await postJson("/api/meals", {
+        eaten_at: m.eaten_at, meal_type: m.meal_type, raw_text: m.text,
+        items: m.items.map(({ g_per_unit, ...it }) => it),
+      });
+      done.push(m);
+    }
     foodDraft = null;
     document.getElementById("meal-text").value = "";
     await route();
+    if (done.length > 1) toast(`✓ ${done.length} pasti salvati`);
   } catch (e) {
-    btn.disabled = false;
-    alertBox("Salvataggio non riuscito", e.message);
+    foodDraft.meals = foodDraft.meals.filter((m) => !done.includes(m));   // non risalvare quelli già fatti
+    renderPreview();
+    alertBox("Salvataggio non riuscito", `${done.length ? `${done.length} pasti salvati, gli altri no: ` : ""}${e.message}`);
   }
 }
 
@@ -1023,13 +1046,15 @@ async function analyzeMeal() {
   $steps.classList.add("running");
   addStep($steps, { icon: "⏳", text: "Invio al server…" });
   try {
-    const r = await postJson("/api/food/analyze", { query: text });
+    const r = await postJson("/api/food/analyze", { query: text, split: true });
     await readNdjson(r, (ev) => {
       if (ev.type === "step") addStep($steps, ev);
       else if (ev.type === "error") addStep($steps, { icon: "❌", text: ev.detail, level: "error", t: ev.t });
       else if (ev.type === "result") {
-        addStep($steps, { icon: "✅", text: `Fatto: ${ev.foods.length} voci da controllare qui sotto`, level: "ok", t: ev.t });
-        foodDraft = { text, items: ev.foods.map(draftItem) };
+        const meals = ev.meals.map((m) => ({ meal_type: m.meal_type, eaten_at: m.eaten_at, text: m.text, items: m.foods.map(draftItem) }));
+        const nItems = meals.reduce((a, m) => a + m.items.length, 0);
+        addStep($steps, { icon: "✅", text: `Fatto: ${meals.length > 1 ? `${meals.length} pasti, ` : ""}${nItems} voci da controllare qui sotto`, level: "ok", t: ev.t });
+        foodDraft = { text, meals };
         renderPreview();
       }
     });
@@ -1309,16 +1334,14 @@ async function viewFood() {
 
   $view.innerHTML = `
     <h1>Pasti</h1>
-    <p class="sub">Scrivi o detta cosa hai mangiato: l'AI cerca gli alimenti e calcola i valori, tu controlli e salvi.</p>
+    <p class="sub">Scrivi o detta cosa hai mangiato, anche più pasti insieme: l'AI li divide, deduce tipo, giorno e ora («ieri sera», «alle 13»), cerca gli alimenti e calcola i valori. Tu controlli e salvi.</p>
     ${cfg.food_enabled ? "" : `<div class="card notice">Analisi AI non configurata: imposta <code>GEMINI_API_KEY</code> e
       <code>TIDB_HOST</code>/<code>TIDB_USER</code>/<code>TIDB_PASSWORD</code> nel file <code>.env</code> e riavvia il container.</div>`}
     <div class="card">
-      <textarea id="meal-text" class="field" rows="3" placeholder="Es. 80 g di pasta al pomodoro, una mela e 6 g di creatina"></textarea>
+      <textarea id="meal-text" class="field" rows="3" placeholder="Es. a colazione yogurt greco e una banana, a pranzo 80 g di pasta al pomodoro, a cena salmone e insalata"></textarea>
       <div class="food-controls">
         <button class="btn" id="mic" title="Detta il pasto">🎤</button>
         <input type="file" id="audio-file" accept="audio/*" capture hidden>
-        <input class="field" type="datetime-local" id="meal-time" value="${localInputValue()}">
-        <select class="field" id="meal-type">${MEAL_TYPES.map((t) => `<option value="${t}"${t === guessMealType() ? " selected" : ""}>${t}</option>`).join("")}</select>
         <span class="spacer"></span>
         <button class="btn primary" id="analyze"${cfg.food_enabled ? "" : " disabled"}>Analizza</button>
       </div>

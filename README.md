@@ -154,15 +154,16 @@ L'assistente legge sonno e metriche con tool dedicati (`sleep_summary`, `metric_
 
 ## Pasti
 
-La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a partire da una frase scritta o dettata, per esempio "80 g di pasta al pomodoro, una mela e 6 g di creatina".
+La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a partire da un testo scritto o dettato. Può essere un pasto solo ("80 g di pasta al pomodoro, una mela e 6 g di creatina") o più pasti insieme ("ieri sera pizza, oggi a colazione caffè e fette biscottate, a pranzo alle 13:30 riso e pollo"). Non ci sono selettori di data, ora o tipo di pasto: li deduce l'AI dal testo.
 
-1. Gemini (`FOOD_LLM_MODEL`) divide la frase nei singoli alimenti e li cerca, uno alla volta:
+1. Una prima chiamata a Gemini divide il testo nei singoli pasti, ciascuno con tipo, giorno («ieri», «lunedì»...) ed eventuale ora. Senza ora vale l'orario tipico (08:00, 13:00, 16:30, 20:00), oppure adesso se è il pasto di quest'ora di oggi. Se il testo non nomina nessun pasto, è un pasto solo, del tipo che corrisponde all'ora attuale.
+2. Per ogni pasto, due alla volta, Gemini (`FOOD_LLM_MODEL`) divide il testo nei singoli alimenti e li cerca, uno alla volta:
    - prima nel **catalogo personale**, che sta nel SQLite locale;
    - poi nel catalogo alimenti su **TiDB**: OpenFoodFacts + FDC, 5 shard, ricerca vettoriale (`all-MiniLM-L6-v2` via fastembed) e full-text.
-2. Sotto la casella compaiono in tempo reale i passi del motore: ricerche, risultati, errori degli shard. Gli stessi passi finiscono anche nei log del container (`docker compose logs -f`).
-3. Controlli l'anteprima (puoi correggere le quantità o togliere voci) e premi **Salva**. Il server ricalcola i valori dai dati per 100 g del DB.
+3. Sotto la casella compaiono in tempo reale i passi del motore: ricerche, risultati, errori degli shard. Gli stessi passi finiscono anche nei log del container (`docker compose logs -f`).
+4. Controlli l'anteprima, divisa per pasto (puoi correggere le quantità, togliere voci o un pasto intero), e premi **Salva**. Tipo, giorno e ora si correggono dopo con la matita ✏️ dello storico. Il server ricalcola i valori dai dati per 100 g del DB.
 
-Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD`. Senza queste variabili la sezione mostra lo storico, ma non analizza nuovi pasti.
+Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD`. Senza queste variabili la sezione mostra lo storico, ma non analizza nuovi pasti. Con la chiave gratuita di Gemini (15 richieste al minuto) più pasti insieme possono superare il limite: il client riprova da solo dopo qualche secondo, quindi l'analisi è solo più lenta.
 
 - **Obiettivi**: calorie, proteine (in grammi o in g per kg di peso, calcolati sull'ultimo peso registrato), carboidrati, grassi e fibre. In Pasti e nella dashboard ci sono le barre di avanzamento di oggi; un avviso segnala i giorni di palestra con meno dell'80% delle proteine. L'assistente li legge e li può impostare (con conferma).
 - **Modifica**: nello storico ogni pasto ha la matita ✏️ per cambiare data, ora, tipo e quantità, togliere voci o aggiungerne altre con una frase.

@@ -1,4 +1,5 @@
 import json
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -45,6 +46,53 @@ def test_analyze_error_event(client, food_on, monkeypatch):
     monkeypatch.setattr(llm, "analyze_meal", boom)
     events = [json.loads(line) for line in client.post("/api/food/analyze", json={"query": "pasta"}).text.splitlines()]
     assert events[-1] == {**events[-1], "type": "error", "detail": "modello in crisi"}
+
+
+def test_analyze_split_divides_meals_and_fills_times(client, food_on, monkeypatch):
+    from app.food import day
+    now = day.now_local()
+    yesterday = (now - timedelta(days=1)).date().isoformat()
+    monkeypatch.setattr(day, "_ask_split", lambda text, now: [
+        {"meal_type": "colazione", "day": yesterday, "time": "", "text": "yogurt"},
+        {"meal_type": "merenda?", "day": "1999-01-01", "time": "17:15", "text": "una mela"},
+        {"meal_type": "cena", "day": yesterday, "time": "21:00", "text": "pizza"},
+    ])
+    seen = []
+
+    def fake_analyze(text, emit):
+        seen.append(text)
+        emit("🔎", f"Cerco «{text}»")
+        return [fake_item(name=text)]
+    monkeypatch.setattr(llm, "analyze_meal", fake_analyze)
+
+    events = [json.loads(line) for line in client.post("/api/food/analyze", json={"query": "ieri yogurt, mela, pizza", "split": True}).text.splitlines()]
+    meals = events[-1]["meals"]
+    assert events[-1]["type"] == "result" and sorted(seen) == ["pizza", "una mela", "yogurt"]
+    assert [m["meal_type"] for m in meals] == ["colazione", "spuntino", "cena"]       # tipo sconosciuto: dall'ora
+    assert meals[0]["eaten_at"] == f"{yesterday}T08:00" and meals[2]["eaten_at"] == f"{yesterday}T21:00"
+    assert meals[1]["eaten_at"] == f"{now.date().isoformat()}T17:15"                     # data assurda: oggi
+    assert meals[2]["foods"][0]["name"] == "pizza"
+    assert any(e.get("text", "").startswith("cena: Cerco") for e in events)
+
+
+def test_split_falls_back_to_one_meal_now(monkeypatch):
+    from app.food import day
+    def boom(text, now):
+        raise RuntimeError("rete giù")
+    monkeypatch.setattr(day, "_ask_split", boom)
+    now = datetime(2026, 11, 16, 13, 20)
+    out = day.split_meals("pasta e mela", lambda *a: None, now)
+    assert out == [{"meal_type": "pranzo", "eaten_at": now, "text": "pasta e mela"}]
+
+
+def test_meal_datetime_rules():
+    from app.food import day
+    now = datetime(2026, 11, 16, 13, 20)
+    assert day.meal_datetime("pranzo", None, None, now) == now                         # il pasto di quest'ora: adesso
+    assert day.meal_datetime("colazione", None, None, now) == datetime(2026, 11, 16, 8, 0)
+    assert day.meal_datetime("cena", date(2026, 11, 15), None, now) == datetime(2026, 11, 15, 20, 0)
+    assert day.meal_datetime("cena", None, "21:30", now) == datetime(2026, 11, 16, 21, 30)
+    assert day.meal_datetime("colazione", None, None, datetime(2026, 11, 16, 3, 4)) == datetime(2026, 11, 16, 8, 0)  # di notte
 
 
 def test_food_requires_token_and_config(client, monkeypatch):
