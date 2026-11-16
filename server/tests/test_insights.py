@@ -134,15 +134,21 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
     assert (folder / "health-20261113-030000.db").exists()
 
 
-def test_maybe_backup_once_a_day_after_3am(client, tmp_path, monkeypatch):
+def test_maybe_backup_once_a_day_from_midnight(client, tmp_path, monkeypatch):
     (tmp_path / "bk2").mkdir()
     (tmp_path / "bk2" / "HEALTH_BACKUPS").write_text("")
     monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk2"))
-    tz = config.LOCAL_TZ
-    assert backup.maybe_backup(datetime(2026, 11, 13, 2, 0, tzinfo=tz)) is None
-    real_now = datetime.now(tz).replace(hour=4)
-    assert backup.maybe_backup(real_now) is not None
-    assert backup.maybe_backup(real_now) is None                                   # già fatto oggi
+    now = datetime.now(config.LOCAL_TZ)
+    backup.make_backup(backup.SAFETY, rotate_after=False)                           # questo non conta
+    made = backup.maybe_backup(now.replace(hour=0, minute=0))
+    assert made is not None and backup.NAME.match(made["name"]).group(3) is None
+    assert backup.maybe_backup(now) is None                                         # già fatto oggi
+    assert not backup.has_daily_backup((now - timedelta(days=1)).strftime("%Y%m%d"))
+
+    # un manuale dopo l'automatico: la rotazione tiene il manuale e il giorno resta coperto (niente doppioni)
+    manual = backup.make_backup("manuale")
+    assert backup.maybe_backup(now) is None
+    assert [b["name"] for b in backup.list_backups() if backup.NAME.match(b["name"]).group(3) != backup.SAFETY] == [manual["name"]]
 
 
 def test_assistant_tools(client):

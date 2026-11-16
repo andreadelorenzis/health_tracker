@@ -1,7 +1,8 @@
 """Backup automatico del database SQLite.
 
-Ogni notte (dopo le 03:00, o al primo avvio utile se il server era spento) una copia consistente con la
-backup API di SQLite in data/backups/. Si tengono gli ultimi 7 giornalieri e uno per settimana per 4 settimane.
+Ogni giorno a mezzanotte (o appena il server si riaccende, se a mezzanotte era spento) una copia consistente
+con la backup API di SQLite in data/backups/. Se quel giorno c'è già un backup manuale, vale quello (la rotazione
+tiene comunque un solo backup al giorno); il "prima del ripristino" invece non conta. Si tengono gli ultimi 7 giornalieri e uno per settimana per 4 settimane.
 Il ripristino fa prima un backup dello stato attuale, poi copia il backup scelto nel database.
 """
 import json
@@ -104,7 +105,10 @@ def rotate(keep_daily: int = 7, keep_weekly: int = 4):
     """Tiene l'ultimo backup di ognuno degli ultimi 7 giorni, l'ultimo di ognuna delle 4 settimane precedenti
     e solo l'ultimo "prima del ripristino" (lo stato prima dell'ultimo ripristino: conto a parte, così un
     backup della stessa giornata non lo cancella). I backup manuali contano come quelli giornalieri."""
-    every = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), reverse=True)
+    def newest_first(p: Path):
+        m = NAME.match(p.name)
+        return (m.group(1), m.group(2), bool(m.group(3)))   # stesso secondo: vince quello con etichetta (manuale)
+    every = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), key=newest_first, reverse=True)
     safety = [p for p in every if NAME.match(p.name).group(3) == SAFETY]
     for p in safety[1:]:
         _remove(p)
@@ -151,13 +155,19 @@ def restore(name: str) -> dict:
     return {"restored": name, "safety_backup": safety["name"]}
 
 
+def has_daily_backup(day: str) -> bool:
+    """C'è già il backup del giorno `day` (YYYYMMDD), automatico o manuale? Il "prima del ripristino" non conta."""
+    for p in backup_dir().glob(f"health-{day}-*.db"):
+        m = NAME.match(p.name)
+        if m and m.group(3) != SAFETY:
+            return True
+    return False
+
+
 def maybe_backup(now: datetime | None = None) -> dict | None:
-    """Un backup al giorno, dopo le 03:00 (o al primo avvio utile)."""
+    """Il backup del giorno, se manca: dalla mezzanotte in poi, al primo controllo utile."""
     now = now or datetime.now(config.LOCAL_TZ)
-    if now.hour < 3:
-        return None
-    today = now.strftime("%Y%m%d")
-    if any(b["name"].startswith(f"health-{today}") for b in list_backups()):
+    if has_daily_backup(now.strftime("%Y%m%d")):
         return None
     return make_backup()
 
@@ -172,14 +182,18 @@ def start_scheduler():
     _started = True
 
     def worker():
-        time.sleep(120)
+        time.sleep(30)                         # lascia finire l'avvio
         while True:
+            # controllo ogni minuto: il backup parte entro un minuto dalla mezzanotte, e anche dopo uno
+            # standby del PC (un unico sleep fino a mezzanotte salterebbe il giorno se l'orologio va avanti)
+            wait = 60
             try:
                 if b := maybe_backup():
                     print(f"[backup] creato {b['name']}", flush=True)
             except Exception as e:
-                print(f"[backup] non riuscito: {e}", flush=True)
-            time.sleep(3600)
+                print(f"[backup] non riuscito, riprovo tra 10 minuti: {e}", flush=True)
+                wait = 600
+            time.sleep(wait)
 
     threading.Thread(target=worker, daemon=True, name="backup").start()
 

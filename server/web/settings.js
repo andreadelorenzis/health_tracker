@@ -27,7 +27,7 @@ async function mountBackups($el, fresh = "") {
   };
   const when = (b) => (b.created ? `${dateFmt.format(new Date(b.created))} ${timeFmt.format(new Date(b.created))}` : b.name);
   $el.innerHTML = `<div class="card-head"><h2>Backup del database</h2><button class="btn small" data-now>Backup adesso</button></div>
-    <p class="muted" style="margin-top:0">Ogni notte una copia in <code>${esc(list.dir)}</code>: si tengono un backup al giorno per 7 giorni, uno a settimana per 4 settimane e l'ultimo «prima del ripristino».</p>
+    <p class="muted" style="margin-top:0">Ogni giorno a mezzanotte (o appena il server si riaccende, se era spento) una copia in <code>${esc(list.dir)}</code>: si tengono un backup al giorno per 7 giorni, uno a settimana per 4 settimane e l'ultimo «prima del ripristino».</p>
     ${list.warning ? `<p class="err">⚠️ ${esc(list.warning)}</p>` : ""}
     ${list.backups.length ? `<table class="items"><tbody>${list.backups.map((b) => `<tr${b.name === fresh ? ' class="fresh"' : ""}><td>${esc(when(b))}</td>
       <td class="muted">${label(b)}</td><td>${size(b.size)}</td>
