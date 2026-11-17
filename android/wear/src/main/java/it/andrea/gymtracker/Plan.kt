@@ -302,6 +302,31 @@ object Plan {
         return doc
     }
 
+    /** Campi aggiunti al momento dell'invio (non stanno nel JSON salvato della sessione). */
+    val SENT_ONLY = listOf("hr", "active_s", "calories")
+
+    /**
+     * Versione da mandare al telefono: la sessione più durata senza pause e calorie; il battito ([[ms, bpm], ...])
+     * solo a sessione completata, così durante l'allenamento i messaggi restano leggeri.
+     */
+    fun outgoing(s: JSONObject, hr: List<Pair<Long, Int>>, calories: Double?, nowMs: Long = System.currentTimeMillis()): JSONObject {
+        val doc = JSONObject(s.toString())
+        val end = if (s.optString("status") == "in_progress") nowMs
+        else runCatching { Instant.parse(s.getString("ended_at")).toEpochMilli() }.getOrDefault(nowMs)
+        doc.put("active_s", elapsedMs(s, end) / 1000)
+        if (calories != null && calories > 0) doc.put("calories", Math.round(calories * 10) / 10.0)
+        if (s.optString("status") == "completed" && hr.isNotEmpty()) {
+            doc.put("hr", JSONArray().apply { hr.forEach { (t, b) -> put(JSONArray().put(t).put(b)) } })
+        }
+        return doc
+    }
+
+    /** Stessa versione della sessione? Si ignorano "synced" e i campi aggiunti all'invio. */
+    fun sameVersion(a: JSONObject, b: JSONObject): Boolean {
+        fun key(o: JSONObject) = JSONObject(o.toString()).apply { remove("synced"); SENT_ONLY.forEach { remove(it) } }.toString()
+        return key(a) == key(b)
+    }
+
     // ---------- testo ----------
 
     fun target(st: JSONObject): String {
@@ -315,6 +340,27 @@ object Plan {
     }
 
     fun fmt(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(v).trimEnd('0').trimEnd(',', '.')
+}
+
+/** Zone di frequenza cardiaca: stessi limiti della dashboard (50/60/70/80/90% della FC massima). */
+object HrZones {
+    private val FROM = doubleArrayOf(0.5, 0.6, 0.7, 0.8, 0.9)
+
+    /** Zona 1-5 del battito; 0 sotto la zona 1. */
+    fun of(bpm: Int, hrMax: Int): Int {
+        val f = bpm.toDouble() / hrMax.coerceAtLeast(1)
+        return FROM.indexOfLast { f >= it } + 1
+    }
+
+    /** Secondi in ogni zona (indice 0 = Z1); tra due punti si contano al massimo 30 s, come nella dashboard. */
+    fun times(points: List<Pair<Long, Int>>, hrMax: Int): LongArray {
+        val t = LongArray(5)
+        for (i in 1 until points.size) {
+            val dt = ((points[i].first - points[i - 1].first) / 1000).coerceIn(0, 30)
+            t[(of(points[i].second, hrMax) - 1).coerceAtLeast(0)] += dt
+        }
+        return t
+    }
 }
 
 /** Valore del campo, o null se manca o è JSON null. */

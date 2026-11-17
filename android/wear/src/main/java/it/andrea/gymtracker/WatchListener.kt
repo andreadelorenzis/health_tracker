@@ -11,6 +11,8 @@ class WatchListener : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         val store = Store(this)
         val text = String(event.data)
+        // il telefono ha appena scritto: il collegamento c'è, si mandano le sessioni rimaste indietro
+        runCatching { if (store.unsynced().isNotEmpty()) WearLink.pushPending(this, store) }
         runCatching {
             when (event.path) {
                 WearLink.TEMPLATES -> { store.saveTemplates(JSONArray(text)); store.info = "" }
@@ -30,6 +32,7 @@ class WatchListener : WearableListenerService() {
 
     /** Allenamento in corso sul server: lo si continua sull'orologio se qui non ce n'è già uno. */
     private fun onActive(store: Store, o: JSONObject) {
+        if (o.has("hr_max")) store.hrMax = o.optInt("hr_max")
         val server = o.optJSONObject("session")
         val local = store.active()
         val pending = o.optJSONArray("pending")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()

@@ -185,7 +185,7 @@ def test_samsung_workout_arriving_later_takes_over_the_link(client):
              hr=[{"t": z(start + timedelta(minutes=m)), "bpm": 90 + m} for m in range(52)])
     client.post("/api/ingest/runs", json={"runs": [w]})
     acts = client.get("/api/activities?include_short=true").json()["activities"]
-    assert len(acts) == 1 and acts[0]["exercise_type"] == "strength" and acts[0]["title"] == "Spalle"
+    assert len(acts) == 1 and acts[0]["exercise_type"] == "workout" and acts[0]["title"] == "Spalle"
     s = client.get(f"/api/gym/sessions/{sid}").json()
     assert s["run_id"] == acts[0]["id"] and s["exercises"][0]["sets"][0]["hr_max"] == 96
     assert client.get(f"/api/runs/{gym_run}").status_code == 404
@@ -255,3 +255,101 @@ def test_bulgarian_split_squat_is_findable(client):
     names = {e["id"]: e["name"] for e in found}
     assert names.get("Split_Squat_with_Dumbbells") == "Affondo bulgaro con manubri"
     assert "Smith_Single-Leg_Split_Squat" in names
+
+
+def _watch_run(ext, start, minutes, kind="other", hr=None, calories=None):
+    r = {"external_id": ext, "source": "health_connect", "start_time": z(start),
+         "end_time": z(start + timedelta(minutes=minutes)), "exercise_type": kind}
+    if hr is not None:
+        r["hr"] = [{"t": z(start + timedelta(minutes=m)), "bpm": hr + m % 10} for m in range(minutes)]
+    if calories is not None:
+        r["calories"] = calories
+    return r
+
+
+def _done_session(start, minutes, **extra):
+    t = start + timedelta(minutes=minutes // 2)
+    return {"name": "Petto", "started_at": z(start), "ended_at": z(start + timedelta(minutes=minutes)),
+            "status": "completed", "source": "wear", "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
+                {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100,
+                 "started_at": z(t - timedelta(minutes=1)), "completed_at": z(t)}]}], **extra}
+
+
+def test_link_needs_80_percent_of_the_longer_interval(client):
+    base = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=3)
+    cases = [  # (inizio sessione rispetto all'orologio, durata sessione, collegata?)
+        (timedelta(minutes=-5), 60, True),      # palestra partita 5 min prima: 55/60
+        (timedelta(minutes=5), 60, True),       # orologio partito prima: 55/60
+        (timedelta(0), 76, False),              # 60/76 = 79%
+        (timedelta(minutes=-13), 60, False),    # 47/60
+    ]
+    for i, (shift, minutes, linked) in enumerate(cases):
+        start = base + timedelta(days=i * 0.25)
+        client.post("/api/ingest/runs", json={"runs": [_watch_run(f"o{i}", start, 60)]})
+        out = client.put(f"/api/gym/sessions/{uuid.uuid4()}", json=_done_session(start + shift, minutes)).json()
+        act = client.get(f"/api/runs/{out['run_id']}").json()
+        assert act["exercise_type"] == "workout" and act["title"] == "Petto"
+        assert ("health_connect" in act["sources"]) is linked, (shift, minutes)
+
+
+def test_walk_inside_the_session_is_not_linked(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=2)
+    client.post("/api/ingest/runs", json={"runs": [_watch_run("walk", start, 58, kind="walking")]})
+    out = client.put(f"/api/gym/sessions/{uuid.uuid4()}", json=_done_session(start, 60)).json()
+    assert client.get(f"/api/runs/{out['run_id']}").json()["sources"] == ["gym"]
+
+
+def test_watch_app_data_becomes_the_activity(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=1)
+    ms = int(start.timestamp() * 1000)
+    hr = [[ms + i * 5000, 100 + i % 40] for i in range(60 * 12)]          # un punto ogni 5 s per un'ora
+    sid = str(uuid.uuid4())
+    doc = _done_session(start, 60, hr=hr + [[ms, 999]], calories=310.5, active_s=3300)
+    out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
+    act = client.get(f"/api/runs/{out['run_id']}").json()
+    assert act["exercise_type"] == "workout" and act["sources"] == ["gym"]
+    assert len(act["hr"]) == 600                                            # 720 campioni, ridotti per il grafico
+    assert act["max_hr"] == 139 and act["calories"] == 310.5 and act["duration_s"] == 3300
+    assert out["exercises"][0]["sets"][0]["hr_avg"] is not None             # FC della serie dai campioni
+    # di nuovo dall'orologio: nessun duplicato; dalla dashboard (senza dati dell'orologio): restano
+    client.put(f"/api/gym/sessions/{sid}", json=doc)
+    client.put(f"/api/gym/sessions/{sid}", json={k: v for k, v in doc.items() if k not in ("hr", "calories", "active_s")})
+    again = client.get(f"/api/runs/{out['run_id']}").json()
+    assert len(again["hr"]) == 600 and again["calories"] == 310.5 and again["duration_s"] == 3300
+    from sqlmodel import Session, func, select
+
+    from app.db import get_engine
+    from app.models import HrSample
+    with Session(get_engine()) as s:
+        assert s.exec(select(func.count()).where(HrSample.run_id == out["run_id"])).one() == 720
+    assert len(client.get("/api/activities?include_short=true").json()["activities"]) == 1
+
+
+def test_samsung_data_wins_watch_app_fills_the_gaps(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=1)
+    ms = int(start.timestamp() * 1000)
+    hr = [[ms + i * 5000, 150] for i in range(700)]
+    client.post("/api/ingest/runs", json={"runs": [_watch_run("full", start, 60, hr=100, calories=400)]})
+    out = client.put(f"/api/gym/sessions/{uuid.uuid4()}", json=_done_session(start, 58, hr=hr, calories=200)).json()
+    act = client.get(f"/api/runs/{out['run_id']}").json()
+    assert act["calories"] == 400 and act["max_hr"] == 109                  # dati di Samsung, non sovrascritti
+
+    later = start + timedelta(hours=4)
+    client.post("/api/ingest/runs", json={"runs": [_watch_run("bare", later, 60)]})
+    out = client.put(f"/api/gym/sessions/{uuid.uuid4()}",
+                     json=_done_session(later, 58, hr=[[int(later.timestamp() * 1000) + i * 5000, 150] for i in range(700)],
+                                        calories=200)).json()
+    act = client.get(f"/api/runs/{out['run_id']}").json()
+    assert act["exercise_type"] == "workout" and act["calories"] == 200 and act["max_hr"] == 150
+
+
+def test_samsung_activity_arriving_later_gets_the_watch_app_heart_rate(client):
+    start = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=1)
+    ms = int(start.timestamp() * 1000)
+    out = client.put(f"/api/gym/sessions/{uuid.uuid4()}",
+                     json=_done_session(start, 60, hr=[[ms + i * 5000, 120] for i in range(720)], calories=250)).json()
+    client.post("/api/ingest/runs", json={"runs": [_watch_run("late", start + timedelta(minutes=2), 60)]})
+    acts = client.get("/api/activities?include_short=true").json()["activities"]
+    assert len(acts) == 1 and acts[0]["id"] != out["run_id"]
+    act = client.get(f"/api/runs/{acts[0]['id']}").json()
+    assert act["exercise_type"] == "workout" and len(act["hr"]) == 600 and act["calories"] == 250

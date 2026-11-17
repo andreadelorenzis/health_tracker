@@ -103,17 +103,19 @@ object GymRelay {
         val api = ApiClient(p.serverUrl, p.token)
         var active: JSONObject? = null
         var activeKnown = false
+        var hrMax = p.hrMax
         if (serverOk) {
             runCatching {
                 val templates = api.gymTemplates()
                 cache(ctx, "templates").writeText(templates.toString())
                 active = api.gymActive()
                 activeKnown = true
+                runCatching { api.hrMax() }.onSuccess { hrMax = it; p.hrMax = it }
             }.onFailure { Log.w(TAG, "programmi non scaricati", it) }
         }
         cache(ctx, "templates").takeIf { it.exists() }?.let { send(ctx, TEMPLATES, it.readText()) }
         val pending = JSONArray(pendingDir(ctx).listFiles { f -> f.name.endsWith(".json") }?.map { it.name.removeSuffix(".json") } ?: emptyList<String>())
-        send(ctx, ACTIVE, JSONObject().put("session", active ?: JSONObject.NULL).put("server_ok", activeKnown).put("pending", pending).toString())
+        send(ctx, ACTIVE, JSONObject().put("session", active ?: JSONObject.NULL).put("server_ok", activeKnown).put("pending", pending).put("hr_max", hrMax).toString())
         if (!activeKnown) send(ctx, ERROR, "Server non raggiungibile dal telefono: uso i programmi già scaricati")
     }
 

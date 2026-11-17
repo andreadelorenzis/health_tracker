@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 BlockKind = Literal["straight", "superset", "circuit", "emom", "amrap", "interval"]
 SetType = Literal["warmup", "normal", "drop", "failure", "amrap"]
@@ -97,6 +97,16 @@ class SessionDoc(BaseModel):
     rpe: float | None = Field(None, ge=1, le=10)
     source: str = Field("web", max_length=20)
     exercises: list[ExerciseDoc] = Field(default_factory=list, max_length=60)
+    # dati dell'orologio (app Palestra): battito [[epoch ms, bpm], ...], calorie, durata senza le pause.
+    # Non si salvano nella sessione: alla chiusura passano all'attività collegata.
+    hr: list[tuple[int, int]] = Field(default_factory=list, max_length=20_000)
+    calories: float | None = Field(None, ge=0, le=20_000)
+    active_s: int | None = Field(None, ge=0, le=24 * 3600)
+
+    @field_validator("hr")
+    @classmethod
+    def _valid_hr(cls, v):
+        return [(t, b) for t, b in v if 20 < b < 260 and t > 0]
 
     @model_validator(mode="after")
     def _times(self):

@@ -234,7 +234,7 @@ def put_session(session: Session, session_id: str, doc: SessionDoc, snapshot: st
     if ws.status == "completed":
         if not ws.ended_at:
             ws.ended_at = utcnow()
-        _link_activity(session, ws)
+        _link_activity(session, ws, doc)
         _fill_heart_rate(session, ws)
     elif was_completed and ws.status == "discarded" and ws.run_id:
         _unlink_activity(session, ws)
@@ -506,29 +506,96 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
 
 # ---------- collegamento con le attività ----------
 
-def _link_activity(session: Session, ws: WorkoutSession):
-    """La sessione completata diventa un'attività: quella di Samsung sovrapposta per almeno metà, o una nuova."""
-    if ws.run_id and session.get(Run, ws.run_id):
+LINKABLE = ("other", "strength", "workout")    # «Altro allenamento», allenamento con i pesi, palestra
+MIN_OVERLAP = 0.8
+
+
+def _overlap_ok(a0: datetime, a1: datetime, b0: datetime, b1: datetime) -> float | None:
+    """Sovrapposizione in secondi se copre almeno l'80% del più lungo dei due intervalli (così vale sia se la
+    palestra parte prima dell'allenamento dell'orologio sia viceversa), altrimenti None."""
+    overlap = (min(a1, b1) - max(a0, b0)).total_seconds()
+    longest = max((a1 - a0).total_seconds(), (b1 - b0).total_seconds(), 1)
+    return overlap if overlap > 0 and overlap / longest >= MIN_OVERLAP else None
+
+
+def _sources(session: Session, run_id: int) -> set[str]:
+    from ..models import RunSource
+    return set(session.exec(select(RunSource.source).where(RunSource.run_id == run_id)).all())
+
+
+def _has_watch_data(doc: SessionDoc | None) -> bool:
+    return bool(doc and (doc.hr or doc.calories is not None or doc.active_s is not None))
+
+
+def _ms(t: int) -> datetime:
+    return datetime.fromtimestamp(t / 1000, timezone.utc)
+
+
+def _gym_run_in(ws: WorkoutSession, doc: SessionDoc | None, end: datetime):
+    """L'attività creata dalla palestra, con battito, calorie e durata attiva dell'orologio se ci sono."""
+    from ..ingest import HrIn, RunIn
+    hr = [HrIn(t=_ms(t), bpm=b) for t, b in (doc.hr if doc else [])]
+    active = doc.active_s if doc and doc.active_s else None
+    return RunIn(external_id=f"gym:{ws.id}", source="gym", start_time=ws.started_at.replace(tzinfo=timezone.utc),
+                 end_time=end.replace(tzinfo=timezone.utc), exercise_type="workout", title=ws.name,
+                 duration_s=active or (end - ws.started_at).total_seconds(),
+                 calories=doc.calories if doc else None, hr=hr)
+
+
+def _has_hr(session: Session, run_id: int) -> bool:
+    return session.exec(select(HrSample.id).where(HrSample.run_id == run_id).limit(1)).first() is not None
+
+
+def _fill_watch_data(session: Session, run: Run, doc: SessionDoc | None):
+    """Attività di un'altra fonte (Samsung): battito e calorie dell'orologio solo dove mancano."""
+    if not _has_watch_data(doc):
         return
-    start, end = ws.started_at, ws.ended_at or utcnow()
-    length = max((end - start).total_seconds(), 1)
+    from ..ingest import recompute
+    if doc.hr and not _has_hr(session, run.id):
+        session.add_all([HrSample(run_id=run.id, ts=_ms(t).replace(tzinfo=None), bpm=b) for t, b in doc.hr])
+        session.flush()
+    if doc.calories is not None and run.calories is None:
+        run.calories = doc.calories
+    recompute(session, run)
+    session.add(run)
+
+
+def _as_workout(run: Run, ws: WorkoutSession):
+    if not run.title:
+        run.title = ws.name
+    run.exercise_type = "workout"                 # in Attività compare sempre come Palestra
+
+
+def _link_activity(session: Session, ws: WorkoutSession, doc: SessionDoc | None = None):
+    """La sessione completata diventa un'attività: quella dell'orologio sovrapposta per almeno l'80% del più lungo
+    dei due ("altro allenamento", pesi), o una nuova con i dati dell'app Palestra dell'orologio."""
+    from ..ingest import upsert_run
+    end = ws.ended_at or utcnow()
+    current = session.get(Run, ws.run_id) if ws.run_id else None
+    if current:
+        if not _has_watch_data(doc):
+            return
+        if _sources(session, current.id) <= {"gym"}:
+            upsert_run(session, _gym_run_in(ws, doc, end))          # stessa fonte: aggiorna battito e calorie
+        else:
+            _fill_watch_data(session, current, doc)
+        return
+    taken = set(session.exec(select(WorkoutSession.run_id).where(WorkoutSession.run_id != None,  # noqa: E711
+                                                                 WorkoutSession.id != ws.id)).all())
     best, best_overlap = None, 0.0
-    for r in session.exec(select(Run).where(Run.start_time < end, Run.end_time > start,
-                                            Run.exercise_type != "running")).all():
-        overlap = (min(end, r.end_time) - max(start, r.start_time)).total_seconds()
-        if overlap / min(length, max((r.end_time - r.start_time).total_seconds(), 1)) >= 0.5 and overlap > best_overlap:
+    for r in session.exec(select(Run).where(Run.start_time < end, Run.end_time > ws.started_at,
+                                            Run.exercise_type.in_(LINKABLE))).all():
+        if r.id in taken:
+            continue
+        overlap = _overlap_ok(ws.started_at, end, r.start_time, r.end_time)
+        if overlap and overlap > best_overlap:
             best, best_overlap = r, overlap
     if best is None:
-        from ..ingest import RunIn, upsert_run
-        best, _ = upsert_run(session, RunIn(external_id=f"gym:{ws.id}", source="gym", start_time=start, end_time=end,
-                                            exercise_type="workout", title=ws.name,
-                                            duration_s=(end - start).total_seconds()))
+        best, _ = upsert_run(session, _gym_run_in(ws, doc, end))
     else:
-        if not best.title:
-            best.title = ws.name
-        if best.exercise_type == "other":         # l'orologio l'ha registrata come attività generica
-            best.exercise_type = "workout"
+        _as_workout(best, ws)
         session.add(best)
+        _fill_watch_data(session, best, doc)
     ws.run_id = best.id
     session.add(ws)
 
@@ -567,14 +634,14 @@ def _fill_heart_rate(session: Session, ws: WorkoutSession):
 
 
 def relink_new_runs(session: Session, runs: list[Run]):
-    """Attività appena arrivate (es. l'allenamento di forza registrato dall'orologio) che si sovrappongono per
-    almeno metà a una sessione di palestra già collegata a un'attività creata dalla palestra: la sessione passa
-    all'attività dell'orologio, che ha la frequenza cardiaca, e quella della palestra viene eliminata."""
-    from ..models import RunSource
+    """Attività appena arrivate (es. l'«altro allenamento» registrato da Samsung Health) che si sovrappongono per
+    almeno l'80% a una sessione di palestra già collegata a un'attività creata dalla palestra: la sessione passa
+    all'attività dell'orologio e quella della palestra viene eliminata. Battito e calorie dell'app Palestra passano
+    alla nuova attività se lì mancano."""
+    from ..ingest import recompute
     for run in runs:
-        if run.exercise_type in ("running", "treadmill", "workout"):
+        if run.exercise_type not in LINKABLE:
             continue
-        rlen = max((run.end_time - run.start_time).total_seconds(), 1)
         for ws in session.exec(select(WorkoutSession).where(WorkoutSession.status == "completed",
                                                             WorkoutSession.run_id != None,  # noqa: E711
                                                             WorkoutSession.started_at < run.end_time,
@@ -582,19 +649,21 @@ def relink_new_runs(session: Session, runs: list[Run]):
             old = session.get(Run, ws.run_id)
             if old is None or old.id == run.id:
                 continue
-            sources = set(session.exec(select(RunSource.source).where(RunSource.run_id == old.id)).all())
-            if sources != {"gym"}:
+            if _sources(session, old.id) != {"gym"}:
                 continue                          # già collegata a un'attività vera
-            overlap = (min(ws.ended_at, run.end_time) - max(ws.started_at, run.start_time)).total_seconds()
-            slen = max((ws.ended_at - ws.started_at).total_seconds(), 1)
-            if overlap / min(slen, rlen) < 0.5:
+            if not _overlap_ok(ws.started_at, ws.ended_at, run.start_time, run.end_time):
                 continue
             ws.run_id = run.id
-            if not run.title:
-                run.title = ws.name
-            if run.exercise_type == "other":
-                run.exercise_type = "workout"
+            _as_workout(run, ws)
+            if not _has_hr(session, run.id):
+                for h in session.exec(select(HrSample).where(HrSample.run_id == old.id)).all():
+                    h.run_id = run.id             # il battito dell'app Palestra passa all'attività dell'orologio
+                    session.add(h)
+            if run.calories is None:
+                run.calories = old.calories
             session.add_all([ws, run])
+            session.flush()
+            recompute(session, run)
             session.delete(old)
             session.flush()
             _fill_heart_rate(session, ws)
@@ -602,10 +671,10 @@ def relink_new_runs(session: Session, runs: list[Run]):
 
 
 def promote_linked_runs(session: Session) -> int:
-    """Attività generiche ("other") collegate a una sessione di palestra: diventano "workout".
+    """Attività collegate a una sessione di palestra ("altro", pesi): diventano "workout".
     Serve per quelle collegate prima di questa regola; all'avvio, idempotente."""
     rows = session.exec(select(Run).join(WorkoutSession, WorkoutSession.run_id == Run.id)
-                        .where(Run.exercise_type == "other")).all()
+                        .where(Run.exercise_type.in_(("other", "strength")))).all()
     for r in rows:
         r.exercise_type = "workout"
         session.add(r)

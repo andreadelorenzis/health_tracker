@@ -177,4 +177,38 @@ class PlanTest {
         assertEquals("libera", Plan.target(JSONObject()))
         assertEquals("30 s", Plan.target(JSONObject().put("target_duration_s", 30)))
     }
+
+    @Test
+    fun `il battito parte solo a sessione completata, la durata senza pause sempre`() {
+        val s = Plan.start(template, Instant.parse("2026-11-13T18:00:00Z"))
+        val t0 = Instant.parse("2026-11-13T18:00:00Z").toEpochMilli()
+        s.put("paused_total_ms", 300_000)                                          // 5 min di pausa
+        val hr = listOf(t0 to 100, t0 + 5_000 to 110)
+        val live = Plan.outgoing(s, hr, 123.44, nowMs = t0 + 3_600_000)
+        assertEquals(3300, live.getLong("active_s"))
+        assertEquals(123.4, live.getDouble("calories"), 0.0)
+        assertFalse(live.has("hr"))
+        Plan.finish(s, 7, "", Instant.ofEpochMilli(t0 + 3_000_000))
+        val done = Plan.outgoing(s, hr, null, nowMs = t0 + 9_999_999)
+        assertEquals(2700, done.getLong("active_s"))                               // fino alla fine, non a "adesso"
+        assertFalse(done.has("calories"))
+        assertEquals(110, done.getJSONArray("hr").getJSONArray(1).getInt(1))
+        assertTrue(Plan.sameVersion(done, JSONObject(s.toString()).put("synced", true)))
+        s.put("notes", "cambiata")
+        assertFalse(Plan.sameVersion(done, s))
+    }
+
+    @Test
+    fun `zone come nella dashboard`() {
+        assertEquals(0, HrZones.of(90, 190))
+        assertEquals(1, HrZones.of(95, 190))
+        assertEquals(3, HrZones.of(140, 190))
+        assertEquals(5, HrZones.of(200, 190))
+        val t0 = 0L
+        val pts = listOf(t0 to 100, t0 + 10_000 to 140, t0 + 20_000 to 180, t0 + 120_000 to 90)
+        val z = HrZones.times(pts, 190)
+        assertEquals(10L, z[2])                                                    // 140 bpm = Z3
+        assertEquals(10L, z[4])                                                    // 180 bpm = Z5
+        assertEquals(30L, z[0])                                                    // sotto Z1 conta in Z1, buco limitato a 30 s
+    }
 }

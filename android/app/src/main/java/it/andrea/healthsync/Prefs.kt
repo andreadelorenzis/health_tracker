@@ -15,6 +15,11 @@ class Prefs(context: Context) {
         get() = sp.getString("token", "") ?: ""
         set(v) = sp.edit().putString("token", v.trim()).apply()
 
+    /** FC massima del server (ultima letta), per le zone dell'app Palestra sull'orologio. */
+    var hrMax: Int
+        get() = sp.getInt("hr_max", 190)
+        set(v) = sp.edit().putInt("hr_max", v).apply()
+
     /** Fin dove è arrivata una sincronizzazione interrotta (epoch ms); 0 = nessuna da riprendere. */
     var resumeFrom: Long
         get() = sp.getLong("resume_from", 0)

@@ -87,6 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
+import kotlin.math.roundToInt
 
 private val ACCENT = Color(0xFFFF7A33)
 private val ACCENT_DARK = Color(0xFFB8420F)
@@ -95,6 +96,8 @@ private val HEART = Color(0xFFFF5A5F)
 private val SURFACE = Color(0xFF1F2124)
 private val SURFACE_2 = Color(0xFF2C2F33)
 private val MUTED = Color(0xFF9AA0A6)
+/** Colori delle zone Z1-Z5 (indice 0 = sotto la zona 1). */
+private val ZONE_COLORS = listOf(Color(0xFFBDC1C6), Color(0xFF8AB4F8), Color(0xFF34A853), Color(0xFFFBBC04), Color(0xFFFA7B17), Color(0xFFEA4335))
 
 /** Schermate fuori dall'allenamento. */
 private sealed interface Screen {
@@ -114,7 +117,8 @@ private sealed interface Overlay {
  * App dell'orologio: allenamento al polso.
  * - Home: i programmi (arrivano dal telefono); toccandone uno: ▶ avvia, obiettivi (serie, ripetizioni, kg solo su
  *   questo orologio), impostazioni.
- * - Allenamento, pagine a scatto: riepilogo (sopra) · esercizio attivo (all'avvio) · esercizi successivi.
+ * - Allenamento, pagine a scatto: riepilogo (in cima) · dati (durata, battito con zona, calorie) · esercizio attivo
+ *   (all'avvio) · esercizi successivi.
  *   Indietro mette in pausa: Riprendi o Termina, come per la corsa. Termina apre il riepilogo dell'allenamento.
  * Gli esercizi si decidono nel builder della dashboard: sull'orologio si cambiano solo serie, ripetizioni e kg,
  * e al telefono va solo l'allenamento registrato.
@@ -129,6 +133,7 @@ class WearActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val needed = buildList {
             add(WorkoutService.HEART_RATE_PERMISSION)
+            add(android.Manifest.permission.ACTIVITY_RECOGNITION)   // calorie di Health Services
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(android.Manifest.permission.POST_NOTIFICATIONS)
         }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isNotEmpty()) askPermissions.launch(needed.toTypedArray())
@@ -186,12 +191,9 @@ private fun WearApp() {
 // ---------- persistenza: ogni modifica si salva e parte verso il telefono ----------
 
 private fun persist(ctx: android.content.Context, store: Store, s: JSONObject) {
-    store.save(s)
-    val text = s.toString()
-    val id = s.getString("id")
-    CoroutineScope(Dispatchers.IO).launch {
-        if (WearLink.send(ctx, WearLink.SESSION, text) > 0) store.markSynced(id, text)
-    }
+    store.save(s)                                   // prima sul disco dell'orologio: resta anche se l'app si chiude
+    val copy = JSONObject(s.toString())
+    CoroutineScope(Dispatchers.IO).launch { WearLink.push(ctx, store, copy) }   // se il telefono non c'è, riprova più tardi
 }
 
 private fun JSONObject.setsList(): List<JSONObject> = Plan.sets(this).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
@@ -366,20 +368,20 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
 
     val c = Plan.cur(s)
     val n = Plan.exercises(s).length()
-    // pagine: 0 riepilogo · 1 esercizio attivo · poi gli esercizi da fare
+    // pagine: 0 riepilogo · 1 dati · 2 esercizio attivo · poi gli esercizi da fare
     val upcoming = remember(version) { (0 until n).filter { it != c && !Plan.finished(Plan.ex(s, it)) } }
-    val pageCount = 2 + upcoming.size
-    val pager = rememberPagerState(initialPage = 1) { pageCount }
+    val pageCount = ACTIVE_PAGE + 1 + upcoming.size
+    val pager = rememberPagerState(initialPage = ACTIVE_PAGE) { pageCount }
 
     // tornando sull'app (dalla home o dal quadrante) si riparte dall'esercizio attivo
     LifecycleResumeEffect(Unit) {
-        scope.launch { pager.scrollToPage(1) }
+        scope.launch { pager.scrollToPage(ACTIVE_PAGE) }
         onPauseOrDispose { }
     }
-    LaunchedEffect(c) { if (pager.currentPage != 1) pager.animateScrollToPage(1) }
+    LaunchedEffect(c) { if (pager.currentPage != ACTIVE_PAGE) pager.animateScrollToPage(ACTIVE_PAGE) }
 
     BackHandler(enabled = overlay != null) { overlay = null }
-    BackHandler(enabled = overlay == null && !paused) { Plan.pause(s); save() }
+    BackHandler(enabled = overlay == null && !paused) { Plan.pause(s); save(); WorkoutService.setPaused(ctx, true) }
 
     when (val o = overlay) {
         is Overlay.Edit -> ExerciseEditor(Plan.ex(s, o.ex), onChange = ::save, onClose = { overlay = null })
@@ -388,21 +390,87 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
             PagerWithCrown(pager, pageCount) { page ->
                 when (page) {
                     0 -> SummaryPage(s, c) { overlay = Overlay.Detail(it) }
-                    1 -> ActivePage(store, s, c, onChange = ::save, onEdit = { overlay = Overlay.Edit(it) })
-                    else -> upcoming.getOrNull(page - 2)?.let { i -> UpcomingPage(s, i) { overlay = Overlay.Edit(i) } }
+                    1 -> DataPage(store, s)
+                    ACTIVE_PAGE -> ActivePage(store, s, c, onChange = ::save, onEdit = { overlay = Overlay.Edit(it) })
+                    else -> upcoming.getOrNull(page - ACTIVE_PAGE - 1)?.let { i -> UpcomingPage(s, i) { overlay = Overlay.Edit(i) } }
                 }
             }
             PageDots(pager.currentPage, pageCount)
             StatusBar(s)
             if (paused) PauseOverlay(
-                onResume = { Plan.resumeWorkout(s); save() },
+                onResume = { Plan.resumeWorkout(s); save(); WorkoutService.setPaused(ctx, false) },
                 onEnd = {
                     Plan.resumeWorkout(s)
                     Plan.finish(s, null, s.optString("notes"))
+                    WorkoutService.flushCalories(store, s.getString("id"))   // l'invio finale porta le calorie aggiornate
                     store.saveSummary(s)
                     save()
                     WorkoutService.stop(ctx)
                 })
+        }
+    }
+}
+
+private const val ACTIVE_PAGE = 2
+
+/**
+ * Dati dell'allenamento come nell'app Allenamento di Samsung Health: durata senza pause, battito colorato per zona,
+ * calorie, FC media e massima. Le zone usano la FC massima della dashboard (arriva dal telefono).
+ */
+@Composable
+private fun DataPage(store: Store, s: JSONObject) {
+    val hr by WorkoutService.heartRate.collectAsState()
+    val kcal by WorkoutService.calories.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val hrMax = remember { store.hrMax }
+    // media e massimo dai punti salvati (uno ogni 5 s), riletti ogni 5 s
+    val points = remember(now / 5000) { store.hr(s.optString("id")) }
+    val zone = hr?.let { HrZones.of(it, hrMax) } ?: 0
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(clock(Plan.elapsedMs(s, now) / 1000), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = ACCENT)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("♥", fontSize = 16.sp, color = ZONE_COLORS[zone], modifier = Modifier.padding(bottom = 6.dp))
+            Text(hr?.toString() ?: "--", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = ZONE_COLORS[zone])
+            Text(if (zone > 0) "bpm\nZ$zone" else "bpm", fontSize = 11.sp, color = MUTED, lineHeight = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+        }
+        ZoneBar(zone)
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 4.dp)) {
+            Stat(kcal?.roundToInt()?.toString() ?: "--", "kcal", ACCENT)
+            Stat(points.takeIf { it.isNotEmpty() }?.map { it.second }?.average()?.roundToInt()?.toString() ?: "--", "media")
+            Stat(points.maxOfOrNull { it.second }?.toString() ?: "--", "max")
+        }
+    }
+}
+
+/** Cinque segmenti colorati, quello della zona attuale più alto. */
+@Composable
+private fun ZoneBar(zone: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (z in 1..5) {
+            Box(Modifier.size(width = 22.dp, height = if (z == zone) 8.dp else 4.dp)
+                .alpha(if (z == zone || zone == 0) 1f else 0.45f)
+                .background(ZONE_COLORS[z], RoundedCornerShape(3.dp)))
+        }
+    }
+}
+
+/** Tempo in ogni zona (riepilogo finale). */
+@Composable
+private fun ZoneTimes(points: List<Pair<Long, Int>>, hrMax: Int) {
+    val t = HrZones.times(points, hrMax)
+    val tot = t.sum().coerceAtLeast(1)
+    Column(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(14.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("Tempo nelle zone", fontSize = 10.sp, color = MUTED)
+        for (z in 5 downTo 1) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Z$z", fontSize = 10.sp, color = ZONE_COLORS[z], modifier = Modifier.size(width = 18.dp, height = 13.dp))
+                Box(Modifier.weight(1f).height(6.dp).background(SURFACE_2, RoundedCornerShape(3.dp))) {
+                    Box(Modifier.fillMaxWidth(t[z - 1].toFloat() / tot).height(6.dp).background(ZONE_COLORS[z], RoundedCornerShape(3.dp)))
+                }
+                Text(clock(t[z - 1]), fontSize = 10.sp, color = MUTED)
+            }
         }
     }
 }
@@ -708,6 +776,7 @@ private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
     val doneSets = exercises.sumOf { e -> e.setsList().count { it.optString("status") == "done" } }
     val avg = hr.takeIf { it.isNotEmpty() }?.map { it.second }?.average()?.toInt()
     val max = hr.maxOfOrNull { it.second }
+    val kcal = remember(s) { store.calories(s.optString("id")) }
     WatchList {
         item { Text("Allenamento finito", fontSize = 12.sp, color = MUTED) }
         item { Text(s.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -717,9 +786,11 @@ private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat(avg?.toString() ?: "--", "FC media")
                 Stat(max?.toString() ?: "--", "FC max")
+                if (kcal != null) Stat(kcal.roundToInt().toString(), "kcal", ACCENT)
             }
         }
         if (hr.size >= 2) item { HrChart(hr) }
+        if (hr.size >= 2) item { ZoneTimes(hr, store.hrMax) }
         exercises.forEach { e ->
             val sets = e.setsList()
             val numbers = setNumbers(sets)
@@ -731,9 +802,9 @@ private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
 }
 
 @Composable
-private fun Stat(value: String, label: String) {
+private fun Stat(value: String, label: String, color: Color = HEART) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = HEART)
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = color)
         Text(label, fontSize = 10.sp, color = MUTED)
     }
 }
