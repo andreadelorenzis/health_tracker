@@ -658,3 +658,15 @@ body.no-ai #view { padding-bottom: 0; }
   .score-trend { grid-column: 1 / -1; }
   .score-comp { grid-template-columns: 8.5em 1fr 3.4em; }
 }
+
+/* proposte di modifica dall'MCP */
+.modal.proposals { width: min(560px, 100%); }
+.proposals-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.proposal-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.proposal-tabs button { font: inherit; font-size: 0.8rem; font-weight: 700; min-width: 30px; padding: 4px 8px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--muted); cursor: pointer; }
+.proposal-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.proposal-tabs button.approved { color: var(--z2); }
+.proposal-tabs button.rejected, .proposal-tabs button.failed { color: var(--z5); }
+.proposal-when { font-size: 0.75rem; margin-top: 8px !important; }
+.action-card.rejected { border-color: var(--border); }

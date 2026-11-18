@@ -271,7 +271,9 @@ Il file `HEALTH_BACKUPS` serve a riconoscere l'HDD: se manca (HDD non montato), 
 
 ## Server MCP
 
-Il server espone su `http://<ip-pc>:8090/mcp` un server [MCP](https://modelcontextprotocol.io) **in sola lettura**: gli stessi tool di lettura dell'assistente (attività, riepiloghi, record, pasti, catalogo, `query_sql`...), utilizzabili da client esterni come Claude Code, Claude Desktop o LM Studio. Non c'è nessun tool di scrittura.
+Il server espone su `http://<ip-pc>:8090/mcp` un server [MCP](https://modelcontextprotocol.io) **in sola lettura**: gli stessi tool di lettura dell'assistente (attività, riepiloghi, record, pasti, catalogo, `query_sql`...), utilizzabili da client esterni come Claude Code, Claude Desktop o LM Studio. Di default non c'è nessun tool di scrittura.
+
+**Proposte di modifica** (facoltative): con `MCP_PROPOSALS=true` nel `.env` l'MCP espone anche i tool di scrittura dell'assistente (registrare un pasto, un pasto salvato o un integratore, modificare il catalogo…), ma **chiamarli non modifica niente**: crea una proposta in attesa, con la stessa anteprima della chat. Le proposte si decidono solo nella dashboard, che ha la sua autenticazione: al caricamento della pagina compare un popup con un tab per proposta e i pulsanti **Approva** / **Rifiuta**; dopo ogni decisione si passa al tab successivo, e chiudendo il popup le proposte rimaste ricompaiono al prossimo caricamento. Nessun tool MCP può approvare. Le modifiche approvate finiscono nel registro dell'assistente, con **Annulla modifica**. Al massimo `MCP_PROPOSALS_MAX` (default 20) proposte in attesa: nel caso peggiore chi ha il token MCP crea proposte da scartare, ma non tocca i dati. Il flag è spento di default, così un MCP esposto per sbaglio resta in sola lettura.
 
 1. Scegli un token e mettilo nel file `.env` come `MCP_TOKEN` (diverso da `INGEST_TOKEN`), poi riavvia il container. Senza `MCP_TOKEN` il server MCP è spento.
 2. Registralo nel client:
@@ -331,7 +333,7 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | GET/PUT/DELETE | `/api/dashboard` | Layout della dashboard (token per PUT/DELETE) |
 | GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
 | POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |
-| POST | `/mcp` | Server MCP in sola lettura (token `MCP_TOKEN`) |
+| POST | `/mcp` | Server MCP in sola lettura, con proposte di modifica se `MCP_PROPOSALS=true` (token `MCP_TOKEN`) |
 | POST | `/api/log_meal` | Compatibilità con la vecchia app di test di food_tracker: niente token e niente salvataggio |
 
 La documentazione interattiva è su `http://<ip-pc>:8090/docs`.

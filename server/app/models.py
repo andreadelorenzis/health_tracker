@@ -210,7 +210,8 @@ class AgentAction(SQLModel, table=True):
     Niente FK verso la conversazione: il log resta anche se la chat viene cancellata.
     """
     id: int | None = Field(default=None, primary_key=True)
-    conversation_id: int = Field(index=True)
+    conversation_id: int = Field(index=True)     # 0 per le proposte arrivate dall'MCP (nessuna chat)
+    source: str = "agent"                        # agent (chat della dashboard) | mcp (proposta da approvare)
     tool_call_id: str
     tool: str
     args: str                                # JSON degli argomenti validati (quelli mostrati all'utente)

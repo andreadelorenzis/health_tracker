@@ -1,9 +1,10 @@
-"""Server MCP in sola lettura: espone a client esterni (Claude Code, Claude Desktop, LM Studio...) i tool
-di lettura dell'assistente, con gli stessi nomi, descrizioni e schemi.
+"""Server MCP: espone a client esterni (Claude Code, Claude Desktop, LM Studio...) i tool di lettura
+dell'assistente, con gli stessi nomi, descrizioni e schemi.
 
 - Trasporto Streamable HTTP su /mcp, senza stato: ogni richiesta è indipendente.
 - Token dedicato MCP_TOKEN (diverso da INGEST_TOKEN); DASHBOARD_NO_TOKEN qui non vale.
-- Nessun tool di scrittura: l'elenco viene dal registro filtrato per kind == "read".
+- Tool di scrittura solo con MCP_PROPOSALS acceso, e solo come proposte: chiamarli salva un'azione in attesa,
+  che si approva o si rifiuta nella dashboard (agent/proposals.py). L'MCP non scrive mai nel database.
 """
 import json
 import secrets
@@ -18,6 +19,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from sqlmodel import Session
 
 from . import config
+from .agent import proposals
 from .agent.tools import ToolError, allowed
 from .db import get_engine
 from .errors import ServiceError
@@ -29,27 +31,48 @@ INSTRUCTIONS = (
     "sonno e altre metriche. Solo lettura. Distanze in metri, durate in secondi, date e orari locali "
     f"({config.LOCAL_TZ}). Preferisci i tool specifici; usa query_sql (dopo describe_schema) quando non bastano."
 )
+PROPOSALS_INSTRUCTIONS = (
+    " I tool di scrittura non modificano i dati: creano una proposta che l'utente approva o rifiuta nella "
+    "dashboard. Dopo averne creata una, digli che la trova nella dashboard; non dire che la modifica è fatta."
+)
+PROPOSAL_NOTE = "\n\nVia MCP crea solo una PROPOSTA in attesa: l'utente la approva o la rifiuta nella dashboard."
+
+
+def instructions() -> str:
+    text = INSTRUCTIONS + (PROPOSALS_INSTRUCTIONS if config.MCP_PROPOSALS else "")
+    return text.replace("Solo lettura. ", "") if config.MCP_PROPOSALS else text
 
 
 def read_tools():
     return allowed("full", allow_write=False)
 
 
+def proposal_tools():
+    return proposals.write_tools() if config.MCP_PROPOSALS else []
+
+
 async def _list_tools(_ctx, _params) -> types.ListToolsResult:
-    return types.ListToolsResult(tools=[
-        types.Tool(name=t.name, description=t.description, input_schema=t.schema,
-                   annotations=types.ToolAnnotations(read_only_hint=True))
-        for t in read_tools()])
+    tools = [types.Tool(name=t.name, description=t.description, input_schema=t.schema,
+                        annotations=types.ToolAnnotations(read_only_hint=True))
+             for t in read_tools()]
+    tools += [types.Tool(name=t.name, description=t.description + PROPOSAL_NOTE, input_schema=t.schema,
+                         annotations=types.ToolAnnotations(read_only_hint=False, destructive_hint=False))
+              for t in proposal_tools()]
+    return types.ListToolsResult(tools=tools)
 
 
 def _call(name: str, arguments: dict) -> tuple[str, bool]:
     """Esegue un tool di lettura in una sessione DB sua. Ritorna (testo JSON, è_errore)."""
     tool = next((t for t in read_tools() if t.name == name), None)
-    if tool is None:
+    is_proposal = tool is None and any(t.name == name for t in proposal_tools())
+    if tool is None and not is_proposal:
         return f"Tool '{name}' inesistente", True
     try:
         with Session(get_engine()) as session:
-            result = tool.fn(session, tool.validate(arguments))
+            if is_proposal:
+                result = proposals.create(session, name, arguments)
+            else:
+                result = tool.fn(session, tool.validate(arguments))
             text = json.dumps(jsonable_encoder(result), ensure_ascii=False)
     except (ToolError, ServiceError) as e:
         return str(e), True
@@ -84,7 +107,7 @@ class McpEndpoint:
 
     @asynccontextmanager
     async def lifespan(self):
-        server = Server("health-tracker", version="1.0", instructions=INSTRUCTIONS,
+        server = Server("health-tracker", version="1.0", instructions=instructions(),
                         on_list_tools=_list_tools, on_call_tool=_call_tool)
         # la protezione dal DNS rebinding dell'SDK rifiuterebbe gli host della LAN: qui protegge il token
         self.manager = StreamableHTTPSessionManager(

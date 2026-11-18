@@ -92,7 +92,7 @@ def action_public(a: AgentAction) -> dict:
     preview = json.loads(a.preview or "{}")
     result = json.loads(a.result) if a.result else None
     return {
-        "id": a.id, "conversation_id": a.conversation_id, "tool": a.tool, "status": a.status,
+        "id": a.id, "conversation_id": a.conversation_id, "tool": a.tool, "status": a.status, "source": a.source,
         "title": preview.get("title", a.tool), "details": preview.get("details") or [],
         "error": result.get("error") if isinstance(result, dict) else None,
         "can_undo": a.status == "approved" and bool(a.undo),
@@ -304,6 +304,33 @@ def chat(conversation_id: int | None, model_id: str | None, text: str, *, emit: 
             _run(s, conv, entry, emit)
 
 
+def execute_action(s: Session, action: AgentAction, approve: bool) -> dict:
+    """Esegue (o rifiuta) un'azione in attesa e ne salva esito e come annullarla. Restituisce il risultato per
+    il modello. La usano la conferma in chat e le proposte arrivate dall'MCP (agent/proposals.py)."""
+    if approve:
+        stored = json.loads(action.args)
+        t = TOOLS[action.tool]
+        try:
+            out = t.fn(s, t.validate(stored["args"]), stored.get("frozen") or {})
+            result = _jsonable(out.result)
+            action.status, action.undo = "approved", json.dumps(out.undo or {}, ensure_ascii=False)
+        except (ToolError, ServiceError) as e:
+            s.rollback()
+            result, action.status = {"error": str(e)}, "failed"
+        except Exception as e:
+            s.rollback()
+            print(f"[agent] errore eseguendo {action.tool}: {e!r}", flush=True)
+            result, action.status = {"error": f"Errore interno: {e}"}, "failed"
+    else:
+        result, action.status = {"error": "L'utente ha rifiutato questa azione"}, "rejected"
+    action.decided_at = utcnow()
+    action.result = json.dumps(jsonable_encoder(result), ensure_ascii=False)
+    s.add(action)
+    s.commit()
+    s.refresh(action)
+    return result
+
+
 @_guard
 def confirm(conversation_id: int, action_id: int, approve: bool, *, emit: Emit):
     with Session(get_engine()) as s:
@@ -318,27 +345,7 @@ def confirm(conversation_id: int, action_id: int, approve: bool, *, emit: Emit):
                 raise ServiceError(f"Azione già {action.status}")
             emit({"type": "start", "conversation_id": conv.id})
 
-            if approve:
-                stored = json.loads(action.args)
-                t = TOOLS[action.tool]
-                try:
-                    out = t.fn(s, t.validate(stored["args"]), stored.get("frozen") or {})
-                    result = _jsonable(out.result)
-                    action.status, action.undo = "approved", json.dumps(out.undo or {}, ensure_ascii=False)
-                except (ToolError, ServiceError) as e:
-                    s.rollback()
-                    result, action.status = {"error": str(e)}, "failed"
-                except Exception as e:
-                    s.rollback()
-                    print(f"[agent] errore eseguendo {action.tool}: {e!r}", flush=True)
-                    result, action.status = {"error": f"Errore interno: {e}"}, "failed"
-            else:
-                result, action.status = {"error": "L'utente ha rifiutato questa azione"}, "rejected"
-            action.decided_at = utcnow()
-            action.result = json.dumps(jsonable_encoder(result), ensure_ascii=False)
-            s.add(action)
-            s.commit()
-            s.refresh(action)
+            result = execute_action(s, action, approve)
             emit({"type": "action", "action": action_public(action)})
             _append(s, conv.id, Msg(role="tool", tool_call_id=action.tool_call_id, name=action.tool,
                                     result=result, meta=_call_meta(s, conv.id, action.tool_call_id)))

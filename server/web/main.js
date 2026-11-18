@@ -4,3 +4,4 @@ window.addEventListener("hashchange", route);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", route);
 mountAiDock();
 route();
+checkProposals();

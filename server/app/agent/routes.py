@@ -117,3 +117,21 @@ def actions(limit: int = Query(50, le=500), session: Session = Depends(get_sessi
 @router.post("/actions/{action_id}/undo")
 def undo(action_id: int, session: Session = Depends(get_session)):
     return loop.undo_action(session, action_id)
+
+
+# ---------- proposte dall'MCP: si decidono solo qui (autenticazione della dashboard) ----------
+
+class DecideIn(BaseModel):
+    approve: bool
+
+
+@router.get("/proposals")
+def list_proposals(session: Session = Depends(get_session)):
+    from . import proposals
+    return {"proposals": proposals.list_pending(session)}
+
+
+@router.post("/proposals/{action_id}")
+def decide_proposal(action_id: int, payload: DecideIn, session: Session = Depends(get_session)):
+    from . import proposals
+    return proposals.decide(session, action_id, payload.approve)

@@ -24,6 +24,9 @@ TIDB_SHARDS = int(os.environ.get("TIDB_SHARDS", "5"))
 
 # --- server MCP in sola lettura su /mcp: token dedicato, diverso da INGEST_TOKEN ---
 MCP_TOKEN = os.environ.get("MCP_TOKEN", "")
+# i client MCP possono proporre modifiche (da approvare nella dashboard). Spento: l'MCP resta in sola lettura
+MCP_PROPOSALS = os.environ.get("MCP_PROPOSALS", "false").strip().lower() in ("1", "true", "yes", "on")
+MCP_PROPOSALS_MAX = int(os.environ.get("MCP_PROPOSALS_MAX", "20"))
 
 # --- assistente IA (sezione "Assistente") ---
 AGENT_MODEL = os.environ.get("AGENT_MODEL", FOOD_LLM_MODEL)       # modello Gemini di default
