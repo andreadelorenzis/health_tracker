@@ -285,3 +285,73 @@ def test_analyze_result_normalizes_units(client, food_on, monkeypatch):
     for f in foods:
         service.normalize_unit(f)
     assert foods[0]["unit"] == "pz"
+
+
+# ---------- analisi in background ----------
+
+def _wait(client, aid, status="done", tries=200):
+    import time
+    for _ in range(tries):
+        a = client.get(f"/api/food/analyses/{aid}").json()
+        if a["status"] == status:
+            return a
+        time.sleep(0.02)
+    raise AssertionError(f"analisi {aid} ancora {a['status']}")
+
+
+def test_background_analysis_survives_reload(client, food_on, monkeypatch):
+    import threading
+    from app.food import day
+    gate = threading.Event()
+
+    def fake_plan(text, emit):
+        emit("🔎", "Cerco «banana»")
+        gate.wait(5)                                         # resta «running» finché il test non lo sblocca
+        emit("📊", "3 risultati")
+        return [{"meal_type": "colazione", "eaten_at": "2026-11-18T08:00", "text": text, "foods": [fake_item()]}]
+    monkeypatch.setattr(day, "plan_meals", fake_plan)
+
+    aid = client.post("/api/food/analyses", json={"query": "una banana"}).json()["id"]
+    cur = client.get("/api/food/analyses/current").json()["analysis"]      # «ricarica»: la ritrova
+    assert cur["id"] == aid and cur["status"] == "running" and cur["query"] == "una banana"
+    gate.set()
+    a = _wait(client, aid)
+    assert [s["text"] for s in a["steps"]] == ["Cerco «banana»", "3 risultati"]
+    assert client.get(f"/api/food/analyses/{aid}?after=1").json()["steps"][0]["text"] == "3 risultati"
+    assert a["result"]["meals"][0]["foods"][0]["name"] == "Banana" and a["draft"] is None
+
+    draft = {"text": "una banana", "meals": [{"meal_type": "spuntino", "eaten_at": "2026-11-17T10:30", "items": []}]}
+    assert client.put(f"/api/food/analyses/{aid}/draft", json={"draft": draft}).status_code == 200
+    assert client.get("/api/food/analyses/current").json()["analysis"]["draft"] == draft
+
+    assert client.post(f"/api/food/analyses/{aid}/close").status_code == 200
+    assert client.get("/api/food/analyses/current").json()["analysis"] is None
+    assert client.put(f"/api/food/analyses/{aid}/draft", json={"draft": draft}).status_code == 400
+
+
+def test_background_analysis_error_and_replacement(client, food_on, monkeypatch):
+    from app.food import day
+
+    def boom(text, emit):
+        raise RuntimeError("modello in crisi")
+    monkeypatch.setattr(day, "plan_meals", boom)
+    first = client.post("/api/food/analyses", json={"query": "pasta"}).json()["id"]
+    assert _wait(client, first, "error")["error"] == "modello in crisi"
+    second = client.post("/api/food/analyses", json={"query": "riso"}).json()["id"]
+    assert client.get(f"/api/food/analyses/{first}").json()["status"] == "closed"   # sostituita
+    _wait(client, second, "error")
+    assert client.post("/api/food/analyses", json={"query": "x"}).status_code == 400
+    assert client.get("/api/food/analyses/current", headers={"Authorization": ""}).status_code == 401
+
+
+def test_running_analysis_marked_interrupted_on_restart(client):
+    from sqlmodel import Session
+    from app.db import get_engine
+    from app.food import jobs
+    from app.models import FoodAnalysis
+    with Session(get_engine()) as s:
+        s.add(FoodAnalysis(query="pizza"))
+        s.commit()
+        jobs.recover(s)
+    a = client.get("/api/food/analyses/current").json()["analysis"]
+    assert a["status"] == "error" and "riavvio" in a["error"]

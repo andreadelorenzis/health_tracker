@@ -136,6 +136,22 @@ class CatalogItem(SQLModel, table=True):
     notes: str = ""                          # es. "1 capsula ≈ 1 g", lo legge anche l'AI
 
 
+class FoodAnalysis(SQLModel, table=True):
+    """Analisi di un testo di pasti, eseguita in background: sopravvive a ricarica della pagina e cambio scheda.
+
+    running → done | error; closed quando la bozza viene salvata o scartata (o sostituita da una nuova analisi).
+    """
+    id: int | None = Field(default=None, primary_key=True)
+    status: str = Field(default="running", index=True)
+    query: str = ""
+    steps: str = "[]"                        # JSON [{icon, text, level, t}]
+    result: str = ""                         # JSON {"meals": [...]} di day.plan_meals
+    draft: str = ""                          # JSON della bozza modificata nell'anteprima (formato del client)
+    error: str = ""
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 class AgentConversation(SQLModel, table=True):
     """Una chat con l'assistente. I messaggi sono nel formato neutro (agent/types.py)."""
     id: int | None = Field(default=None, primary_key=True)

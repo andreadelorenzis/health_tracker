@@ -76,6 +76,47 @@ def analyze(payload: AnalyzeIn):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+# ---------- analisi in background (pagina Pasti): sopravvive a ricarica e cambio scheda ----------
+
+class AnalysisIn(BaseModel):
+    query: str = Field(max_length=4000)
+
+
+class DraftIn(BaseModel):
+    draft: dict
+
+
+@router.post("/api/food/analyses", dependencies=[Depends(require_dashboard), Depends(require_food)])
+def start_analysis(payload: AnalysisIn, session: Session = Depends(get_session)):
+    _check_query(payload.query)
+    from . import jobs
+    return jobs.start(session, payload.query)
+
+
+@router.get("/api/food/analyses/current", dependencies=[Depends(require_dashboard)])
+def current_analysis(session: Session = Depends(get_session)):
+    from . import jobs
+    return {"analysis": jobs.current(session)}
+
+
+@router.get("/api/food/analyses/{analysis_id}", dependencies=[Depends(require_dashboard)])
+def get_analysis(analysis_id: int, after: int = Query(0, ge=0), session: Session = Depends(get_session)):
+    from . import jobs
+    return jobs.get(session, analysis_id, after)
+
+
+@router.put("/api/food/analyses/{analysis_id}/draft", dependencies=[Depends(require_dashboard)])
+def save_analysis_draft(analysis_id: int, payload: DraftIn, session: Session = Depends(get_session)):
+    from . import jobs
+    return jobs.save_draft(session, analysis_id, payload.draft)
+
+
+@router.post("/api/food/analyses/{analysis_id}/close", dependencies=[Depends(require_dashboard)])
+def close_analysis(analysis_id: int, session: Session = Depends(get_session)):
+    from . import jobs
+    return jobs.close(session, analysis_id)
+
+
 @router.post("/api/food/transcribe", dependencies=[Depends(require_dashboard), Depends(require_food)])
 def transcribe_audio(file: UploadFile):
     data = file.file.read(MAX_AUDIO_BYTES + 1)

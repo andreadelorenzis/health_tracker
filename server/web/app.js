@@ -922,7 +922,6 @@ function localInputValue(d = new Date()) {
 
 // anteprima del pasto analizzato, conservata se la vista viene ridisegnata
 let foodDraft = null;
-function draftChanged() {}
 
 function draftItem(f) {
   const amount = Number(f.amount) || 0, amountG = Number(f.amount_g) || 0;
@@ -944,7 +943,7 @@ function renderPreview() {
   if (!meals.length) {
     $p.innerHTML = `<p class="muted">Nessun alimento riconosciuto.</p>
       <div class="actions"><button class="btn" id="cancel-meal">Chiudi</button></div>`;
-    document.getElementById("cancel-meal").onclick = () => { foodDraft = null; renderPreview(); };
+    document.getElementById("cancel-meal").onclick = () => { foodDraft = null; closeAnalysis(); renderPreview(); };
     return;
   }
   const totals = (items) => Object.fromEntries(MACROS.map((m) => [m, items.reduce((a, it) => a + itemValue(it, m), 0)]));
@@ -1015,7 +1014,7 @@ function renderPreview() {
     draftChanged();
     renderPreview();
   }));
-  document.getElementById("cancel-meal").onclick = () => { foodDraft = null; renderPreview(); };
+  document.getElementById("cancel-meal").onclick = () => { foodDraft = null; closeAnalysis(); renderPreview(); };
   document.getElementById("save-meal").onclick = saveMeal;
 }
 
@@ -1033,11 +1032,13 @@ async function saveMeal() {
       done.push(m);
     }
     foodDraft = null;
+    closeAnalysis();
     document.getElementById("meal-text").value = "";
     await route();
     if (done.length > 1) toast(`✓ ${done.length} pasti salvati`);
   } catch (e) {
     foodDraft.meals = foodDraft.meals.filter((m) => !done.includes(m));   // non risalvare quelli già fatti
+    draftChanged();
     renderPreview();
     alertBox("Salvataggio non riuscito", `${done.length ? `${done.length} pasti salvati, gli altri no: ` : ""}${e.message}`);
   }
@@ -1049,6 +1050,85 @@ function addStep($steps, ev) {
   div.innerHTML = `<span class="t">${ev.t != null ? `+${Number(ev.t).toFixed(1)}s` : ""}</span>${esc(ev.icon || "")} ${esc(ev.text)}`;
   $steps.appendChild(div);
   $steps.scrollTop = $steps.scrollHeight;
+}
+
+// L'analisi gira sul server (FoodAnalysis): qui si legge a intervalli, quindi ricaricando la pagina o cambiando
+// scheda non si perde. Anche la bozza modificata nell'anteprima viene salvata sul server.
+const foodJob = { id: null, n: 0, gen: 0, saveTimer: null };
+
+function draftChanged() {
+  if (!foodJob.id || !foodDraft) return;
+  clearTimeout(foodJob.saveTimer);
+  const id = foodJob.id, draft = foodDraft;
+  foodJob.saveTimer = setTimeout(() => {
+    sendJson("PUT", `/api/food/analyses/${id}/draft`, { draft }).catch(() => {});
+  }, 500);
+}
+
+function closeAnalysis() {
+  clearTimeout(foodJob.saveTimer);
+  const id = foodJob.id;
+  foodJob.id = null;
+  foodJob.gen++;
+  if (id) authFetch(`/api/food/analyses/${id}/close`, { method: "POST" }).catch(() => {});
+}
+
+function draftFromResult(a) {
+  if (a.draft) return a.draft;
+  const meals = a.result.meals.map((m) => ({ meal_type: m.meal_type, eaten_at: m.eaten_at, text: m.text, items: m.foods.map(draftItem) }));
+  return { text: a.query, meals };
+}
+
+// mostra lo stato di un'analisi (passi nuovi, anteprima o errore) e continua a leggerla finché è in corso
+function showAnalysis(a, gen) {
+  const $steps = document.getElementById("steps"), $btn = document.getElementById("analyze");
+  if (!$steps || gen !== foodJob.gen) return;                 // pagina cambiata o analisi sostituita
+  $steps.hidden = false;
+  a.steps.forEach((ev) => addStep($steps, ev));
+  foodJob.n = a.n_steps;
+  const running = a.status === "running";
+  $steps.classList.toggle("running", running);
+  if ($btn) $btn.disabled = running || !$btn.dataset.enabled;
+  if (running) {
+    setTimeout(() => pollAnalysis(gen), 800);
+  } else if (a.status === "done") {
+    const t = a.result.t;
+    if (!foodDraft || foodDraft._job !== a.id) {
+      foodDraft = { ...draftFromResult(a), _job: a.id };
+    }
+    const nItems = foodDraft.meals.reduce((x, m) => x + m.items.length, 0);
+    if (!$steps.querySelector(".step.done")) {
+      addStep($steps, { icon: "✅", text: `Fatto: ${foodDraft.meals.length > 1 ? `${foodDraft.meals.length} pasti, ` : ""}${nItems} voci da controllare qui sotto`, level: "ok done", t });
+    }
+    renderPreview();
+  } else if (a.status === "error") {
+    addStep($steps, { icon: "❌", text: a.error || "Analisi non riuscita", level: "error" });
+    closeAnalysis();                                           // l'errore si è visto: non riproporlo al prossimo caricamento
+  }
+}
+
+async function pollAnalysis(gen) {
+  if (gen !== foodJob.gen || !foodJob.id || !document.getElementById("steps")) return;
+  try {
+    const a = await (await authFetch(`/api/food/analyses/${foodJob.id}?after=${foodJob.n}`)).json();
+    showAnalysis(a, gen);
+  } catch (e) {
+    if (gen === foodJob.gen) setTimeout(() => pollAnalysis(gen), 3000);   // server momentaneamente irraggiungibile: riprova
+  }
+}
+
+// all'apertura della pagina: riprende l'analisi aperta sul server, se c'è
+async function resumeAnalysis() {
+  let a = null;
+  try { a = (await (await authFetch("/api/food/analyses/current")).json()).analysis; } catch (_) { return; }
+  if (!a || !document.getElementById("steps")) return;
+  if (foodJob.id !== a.id) foodDraft = null;
+  foodJob.id = a.id;
+  foodJob.n = 0;
+  const gen = ++foodJob.gen;
+  document.getElementById("meal-text").value = a.query;
+  document.getElementById("steps").innerHTML = "";
+  showAnalysis(a, gen);
 }
 
 async function analyzeMeal() {
@@ -1063,22 +1143,15 @@ async function analyzeMeal() {
   $steps.innerHTML = "";
   $steps.classList.add("running");
   addStep($steps, { icon: "⏳", text: "Invio al server…" });
+  const gen = ++foodJob.gen;
   try {
-    const r = await postJson("/api/food/analyze", { query: text, split: true });
-    await readNdjson(r, (ev) => {
-      if (ev.type === "step") addStep($steps, ev);
-      else if (ev.type === "error") addStep($steps, { icon: "❌", text: ev.detail, level: "error", t: ev.t });
-      else if (ev.type === "result") {
-        const meals = ev.meals.map((m) => ({ meal_type: m.meal_type, eaten_at: m.eaten_at, text: m.text, items: m.foods.map(draftItem) }));
-        const nItems = meals.reduce((a, m) => a + m.items.length, 0);
-        addStep($steps, { icon: "✅", text: `Fatto: ${meals.length > 1 ? `${meals.length} pasti, ` : ""}${nItems} voci da controllare qui sotto`, level: "ok", t: ev.t });
-        foodDraft = { text, meals };
-        renderPreview();
-      }
-    });
+    const a = await (await postJson("/api/food/analyses", { query: text })).json();
+    if (gen !== foodJob.gen) return;
+    foodJob.id = a.id;
+    foodJob.n = 0;
+    showAnalysis(a, gen);
   } catch (e) {
     addStep($steps, { icon: "❌", text: e.message, level: "error" });
-  } finally {
     $steps.classList.remove("running");
     $btn.disabled = false;
   }
@@ -1378,7 +1451,7 @@ async function viewFood() {
         <button class="btn" id="mic" title="Detta il pasto">🎤</button>
         <input type="file" id="audio-file" accept="audio/*" capture hidden>
         <span class="spacer"></span>
-        <button class="btn primary" id="analyze"${cfg.food_enabled ? "" : " disabled"}>Analizza</button>
+        <button class="btn primary" id="analyze"${cfg.food_enabled ? ' data-enabled="1"' : " disabled"}>Analizza</button>
       </div>
       <div id="steps" class="steps" hidden></div>
       <div id="preview" class="preview"></div>
@@ -1403,6 +1476,7 @@ async function viewFood() {
 
   if (foodDraft) document.getElementById("meal-text").value = foodDraft.text;
   renderPreview();
+  resumeAnalysis();
   setupVoice();
   document.getElementById("analyze").onclick = analyzeMeal;
   document.getElementById("meal-text").addEventListener("keydown", (e) => {

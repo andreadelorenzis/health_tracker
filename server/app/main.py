@@ -37,6 +37,9 @@ def _warmup_food():
 @asynccontextmanager
 async def lifespan(_app):
     get_engine()
+    from .food import jobs
+    with Session(get_engine()) as s:
+        jobs.recover(s)
     if food.enabled():
         threading.Thread(target=_warmup_food, daemon=True).start()
     coach.start_scheduler()
