@@ -93,6 +93,7 @@ class Meal(SQLModel, table=True):
     meal_type: str | None = None             # colazione | pranzo | cena | spuntino
     raw_text: str = ""                       # frase originale scritta o dettata
     source: str = "dashboard"
+    saved_meal_id: int | None = None         # registrato da un pasto salvato (per i pasti più usati)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
@@ -128,12 +129,44 @@ class CatalogItem(SQLModel, table=True):
     aliases: str = ""                        # separati da virgola
     kind: str = "supplement"                 # food | supplement
     default_unit: str = "g"
+    default_amount: float = 0                # dose fissa (integratori) o porzione abituale; 0 = non indicata
     calories_100g: float = 0
     protein_100g: float = 0
     carbs_100g: float = 0
     fat_100g: float = 0
     fiber_100g: float = 0
     notes: str = ""                          # es. "1 capsula ≈ 1 g", lo legge anche l'AI
+
+
+class SavedMeal(SQLModel, table=True):
+    """Pasto salvato («I miei pasti»), da registrare di nuovo con un tocco."""
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    meal_type: str | None = None             # tipo proposto quando lo si registra
+    notes: str = ""
+    use_count: int = 0
+    last_used_at: NaiveDatetime | None = None
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
+class SavedMealItem(SQLModel, table=True):
+    """Voce di un pasto salvato: stessi campi di MealItem, senza i valori finali (si ricalcolano registrando)."""
+    id: int | None = Field(default=None, primary_key=True)
+    saved_meal_id: int = Field(foreign_key="savedmeal.id", index=True, ondelete="CASCADE")
+    kind: str = "food"
+    source: str = "db"
+    ref_id: str | None = None
+    name: str
+    brand: str | None = None
+    amount: float
+    unit: str = "g"
+    amount_g: float = 0
+    estimated_amount: bool = False
+    base_calories_100g: float = 0
+    base_protein_100g: float = 0
+    base_carbs_100g: float = 0
+    base_fat_100g: float = 0
+    base_fiber_100g: float = 0
 
 
 class FoodAnalysis(SQLModel, table=True):

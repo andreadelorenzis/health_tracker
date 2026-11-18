@@ -60,6 +60,9 @@ _DATA_FIXES = (
     # alimenti contati a pezzi salvati come «1 g (≈118 g)»: erano «1 pz» (stessa regola di service.normalize_unit)
     "UPDATE mealitem SET unit = 'pz' WHERE kind = 'food' AND unit = 'g' AND estimated_amount = 1 "
     "AND amount > 0 AND amount <= 20 AND abs(amount - amount_g) > 0.5",
+    # nomi e unità del catalogo senza spazi in fondo («L-teanina »): ora li toglie anche CatalogIn
+    "UPDATE catalogitem SET name = trim(name), default_unit = trim(default_unit) "
+    "WHERE name != trim(name) OR default_unit != trim(default_unit)",
 )
 
 

@@ -1210,6 +1210,7 @@ function mealHtml(m) {
     <div class="meal-head">
       <b>${timeFmt.format(t)}</b>${m.meal_type ? ` <span class="tag">${esc(m.meal_type)}</span>` : ""}
       <span class="kcal">${n0(m.totals.calories)} kcal</span>
+      <button class="btn ghost small" data-save-meal="${m.id}" title="Salva tra i miei pasti">☆</button>
       <button class="btn ghost small" data-edit-meal="${m.id}" title="Modifica pasto">✏️</button>
       <button class="btn ghost small" data-del-meal="${m.id}" title="Elimina pasto">🗑</button>
     </div>
@@ -1376,6 +1377,17 @@ function bindMealButtons($root) {
     try { await authFetch(`/api/meals/${b.dataset.delMeal}`, { method: "DELETE" }); await route(); }
     catch (e) { alertBox("Errore", e.message); }
   }));
+  $root.querySelectorAll("[data-save-meal]").forEach((b) => b.addEventListener("click", async () => {
+    const meal = mealsById.get(Number(b.dataset.saveMeal));
+    if (!meal) return;
+    const t = new Date(meal.eaten_at);
+    const def = `${(meal.meal_type || "pasto").replace(/^./, (c) => c.toUpperCase())} del ${shortDate.format(t)}`;
+    const name = await modal({ title: "Salva tra i miei pasti", html: "Lo ritrovi in <b>I miei pasti</b>, pronto da registrare con un tocco.",
+                               input: true, type: "text", value: def, ok: "Salva" });
+    if (!name) return;
+    try { await postJson(`/api/meals/${meal.id}/save-as`, { name }); toast("✓ Salvato tra i miei pasti"); }
+    catch (e) { alertBox("Errore", e.message); }
+  }));
   $root.querySelectorAll("[data-edit-meal]").forEach((b) => b.addEventListener("click", () => {
     const meal = mealsById.get(Number(b.dataset.editMeal));
     if (meal) openMealEditor(b.closest(".meal"), meal);
@@ -1400,49 +1412,69 @@ function historyHtml(meals) {
   }).join("");
 }
 
-function catalogHtml(items) {
-  return `<details class="card section" id="catalog">
-    <summary>Catalogo personale (${items.length})</summary>
-    <p class="muted" style="margin-top:0">Integratori e alimenti abituali: l'AI li cerca prima del database. Valori per 100 g;
-      nelle note puoi scrivere conversioni come “1 capsula ≈ 1 g”.</p>
-    <div class="table-wrap" style="margin:0"><table class="items">
-      <thead><tr><th>Nome</th><th>Tipo</th><th>Unità</th><th>kcal</th><th>P</th><th>C</th><th>G</th><th class="hide-sm">Note</th><th></th></tr></thead>
-      <tbody>${items.map((c) => `<tr>
-        <td>${esc(c.name)}${c.aliases ? `<br><span class="muted" style="font-size:.8rem">${esc(c.aliases)}</span>` : ""}</td>
-        <td>${c.kind === "supplement" ? "integratore" : "alimento"}</td><td>${esc(c.default_unit)}</td>
-        <td>${n0(c.calories_100g)}</td><td>${n1(c.protein_100g)}</td><td>${n1(c.carbs_100g)}</td><td>${n1(c.fat_100g)}</td>
-        <td class="hide-sm" style="white-space:normal">${esc(c.notes)}</td>
-        <td><button class="btn ghost small" data-del-cat="${c.id}" title="Elimina">✕</button></td></tr>`).join("")}</tbody>
-    </table></div>
-    <form class="catalog-form" id="catalog-form">
-      <input class="field wide" name="name" placeholder="Nome (es. Whey Isolate)" required>
-      <input class="field wide" name="aliases" placeholder="Alias, separati da virgola">
-      <select class="field" name="kind"><option value="supplement">integratore</option><option value="food">alimento</option></select>
-      <input class="field" name="default_unit" placeholder="Unità (g, mg, capsule…)" value="g">
-      <input class="field" name="calories_100g" type="number" step="any" min="0" placeholder="kcal/100g">
-      <input class="field" name="protein_100g" type="number" step="any" min="0" placeholder="Proteine">
-      <input class="field" name="carbs_100g" type="number" step="any" min="0" placeholder="Carboidrati">
-      <input class="field" name="fat_100g" type="number" step="any" min="0" placeholder="Grassi">
-      <input class="field" name="fiber_100g" type="number" step="any" min="0" placeholder="Fibre">
-      <input class="field wide" name="notes" placeholder="Note (es. 1 capsula ≈ 1 g)">
-      <button class="btn primary" type="submit">Aggiungi</button>
-    </form>
-  </details>`;
+const FOOD_TABS = [["", "Registro"], ["saved", "I miei pasti"]];
+function foodHeader(tab, sub) {
+  return `<h1>Pasti</h1>
+    <div class="seg gym-tabs" role="tablist">${FOOD_TABS.map(([k, l]) => `<a role="tab" href="#/food${k ? "/" + k : ""}" aria-pressed="${k === tab}">${l}</a>`).join("")}</div>
+    ${sub ? `<p class="sub">${sub}</p>` : ""}`;
 }
 
-async function viewFood() {
+// tipo di pasto dall'ora, come guess_meal_type sul server
+function guessMealType(d = new Date()) {
+  const h = d.getHours() + d.getMinutes() / 60;
+  return h < 10.5 ? "colazione" : h < 15 ? "pranzo" : h < 18.5 ? "spuntino" : "cena";
+}
+const doseLabel = (c) => (c.default_amount ? qty(c.default_amount, c.default_unit) : "");
+
+// integratori di oggi: quelli presi, e quelli del catalogo da registrare con un tocco (dose fissa, pasto dell'ora)
+function supplementsCardHtml(today, catalog) {
+  const supps = catalog.items.filter((c) => c.kind === "supplement");
+  const taken = new Set(catalog.taken_today || []);
+  const extra = today.supplements.filter((s) => !s.catalog_id || !supps.some((c) => c.id === s.catalog_id));
+  if (!supps.length && !extra.length) return "";
+  const amountOf = (c) => today.supplements.filter((s) => s.catalog_id === c.id).map((s) => qty(s.amount, s.unit)).join(" + ");
+  return `<div class="card" id="supp-card"><h2>Integratori di oggi</h2>
+    <div class="chips">
+      ${supps.map((c) => taken.has(c.id)
+        ? `<span class="chip">✓ ${esc(c.name)} ${esc(amountOf(c))}</span>`
+        : `<button class="chip todo" data-take="${c.id}" title="Registra ${esc(c.name)}${c.default_amount ? ` (${esc(doseLabel(c))})` : ""}">+ ${esc(c.name)}${c.default_amount ? ` ${esc(doseLabel(c))}` : ""}</button>`).join("")}
+      ${extra.map((s) => `<span class="chip">✓ ${esc(s.name)} ${qty(s.amount, s.unit)}</span>`).join("")}
+    </div>
+    ${supps.length ? `<p class="muted draft-note">Tocca un integratore per registrarlo adesso con la sua dose fissa. Dosi e nuovi integratori in <a href="#/food/saved">I miei pasti</a>.</p>` : ""}
+  </div>`;
+}
+
+function bindSupplementChips($root, catalog) {
+  $root.querySelectorAll("[data-take]").forEach((b) => b.addEventListener("click", async () => {
+    const c = catalog.items.find((x) => x.id === Number(b.dataset.take));
+    if (!c) return;
+    let amount = c.default_amount || null;
+    if (!amount) {
+      const v = await modal({ title: `Quanto ${c.name}?`, html: `Quantità in ${esc(c.default_unit)}. Per non doverla scrivere ogni volta, imposta la dose fissa in I miei pasti → Integratori.`,
+                              input: true, type: "number", ok: "Registra" });
+      amount = Number(v);
+      if (!amount) return;
+    }
+    b.disabled = true;
+    try {
+      await postJson(`/api/food/catalog/${c.id}/apply`, { meal_type: guessMealType(), amount });
+      toast(`✓ ${c.name} registrato`);
+      await route(true);
+    } catch (e) { b.disabled = false; alertBox("Errore", e.message); }
+  }));
+}
+
+async function viewFood(h = "") {
+  if (h.startsWith("#/food/saved")) return viewFoodSaved(h);
   const [cfg, daily, list, catalog] = await Promise.all([
     api("/api/config"), api("/api/meals/daily?days=30"), api("/api/meals?limit=300"), api("/api/food/catalog"),
   ]);
   const days = daily.days, today = days[days.length - 1];
   const last7 = days.slice(-7).filter((d) => d.meals);
   const avg7 = last7.length ? last7.reduce((a, d) => a + d.calories, 0) / last7.length : null;
-  let catalogOpen = false;
-  try { catalogOpen = sessionStorage.getItem("catalogOpen") === "1"; } catch (_) {}
 
   $view.innerHTML = `
-    <h1>Pasti</h1>
-    <p class="sub">Scrivi o detta cosa hai mangiato, anche più pasti insieme: l'AI li divide, deduce tipo, giorno e ora («ieri sera», «alle 13»), cerca gli alimenti e calcola i valori. Tu controlli e salvi.</p>
+    ${foodHeader("", "Scrivi o detta cosa hai mangiato, anche più pasti insieme: l'AI li divide, deduce tipo, giorno e ora («ieri sera», «alle 13»), cerca gli alimenti e calcola i valori. Tu controlli e salvi. Per i pasti che ripeti spesso usa <a href=\"#/food/saved\">I miei pasti</a>, senza IA.")}
     ${cfg.food_enabled ? "" : `<div class="card notice">Analisi AI non configurata: imposta <code>GEMINI_API_KEY</code> e
       <code>TIDB_HOST</code>/<code>TIDB_USER</code>/<code>TIDB_PASSWORD</code> nel file <code>.env</code> e riavvia il container.</div>`}
     <div class="card">
@@ -1464,15 +1496,13 @@ async function viewFood() {
       ${kpi("Fibre", n0(today.fiber), "g")}
     </div>
     <div class="card" id="goals-card"><p class="muted">Caricamento…</p></div>
-    ${today.supplements.length ? `<div class="card"><h2>Integratori di oggi</h2><div class="chips">
-      ${today.supplements.map((s) => `<span class="chip">${esc(s.name)} ${qty(s.amount, s.unit)}</span>`).join("")}</div></div>` : ""}
+    ${supplementsCardHtml(today, catalog)}
     <div class="card section">
       <h2>Calorie al giorno <span class="muted" style="font-weight:400">(ultimi 30 giorni)</span></h2>
       <div class="chart"><canvas id="kcal"></canvas></div>
     </div>
     <h2 class="section" style="margin-top:22px">Storico</h2>
-    ${historyHtml(list.meals)}
-    ${catalogHtml(catalog.items)}`;
+    ${historyHtml(list.meals)}`;
 
   if (foodDraft) document.getElementById("meal-text").value = foodDraft.text;
   renderPreview();
@@ -1487,21 +1517,7 @@ async function viewFood() {
   mountGoals(document.getElementById("goals-card")).catch(() => {});
   bindMealButtons($view);
 
-  const $cat = document.getElementById("catalog");
-  $cat.open = catalogOpen;
-  $cat.addEventListener("toggle", () => { try { sessionStorage.setItem("catalogOpen", $cat.open ? "1" : "0"); } catch (_) {} });
-  $cat.querySelectorAll("[data-del-cat]").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmBox("Eliminare questa voce dal catalogo?"))) return;
-    try { await authFetch(`/api/food/catalog/${b.dataset.delCat}`, { method: "DELETE" }); await route(); }
-    catch (e) { alertBox("Errore", e.message); }
-  }));
-  document.getElementById("catalog-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(e.target));
-    for (const k of ["calories_100g", "protein_100g", "carbs_100g", "fat_100g", "fiber_100g"]) data[k] = Number(data[k]) || 0;
-    try { await postJson("/api/food/catalog", data); await route(); }
-    catch (err) { alertBox("Errore", err.message); }
-  });
+  bindSupplementChips($view, catalog);
 
   chart("kcal", {
     type: "bar",
@@ -1835,7 +1851,7 @@ let homeRoute = "#/activities";             // dashboard.js la sostituisce con l
 const LIST_ROUTES = ["#/activities", "#/runs"];
 registerView("#/activities", "activities", () => viewActivities());
 registerView("#/runs", "runs", () => viewHome());
-registerView("#/food", "food", () => viewFood());
+registerView("#/food", "food", (h) => viewFood(h));
 registerView("#/ai", "", () => { location.replace("#/"); openAiDock(); });
 
 // Ridisegna la pagina aperta dopo una modifica dell'assistente (conferma o annulla), senza «Caricamento…» e

@@ -144,7 +144,7 @@ def test_daily_totals_and_supplements(client):
     today = days[-1]
     assert today["meals"] == 2
     assert today["calories"] == pytest.approx(105.0)
-    assert today["supplements"] == [{"name": "Creatina monoidrato", "unit": "g", "amount": 6}]
+    assert today["supplements"] == [{"name": "Creatina monoidrato", "unit": "g", "amount": 6, "catalog_id": None}]
     assert all(d["meals"] == 0 for d in days[:-1])
 
 

@@ -294,7 +294,8 @@ def delete_meal(session: Session, a: MealIdIn, frozen: dict):
 def _catalog_lines(c: dict) -> list[str]:
     macro = ", ".join(f"{k} {c[f'{k}_100g']:g}" for k in ("calories", "protein", "carbs", "fat", "fiber")
                       if c.get(f"{k}_100g"))
-    return [f"Tipo: {c['kind']} · unità: {c['default_unit']}", f"Per 100 g: {macro or 'nessun valore'}"] + \
+    dose = f" · dose fissa: {c['default_amount']:g} {c['default_unit']}" if c.get("default_amount") else ""
+    return [f"Tipo: {c['kind']} · unità: {c['default_unit']}{dose}", f"Per 100 g: {macro or 'nessun valore'}"] + \
         ([f"Alias: {c['aliases']}"] if c.get("aliases") else []) + ([f"Note: {c['notes']}"] if c.get("notes") else [])
 
 
@@ -316,6 +317,7 @@ class UpdateCatalogIn(BaseModel):
     aliases: str | None = None
     kind: Literal["food", "supplement"] | None = None
     default_unit: str | None = None
+    default_amount: float | None = Field(None, ge=0, le=100000, description="Dose fissa (integratori)")
     calories_100g: float | None = Field(None, ge=0, le=1000)
     protein_100g: float | None = Field(None, ge=0, le=100)
     carbs_100g: float | None = Field(None, ge=0, le=100)

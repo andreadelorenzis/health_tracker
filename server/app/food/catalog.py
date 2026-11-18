@@ -37,7 +37,8 @@ def catalog_row(i: CatalogItem) -> dict:
     """Stesso formato delle righe TiDB, più i campi che servono all'AI."""
     return {
         "id": f"catalog:{i.id}", "source": "catalog", "kind": i.kind,
-        "name": i.name, "brand": "", "default_unit": i.default_unit, "notes": i.notes,
+        "name": i.name, "brand": "", "default_unit": i.default_unit, "default_amount": i.default_amount or None,
+        "notes": i.notes,
         "calories_100g": i.calories_100g, "protein_100g": i.protein_100g,
         "carbs_100g": i.carbs_100g, "fat_100g": i.fat_100g, "fiber_100g": i.fiber_100g,
     }

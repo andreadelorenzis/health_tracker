@@ -182,7 +182,12 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
 - **Modifica**: nello storico ogni pasto ha la matita ✏️ per cambiare data, ora, tipo e quantità, togliere voci o aggiungerne altre con una frase. Il pulsante **100 g** di ogni voce apre i valori per 100 g (kcal, proteine, carboidrati, grassi, fibre) da correggere, ad esempio fibre mancanti nel DB. La correzione vale solo per quella voce: non tocca il catalogo né gli altri pasti.
 - **Token**: al primo inserimento la dashboard chiede `INGEST_TOKEN` e lo ricorda nel browser. Con `DASHBOARD_NO_TOKEN=true` nel file `.env`, dalla rete di casa la dashboard non lo chiede più; l'app HealthSync e l'import lo usano sempre. È una comodità per la LAN, non una protezione verso Internet: dietro Docker il server può vedere tutte le richieste come interne.
 - **Voce**: su `localhost` usa la dettatura del browser. Dal telefono in HTTP apre il registratore e trascrive l'audio con Gemini, perché Chrome blocca il microfono sulle pagine non HTTPS.
-- **Integratori**: si gestiscono nel **catalogo personale**, in fondo alla pagina, con unità (g, mg, capsule, UI), macro facoltative e note come "1 capsula ≈ 1 g". Vengono salvati come voci di tipo integratore e riassunti per giorno.
+- **I miei pasti** (scheda della pagina Pasti): pasti, alimenti e integratori che ripeti spesso, da registrare con un tocco, senza IA.
+  - **Pasti salvati**: si creano da zero (cercando le voci nel catalogo e nel DB, o descrivendole con una frase) oppure dallo storico con ☆. **Registra** chiede pasto (colazione, pranzo, spuntino, cena), giorno, ora facoltativa e porzione.
+  - **Alimenti** e **Integratori**: il catalogo personale, diviso in due. Valori per 100 g, unità e una **dose fissa** (o porzione abituale); nelle note le conversioni come «1 capsula ≈ 1 g». L'IA dei pasti li cerca prima del DB e, per gli integratori, usa sempre nome e unità del catalogo («2 pillole» di un integratore in capsule diventano «2 capsule») e la dose fissa se non ne dici un'altra.
+  - Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello; altrimenti si crea il pasto all'orario tipico.
+  - Nel Registro, la card **Integratori di oggi** mostra quelli presi e, tratteggiati, quelli del catalogo ancora da prendere: un tocco li registra subito con la dose fissa.
+  - L'assistente fa lo stesso con i tool `list_saved_meals`, `save_meal_template`, `update_saved_meal`, `delete_saved_meal`, `log_saved_meal` e `log_catalog_item`, sempre con conferma.
 - **Privacy**: i testi e gli audio dei pasti vengono inviati a Google (Gemini). Lo storico resta nel database locale.
 
 ## Assistente

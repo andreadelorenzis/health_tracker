@@ -88,7 +88,8 @@ SYSTEM_INSTRUCTION = (
     "Do NOT re-query or search alternative spellings.\n"
     "4. IDS: You MUST populate `ref_id` and `source` with the exact `id` and `source` of the chosen result.\n"
     "5. SUPPLEMENTS: set `kind` to 'supplement' for supplements (and for catalog results whose kind is 'supplement'). "
-    "Keep `amount` and `unit` as stated by the user (e.g. 6 g, 400 mg, 2 capsule, 1000 UI). For `amount_g`: mg -> divide by 1000; "
+    "Keep `amount` and `unit` as stated by the user (e.g. 6 g, 400 mg, 2 capsule, 1000 UI). If the user gives no dose and the "
+    "catalog result has a `default_amount`, use `default_amount` and `default_unit`. For `amount_g`: mg -> divide by 1000; "
     "capsules or other units -> use the result's `notes` (e.g. '1 capsula ≈ 1 g'), otherwise 0.\n"
     "6. MATH: Calculate `final_x = (base_x_100g * amount_g) / 100` for calories, protein, carbs, fat and fiber. "
     "Missing base values count as 0."
@@ -272,6 +273,8 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
     food.update(ref_id=row["id"], source=row["source"], name=row["name"], brand=row.get("brand") or "")
     if row.get("kind") == "supplement":
         food["kind"] = "supplement"
+        if row["source"] == "catalog":
+            food["unit"] = catalog_unit(food.get("unit"), row.get("default_unit"))
     for m in MACROS:
         true = row.get(f"{m}_100g") or 0.0
         if abs((food.get(f"base_{m}_100g") or 0) - true) > 0.05:
@@ -279,6 +282,22 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
         food[f"base_{m}_100g"] = true
         food[f"final_{m}"] = round(true * (food.get("amount_g") or 0) / 100, 2)
     return changed
+
+
+# sinonimi di «un pezzo» per gli integratori: «2 pillole» di un integratore in capsule sono 2 capsule
+COUNT_UNITS = {"capsula", "capsule", "cps", "pillola", "pillole", "pastiglia", "pastiglie", "compressa", "compresse",
+               "softgel", "perla", "perle", "pz", "pezzo", "pezzi", "tavoletta", "tavolette"}
+
+
+def catalog_unit(unit: str | None, default_unit: str | None) -> str:
+    """Unità di un integratore del catalogo: quella del catalogo se è la stessa (a meno di maiuscole e spazi)
+    o un sinonimo di conteggio, altrimenti quella detta dall'utente (es. mg invece di g)."""
+    u, d = (unit or "").strip(), (default_unit or "").strip()
+    if not d:
+        return u or "g"
+    if not u or u.casefold() == d.casefold() or (u.casefold() in COUNT_UNITS and d.casefold() in COUNT_UNITS):
+        return d
+    return u
 
 
 def transcribe(audio: bytes, mime_type: str) -> str:

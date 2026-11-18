@@ -2,7 +2,7 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlmodel import Session, select
 
 from .. import config
@@ -37,6 +37,7 @@ class MealIn(BaseModel):
     meal_type: str | None = None
     raw_text: str = ""
     source: str = "dashboard"
+    saved_meal_id: int | None = None
     items: list[MealItemIn] = Field(min_length=1, max_length=50)
 
 
@@ -45,12 +46,26 @@ class CatalogIn(BaseModel):
     aliases: str = ""
     kind: str = "supplement"
     default_unit: str = "g"
+    default_amount: float = Field(0, ge=0, le=100000)
     calories_100g: float = Field(0, ge=0, le=1000)
     protein_100g: float = Field(0, ge=0, le=100)
     carbs_100g: float = Field(0, ge=0, le=100)
     fat_100g: float = Field(0, ge=0, le=100)
     fiber_100g: float = Field(0, ge=0, le=100)
     notes: str = ""
+
+    @field_validator("name", "aliases", "default_unit", "notes", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        # «L-teanina » e «L-teanina» sarebbero due integratori diversi nelle analisi
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v):
+        if v not in ("food", "supplement"):
+            raise ValueError("kind deve essere 'food' o 'supplement'")
+        return v
 
 
 # ---------- pasti ----------
@@ -111,7 +126,7 @@ def get_meal(session: Session, meal_id: int) -> dict:
 def create_meal(session: Session, payload: MealIn) -> dict:
     eaten = to_utc_naive(payload.eaten_at) if payload.eaten_at else to_utc_naive(datetime.now(config.LOCAL_TZ))
     meal = Meal(eaten_at=eaten, meal_type=payload.meal_type, raw_text=payload.raw_text.strip(),
-                source=payload.source)
+                source=payload.source, saved_meal_id=payload.saved_meal_id)
     session.add(meal)
     session.flush()
     for it in payload.items:
@@ -275,7 +290,7 @@ def meals_daily(session: Session, days: int = 30) -> list[dict]:
     today = datetime.now(config.LOCAL_TZ).date()
     first = today - timedelta(days=days - 1)
     meals, by_meal = load_meals(session, first, today)
-    agg = {first + timedelta(days=n): {"meals": 0, **{m: 0.0 for m in MACROS}, "supp": defaultdict(float)}
+    agg = {first + timedelta(days=n): {"meals": 0, **{m: 0.0 for m in MACROS}, "supp": defaultdict(float), "names": {}}
            for n in range(days)}
     for meal in meals:
         d = agg.get(local(meal.eaten_at).date())
@@ -286,13 +301,32 @@ def meals_daily(session: Session, days: int = 30) -> list[dict]:
             for m in MACROS:
                 d[m] += getattr(i, m) or 0
             if i.kind == "supplement":
-                d["supp"][(i.name, i.unit)] += i.amount
+                key, name = supplement_key(i)
+                d["supp"][key] += i.amount
+                d["names"].setdefault(key, name)
+    ids = {cid for d in agg.values() for (k, _u) in d["supp"] if (cid := catalog_id(k))}
+    catalog_names = {c.id: c.name for c in session.exec(select(CatalogItem).where(CatalogItem.id.in_(ids)))} if ids else {}
     out = []
     for day, d in agg.items():
-        supp = d.pop("supp")
+        supp, names = d.pop("supp"), d.pop("names")
+        names = {k: catalog_names.get(catalog_id(k[0]), n) for k, n in names.items()}
         out.append({"date": day.isoformat(), **{k: (round(v, 1) if k in MACROS else v) for k, v in d.items()},
-                    "supplements": [{"name": n, "unit": u, "amount": round(a, 2)} for (n, u), a in supp.items()]})
+                    "supplements": [{"name": names[k], "unit": k[1], "amount": round(a, 2),
+                                     "catalog_id": catalog_id(k[0])} for k, a in supp.items()]})
     return out
+
+
+def catalog_id(ref_id: str | None) -> int | None:
+    if ref_id and ref_id.startswith("catalog:") and ref_id[8:].isdigit():
+        return int(ref_id[8:])
+    return None
+
+
+def supplement_key(i) -> tuple[tuple, str]:
+    """Chiave di raggruppamento di un integratore: la voce del catalogo quando c'è (il nome può variare),
+    altrimenti il nome; sempre con l'unità, che non si somma tra unità diverse."""
+    cid = catalog_id(i.ref_id) if i.source == "catalog" else None
+    return ((f"catalog:{cid}" if cid else i.name.strip().casefold()), i.unit), i.name.strip()
 
 
 # ---------- catalogo personale ----------

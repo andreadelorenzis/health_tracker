@@ -12,7 +12,7 @@ from sqlmodel import Session
 from .. import food
 from ..db import get_session
 from ..deps import require_dashboard
-from . import service
+from . import saved, service
 from .service import CatalogIn, MealIn, MealItemIn
 
 router = APIRouter()
@@ -216,7 +216,8 @@ def delete_meal_item(item_id: int, session: Session = Depends(get_session)):
 
 @router.get("/api/food/catalog")
 def list_catalog(session: Session = Depends(get_session)):
-    return {"items": service.list_catalog(session)}
+    from . import saved
+    return {"items": service.list_catalog(session), "taken_today": sorted(saved.taken_today(session))}
 
 
 @router.post("/api/food/catalog", dependencies=[Depends(require_dashboard)])
@@ -232,3 +233,64 @@ def update_catalog(item_id: int, payload: dict, session: Session = Depends(get_s
 @router.delete("/api/food/catalog/{item_id}", dependencies=[Depends(require_dashboard)])
 def delete_catalog(item_id: int, session: Session = Depends(get_session)):
     return service.delete_catalog_item(session, item_id)
+
+
+@router.post("/api/food/catalog/{item_id}/apply", dependencies=[Depends(require_dashboard)])
+def apply_catalog(item_id: int, payload: saved.ApplyIn, session: Session = Depends(get_session)):
+    out = saved.apply_catalog(session, item_id, payload)
+    return {"meal": out["meal"], "created": out["created"]}
+
+
+@router.get("/api/food/search", dependencies=[Depends(require_dashboard)])
+def search_food(q: str = Query(min_length=2, max_length=100), session: Session = Depends(get_session)):
+    """Ricerca per il form dei pasti salvati: prima il catalogo personale, poi TiDB (se configurato)."""
+    from .catalog import search_catalog
+    rows, errors = search_catalog(session, q), []
+    if food.enabled():
+        from .search import search_foods
+        found, errors = search_foods(q, top_k=8)
+        rows += found
+    return {"results": rows, "errors": [str(e) for e in errors]}
+
+
+# ---------- I miei pasti ----------
+
+@router.get("/api/food/saved")
+def list_saved(session: Session = Depends(get_session)):
+    return {"meals": saved.list_saved(session)}
+
+
+@router.post("/api/food/saved", dependencies=[Depends(require_dashboard)])
+def create_saved(payload: saved.SavedMealIn, session: Session = Depends(get_session)):
+    return saved.create_saved(session, payload)
+
+
+@router.get("/api/food/saved/{saved_id}")
+def get_saved(saved_id: int, session: Session = Depends(get_session)):
+    return saved.get_saved(session, saved_id)
+
+
+@router.patch("/api/food/saved/{saved_id}", dependencies=[Depends(require_dashboard)])
+def update_saved(saved_id: int, payload: dict, session: Session = Depends(get_session)):
+    return saved.update_saved(session, saved_id, payload)
+
+
+@router.delete("/api/food/saved/{saved_id}", dependencies=[Depends(require_dashboard)])
+def delete_saved(saved_id: int, session: Session = Depends(get_session)):
+    return saved.delete_saved(session, saved_id)
+
+
+@router.post("/api/food/saved/{saved_id}/apply", dependencies=[Depends(require_dashboard)])
+def apply_saved(saved_id: int, payload: saved.ApplyIn, session: Session = Depends(get_session)):
+    out = saved.apply_saved(session, saved_id, payload)
+    return {"meal": out["meal"], "created": out["created"]}
+
+
+class SaveAsIn(BaseModel):
+    name: str | None = Field(None, max_length=120)
+    meal_type: str | None = None
+
+
+@router.post("/api/meals/{meal_id}/save-as", dependencies=[Depends(require_dashboard)])
+def save_meal_as(meal_id: int, payload: SaveAsIn, session: Session = Depends(get_session)):
+    return saved.from_meal(session, meal_id, payload.name, payload.meal_type)
