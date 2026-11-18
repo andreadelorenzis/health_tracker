@@ -154,6 +154,10 @@ registerDashCard("coach", {
   title: "Report del coach", group: "Assistente", size: "full", ownHeader: true,
   async load() { return { html: `<div class="coach-slot"></div>`, after($body) { mountCoachCard($body.querySelector(".coach-slot"), { compact: true }); } }; },
 });
+registerDashCard("nutrition_report", {
+  title: "Report dell'alimentazione", group: "Pasti", size: "full", ownHeader: true,
+  async load() { return { html: `<div class="coach-slot"></div>`, after($body) { mountNutritionReport($body.querySelector(".coach-slot"), { compact: true }); } }; },
+});
 registerDashCard("assistant", {
   title: "Chiedi all'Assistente IA", group: "Assistente", size: "wide",
   async load() {

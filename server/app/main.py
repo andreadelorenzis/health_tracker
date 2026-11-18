@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, backup, coach, config, dashboard, food, insights, mcp_server
+from . import activities, backup, coach, config, dashboard, food, insights, mcp_server, nutrition_report
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -55,6 +55,7 @@ app = FastAPI(title="Health Tracker", lifespan=lifespan)
 app.include_router(food_router)
 app.include_router(agent_router)
 app.include_router(coach.router)
+app.include_router(nutrition_report.router)
 app.include_router(health_router)
 app.include_router(dashboard.router)
 app.include_router(gym_router)

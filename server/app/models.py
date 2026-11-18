@@ -240,6 +240,16 @@ class CoachReport(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
+class NutritionReport(SQLModel, table=True):
+    """Report settimanale dell'alimentazione (nutrition_report.py), stessa forma di CoachReport."""
+    id: int | None = Field(default=None, primary_key=True)
+    week_start: str = Field(unique=True, index=True)
+    model_id: str = ""
+    content: str = ""
+    usage: str = ""
+    created_at: NaiveDatetime = Field(default_factory=utcnow)
+
+
 class BestEffort(SQLModel, table=True):
     """Miglior tempo su una distanza dentro una corsa (precalcolato all'ingest)."""
     id: int | None = Field(default=None, primary_key=True)

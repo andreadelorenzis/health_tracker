@@ -11,6 +11,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "INGEST_TOKEN", TOKEN)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "COACH_AUTO", False)        # niente thread in background nei test
+    monkeypatch.setattr(config, "NUTRITION_REPORT_AUTO", False)
     monkeypatch.setattr(config, "BACKUP_AUTO", False)
     monkeypatch.setattr(config, "FOOD_GROUPS_AUTO", False)
     db.reset_engine(f"sqlite:///{tmp_path / 'test.db'}")

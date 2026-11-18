@@ -1,16 +1,17 @@
 "use strict";
-// Report settimanale del coach: una card riusabile (pagina Assistente e Dashboard).
+// Report settimanali scritti dall'assistente: una card riusabile per il coach (Dashboard) e per
+// l'alimentazione (Pasti → Analisi e Dashboard). Cambiano solo endpoint e titolo.
 
 const coachRange = (r) => `${F.dayMonth.format(kDate(r.week_start))} – ${F.dayMonthYear.format(kDate(r.week_end))}`;
 
-async function mountCoachCard($el, { compact = false } = {}) {
+async function mountCoachCard($el, { compact = false, base = "/api/coach", title = "Report del coach" } = {}) {
   let reports = [], current = null;
 
   const render = (busy = false, error = "") => {
     const r = current;
     $el.innerHTML = `
       <div class="card-head">
-        <h2>Report del coach</h2>
+        <h2>${esc(title)}</h2>
         <div class="coach-tools">
           ${reports.length > 1 ? `<select class="field" data-week aria-label="Settimana">${reports.map((x) =>
             `<option value="${x.week_start}"${r && x.week_start === r.week_start ? " selected" : ""}>${coachRange(x)}</option>`).join("")}</select>` : ""}
@@ -32,7 +33,7 @@ async function mountCoachCard($el, { compact = false } = {}) {
     render(true);
     try {
       const q = current ? `?week_start=${current.week_start}` : "";
-      const r = await (await authFetch(`/api/coach/reports/generate${q}`, { method: "POST" })).json();
+      const r = await (await authFetch(`${base}/reports/generate${q}`, { method: "POST" })).json();
       reports = [r, ...reports.filter((x) => x.week_start !== r.week_start)].sort((a, b) => b.week_start.localeCompare(a.week_start));
       current = r;
       render();
@@ -40,10 +41,12 @@ async function mountCoachCard($el, { compact = false } = {}) {
   }
 
   try {
-    reports = (await (await fetch("/api/coach/reports")).json()).reports || [];
+    reports = (await (await fetch(`${base}/reports`)).json()).reports || [];
     current = reports[0] || null;
     render();
   } catch (e) {
-    $el.innerHTML = `<h2>Report del coach</h2><p class="muted">${esc(e.message)}</p>`;
+    $el.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${esc(e.message)}</p>`;
   }
 }
+
+const mountNutritionReport = ($el, opts = {}) => mountCoachCard($el, { base: "/api/nutrition", title: "Report dell'alimentazione", ...opts });
