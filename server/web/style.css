@@ -176,6 +176,11 @@ textarea.field { width: 100%; resize: vertical; min-height: 4.5em; }
 .meal-edit .add-row .field { flex: 1; }
 .meal-edit tr.removed td { opacity: 0.45; text-decoration: line-through; }
 .meal-edit tr.removed td:last-child { opacity: 1; text-decoration: none; }
+.meal-edit td.acts { white-space: nowrap; }
+.meal-edit tr.per100 td { padding-top: 0; }
+.per100-grid { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 0.85em; }
+.per100-grid label { display: flex; align-items: center; gap: 4px; }
+.per100-grid input { width: 4.5em; text-align: right; padding: 3px 5px; }
 
 details.card > summary { cursor: pointer; font-weight: 600; color: var(--muted); }
 details.card[open] > summary { margin-bottom: 12px; }

@@ -200,7 +200,7 @@ def update_meal(session: Session, a: UpdateMealIn, frozen: dict):
                        {"kind": "restore_meal", "snapshot": snap})
 
 
-class UpdateItemIn(BaseModel):
+class UpdateItemIn(meals.Per100):
     item_id: int = Field(description="Id della voce del pasto (da list_meals)")
     amount_g: float | None = Field(None, ge=0, le=5000, description="Nuovi grammi")
     amount: float | None = Field(None, ge=0, le=100000, description="Nuova quantità nell'unità della voce")
@@ -208,29 +208,48 @@ class UpdateItemIn(BaseModel):
 
     @model_validator(mode="after")
     def _something(self):
-        if self.amount_g is None and self.amount is None:
-            raise ValueError("indica amount_g o amount")
+        if self.amount_g is None and self.amount is None and not self.per100():
+            raise ValueError("indica amount_g, amount o almeno un valore per 100 g")
         return self
+
+    def per100(self) -> dict:
+        return meals.Per100.model_validate(self.model_dump(include=set(meals.Per100.model_fields))).values()
+
+
+_LABELS = {"calories": "kcal", "protein": "P", "carbs": "C", "fat": "G", "fiber": "fibre"}
+
+
+def _per100_line(i) -> str:
+    return " · ".join(f"{_LABELS[m]} {(getattr(i, f'base_{m}_100g') or 0):g}" for m in _LABELS)
 
 
 def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
     item = meals.get_meal_item(session, a.item_id)
     after = item.model_copy(update={k: v for k, v in
                                     {"amount_g": a.amount_g, "amount": a.amount, "unit": a.unit,
-                                     "estimated_amount": False if a.amount_g is not None else item.estimated_amount}.items()
+                                     "estimated_amount": False if a.amount_g is not None else item.estimated_amount,
+                                     **a.per100()}.items()
                                     if v is not None})
     if a.amount_g is not None and a.amount is None and item.unit == "g":
         after.amount = a.amount_g
-    return Preview(title=f"Modifica «{item.name}» nel pasto {item.meal_id}",
-                   details=[f"Prima: {_item_line(item)}", f"Dopo: {_item_line(after)}"])
+    # due elenchi paralleli: la riga n di «Prima» corrisponde alla riga n di «Dopo»
+    before, after_ = [_item_line(item)], [_item_line(after)]
+    if a.per100():
+        before.append(f"Per 100 g: {_per100_line(item)}")
+        after_.append(f"Per 100 g: {_per100_line(after)}")
+    details = [{"label": "Prima", "items": before}, {"label": "Dopo", "items": after_}]
+    m = meals.get_meal(session, item.meal_id)
+    return Preview(title=f"Modifica «{item.name}» nel {_meal_title(m)}", details=details)
 
 
 @tool("write", preview=_preview_update_item)
 def update_meal_item(session: Session, a: UpdateItemIn, frozen: dict):
-    """Corregge la quantità di una voce di un pasto. I valori nutrizionali vengono ricalcolati."""
+    """Corregge una voce di un pasto: la quantità e/o i valori per 100 g (kcal, proteine, carboidrati, grassi,
+    fibre), ad esempio fibre mancanti o valori del DB sbagliati. Passa solo i valori da cambiare: gli altri restano.
+    La correzione vale solo per questa voce (non tocca il catalogo né altri pasti). I totali vengono ricalcolati."""
     item = meals.get_meal_item(session, a.item_id)
     snap = meals.meal_snapshot(session, item.meal_id)
-    return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit),
+    return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit, a.per100()),
                        {"kind": "restore_meal", "snapshot": snap})
 
 

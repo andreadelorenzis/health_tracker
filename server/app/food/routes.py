@@ -154,7 +154,7 @@ def add_meal_items(meal_id: int, payload: ItemsIn, session: Session = Depends(ge
     return service.add_meal_items(session, meal_id, payload.items)
 
 
-class ItemPatch(BaseModel):
+class ItemPatch(service.Per100):
     amount_g: float | None = Field(None, ge=0, le=10000)
     amount: float | None = Field(None, ge=0, le=100000)
     unit: str | None = None
@@ -162,7 +162,8 @@ class ItemPatch(BaseModel):
 
 @router.patch("/api/meal-items/{item_id}", dependencies=[Depends(require_dashboard)])
 def update_meal_item(item_id: int, payload: ItemPatch, session: Session = Depends(get_session)):
-    return service.update_meal_item(session, item_id, payload.amount_g, payload.amount, payload.unit)
+    per100 = service.Per100.model_validate(payload.model_dump(include=set(service.Per100.model_fields))).values()
+    return service.update_meal_item(session, item_id, payload.amount_g, payload.amount, payload.unit, per100)
 
 
 @router.delete("/api/meal-items/{item_id}", dependencies=[Depends(require_dashboard)])

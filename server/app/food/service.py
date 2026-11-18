@@ -144,9 +144,28 @@ def get_meal_item(session: Session, item_id: int) -> MealItem:
     return item
 
 
+class Per100(BaseModel):
+    """Valori per 100 g di una voce, da correggere a mano (es. fibre mancanti nel DB). Tutti facoltativi."""
+    base_calories_100g: float | None = Field(None, ge=0, le=950, description="kcal per 100 g")
+    base_protein_100g: float | None = Field(None, ge=0, le=100, description="Proteine g per 100 g")
+    base_carbs_100g: float | None = Field(None, ge=0, le=100, description="Carboidrati g per 100 g")
+    base_fat_100g: float | None = Field(None, ge=0, le=100, description="Grassi g per 100 g")
+    base_fiber_100g: float | None = Field(None, ge=0, le=100, description="Fibre g per 100 g")
+
+    def values(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
 def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
-                     amount: float | None = None, unit: str | None = None) -> dict:
+                     amount: float | None = None, unit: str | None = None, per100: dict | None = None) -> dict:
+    """Corregge quantità e/o valori per 100 g di una voce; i valori finali si ricalcolano."""
     item = get_meal_item(session, item_id)
+    if per100:
+        merged = {m: per100.get(f"base_{m}_100g", getattr(item, f"base_{m}_100g") or 0) for m in MACROS}
+        if merged["protein"] + merged["carbs"] + merged["fat"] > 105:
+            raise ServiceError("Proteine, carboidrati e grassi superano 100 g su 100 g")
+        for k, v in per100.items():
+            setattr(item, k, v)
     if amount_g is not None:
         item.amount_g = amount_g
         item.estimated_amount = False

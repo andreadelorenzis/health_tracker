@@ -1126,7 +1126,7 @@ function mealHtml(m) {
     <ul>${m.items.map((i) => `<li>${esc(i.name)}${i.brand ? ` <span class="muted">· ${esc(i.brand)}</span>` : ""}
       — ${qty(i.amount, i.unit)}${i.estimated_amount ? ` <span class="muted">(≈${n0(i.amount_g)} g)</span>` : ""}
       ${i.kind === "supplement" ? '<span class="chip">integratore</span>' : ""}
-      <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)}</span></li>`).join("")}</ul>
+      <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)} · F ${n1(i.fiber)}</span></li>`).join("")}</ul>
   </div>`;
 }
 
@@ -1142,11 +1142,16 @@ function gramsFor(it, amount) {
 function openMealEditor($meal, meal) {
   // copia di lavoro: niente viene salvato finché non si preme Salva
   const ed = {
-    items: meal.items.map((i) => ({ ...i, newAmount: i.amount, removed: false })),
+    // newBase: valori per 100 g modificabili (es. fibre mancanti nel DB), salvati solo se cambiano
+    items: meal.items.map((i) => ({ ...i, newAmount: i.amount, removed: false, open: false,
+                                    newBase: Object.fromEntries(MACROS.map((m) => [m, i[`base_${m}_100g`] || 0])) })),
     added: [],
   };
-  const kcal = (it, amount) => (it.base_calories_100g || 0) * gramsFor(it, amount) / 100;
+  const kcal = (it, amount) => (it.newBase.calories || 0) * gramsFor(it, amount) / 100;
   const original = $meal.innerHTML;
+  const LABELS = { calories: "kcal", protein: "P", carbs: "C", fat: "G", fiber: "Fibre" };
+  const changedBase = (it) => Object.fromEntries(MACROS.filter((m) => it.newBase[m] !== (it[`base_${m}_100g`] || 0))
+    .map((m) => [`base_${m}_100g`, it.newBase[m]]));
 
   const render = () => {
     const rows = ed.items.map((it, i) => `
@@ -1154,8 +1159,12 @@ function openMealEditor($meal, meal) {
         <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""}</td>
         <td><input class="field" type="number" min="0" step="any" value="${it.newAmount}" data-amount="${i}" ${it.removed ? "disabled" : ""}> ${esc(it.unit)}</td>
         <td>${n0(kcal(it, it.newAmount))}</td>
-        <td><button type="button" class="btn ghost small" data-remove="${i}" title="${it.removed ? "Ripristina" : "Togli"}">${it.removed ? "↩" : "✕"}</button></td>
-      </tr>`).join("");
+        <td class="acts"><button type="button" class="btn ghost small" data-values="${i}" title="Valori per 100 g" ${it.removed ? "disabled" : ""}>${Object.keys(changedBase(it)).length ? "100 g ✱" : "100 g"}</button>
+          <button type="button" class="btn ghost small" data-remove="${i}" title="${it.removed ? "Ripristina" : "Togli"}">${it.removed ? "↩" : "✕"}</button></td>
+      </tr>${it.open && !it.removed ? `
+      <tr class="per100"><td colspan="4"><div class="per100-grid"><span class="muted">Per 100 g:</span>
+        ${MACROS.map((m) => `<label>${LABELS[m]} <input class="field" type="number" min="0" max="${m === "calories" ? 950 : 100}" step="any" value="${it.newBase[m]}" data-base="${i}:${m}"></label>`).join("")}
+      </div></td></tr>` : ""}`).join("");
     const added = ed.added.map((it, i) => `
       <tr>
         <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""} <span class="tag">nuovo</span></td>
@@ -1190,6 +1199,13 @@ function openMealEditor($meal, meal) {
 
     $meal.querySelectorAll("[data-amount]").forEach((inp) => inp.addEventListener("change", () => {
       ed.items[inp.dataset.amount].newAmount = Math.max(0, Number(inp.value) || 0); render();
+    }));
+    $meal.querySelectorAll("[data-values]").forEach((b) => b.addEventListener("click", () => {
+      const it = ed.items[b.dataset.values]; it.open = !it.open; render();
+    }));
+    $meal.querySelectorAll("[data-base]").forEach((inp) => inp.addEventListener("change", () => {
+      const [i, m] = inp.dataset.base.split(":");
+      ed.items[i].newBase[m] = Math.min(Number(inp.max), Math.max(0, Number(inp.value) || 0)); render();
     }));
     $meal.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => {
       const it = ed.items[b.dataset.remove]; it.removed = !it.removed; render();
@@ -1248,7 +1264,8 @@ function openMealEditor($meal, meal) {
       // prima le aggiunte e poi le eliminazioni: il pasto non resta mai senza voci a metà salvataggio
       if (ed.added.length) await postJson(`/api/meals/${meal.id}/items`, { items: ed.added.map(({ g_per_unit, ...it }) => it) });
       for (const it of kept) {
-        if (it.newAmount !== it.amount) await sendJson("PATCH", `/api/meal-items/${it.id}`, { amount: it.newAmount, amount_g: gramsFor(it, it.newAmount) });
+        const body = { ...changedBase(it), ...(it.newAmount !== it.amount ? { amount: it.newAmount, amount_g: gramsFor(it, it.newAmount) } : {}) };
+        if (Object.keys(body).length) await sendJson("PATCH", `/api/meal-items/${it.id}`, body);
       }
       for (const it of ed.items.filter((i) => i.removed)) await authFetch(`/api/meal-items/${it.id}`, { method: "DELETE" });
       await route();
@@ -1438,7 +1455,9 @@ function md(text) {
 function actionCardHtml(a) {
   return `<div class="action-card ${a.status}" data-action="${a.id}" data-conv="${a.conversation_id}">
     <div class="action-head"><b>✏️ ${esc(a.title)}</b><span class="tag">${ACTION_STATUS[a.status] || a.status}</span></div>
-    ${a.details.length ? `<ul>${a.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${a.details.length ? `<ul>${a.details.map((d) => d && typeof d === "object"
+      ? `<li><b>${esc(d.label)}:</b><ul>${(d.items || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></li>`   // gruppo (es. Prima / Dopo)
+      : `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
     ${a.error && a.status === "failed" ? `<p class="err">${esc(a.error)}</p>` : ""}
     ${a.status === "pending" ? `<div class="actions"><button class="btn" data-reject>Annulla</button><button class="btn primary" data-approve>Conferma</button></div>` : ""}
     ${a.can_undo ? `<div class="actions"><button class="btn small" data-undo>Annulla modifica</button></div>` : ""}
@@ -1456,6 +1475,7 @@ function bindActionCard($card) {
       const a = await (await postJson(`/api/agent/actions/${id}/undo`, {})).json();
       replaceCard($card, a);
       loadActionLog();
+      refreshView();
     } catch (e) { alertBox("Non riuscito", e.message); }
   });
 }
@@ -1515,6 +1535,7 @@ async function agentStream(path, body, $afterCard = null) {
         const $old = document.querySelector(`[data-action="${ev.action.id}"]`);
         if ($old) replaceCard($old, ev.action);
         loadActionLog();
+        if (ev.action.status === "approved") refreshView();         // la pagina sotto mostra subito la modifica
       } else if (ev.type === "error") $body.insertAdjacentHTML("beforeend", `<div class="bubble err">❌ ${esc(ev.detail)}</div>`);
       $turn.scrollIntoView({ block: "end", behavior: "smooth" });
     });
@@ -1725,7 +1746,17 @@ registerView("#/runs", "runs", () => viewHome());
 registerView("#/food", "food", () => viewFood());
 registerView("#/ai", "", () => { location.replace("#/"); openAiDock(); });
 
-async function route() {
+// Ridisegna la pagina aperta dopo una modifica dell'assistente (conferma o annulla), senza «Caricamento…» e
+// senza tornare in cima. Non lo fa se c'è una modifica a metà (editor di un pasto aperto) o durante l'allenamento.
+async function refreshView() {
+  if (location.hash.startsWith("#/gym/session") || $view.querySelector("form.meal-edit")) return;
+  const y = window.scrollY;
+  await route(true);
+  window.scrollTo(0, y);
+}
+
+async function route(quiet = false) {
+  quiet = quiet === true;          // da hashchange arriva un Event
   routeSeq++;
   cleanup();
   let h = location.hash || "#/";
@@ -1738,14 +1769,14 @@ async function route() {
     a.classList.toggle("active", a.dataset.nav === section);
     if (a.dataset.nav === section) a.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
-  $view.innerHTML = `<p class="muted">Caricamento…</p>`;
+  if (!quiet) $view.innerHTML = `<p class="muted">Caricamento…</p>`;
   try {
     if (m) await viewRun(m[1]);
     else if (r) {
       if (LIST_ROUTES.includes(r.prefix)) store.set("lastList", r.prefix);
       await r.view(h);
     } else $view.innerHTML = `<div class="card empty">Pagina non trovata. <a href="#/">Torna all'inizio</a></div>`;
-    window.scrollTo(0, 0);
+    if (!quiet) window.scrollTo(0, 0);
   } catch (err) {
     if (err instanceof StaleRoute) return;
     $view.innerHTML = `<div class="card empty">Errore nel caricamento: ${esc(err.message)}</div>`;

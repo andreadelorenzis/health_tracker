@@ -166,8 +166,77 @@ def analyze_meal(text: str, emit: Emit) -> list[dict]:
     fixed = sum(_ground(f, seen) for f in foods)
     if fixed:
         emit("🔗", f"Corretti id o valori di {fixed} voci con i dati originali del DB", "warn")
+    _fill_fiber(foods)
     emit("🧮", f"Calcolati i valori di {len(foods)} voci")
     return foods
+
+
+# ---------- fibre mancanti ----------
+# Nel DB le fibre mancano spesso (in UE sono facoltative in etichetta) e il caricamento su TiDB le ha messe a 0:
+# «sconosciuto» e «zero» non si distinguono. Per le voci del DB con fibre a 0 il modello stima un valore tipico,
+# senza ricerca. Solo le fibre: gli altri valori del DB sono affidabili e non si toccano. Silenzioso per l'utente,
+# solo nei log del container.
+
+class _Fiber(BaseModel):
+    i: int
+    fiber_100g: float = Field(description="Typical dietary fiber in g per 100 g; 0 if the food has none")
+
+
+class _FiberList(BaseModel):
+    items: list[_Fiber]
+
+
+_FIBER_PROMPT = """For each food, give its typical dietary fiber content in grams per 100 g, as eaten, from standard
+food composition tables. Use the name, brand and the macros per 100 g to understand exactly what the food is.
+Foods without fiber (meat, fish, eggs, milk, yogurt, cheese, oils, butter, sugar, plain drinks) get 0.
+If you are unsure what the food is, answer 0.
+
+Foods (JSON):
+{foods}"""
+
+
+def _estimate_fiber(items: list[dict]) -> dict[int, float]:
+    """{indice: fibre per 100 g} stimate dal modello, senza strumenti."""
+    from google.genai import types
+    resp = get_client().models.generate_content(
+        model=config.FOOD_LLM_MODEL,
+        contents=_FIBER_PROMPT.format(foods=json.dumps(items, ensure_ascii=False)),
+        config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
+                                           response_schema=_FiberList),
+    )
+    return {x["i"]: x["fiber_100g"] for x in json.loads(resp.text or "{}").get("items", [])}
+
+
+def _fill_fiber(foods: list[dict]) -> int:
+    """Stima le fibre delle voci del DB che le hanno a 0. Restituisce quante voci ha corretto."""
+    todo = [(n, f) for n, f in enumerate(foods)
+            if f.get("source") == "db" and f.get("kind") != "supplement"
+            and not f.get("base_fiber_100g") and (f.get("amount_g") or 0) > 0]
+    if not todo:
+        return 0
+    items = [{"i": n, "name": f.get("name"), "brand": f.get("brand") or "",
+              **{f"{m}_100g": f.get(f"base_{m}_100g") or 0 for m in ("calories", "protein", "carbs", "fat")}}
+             for n, f in todo]
+    try:
+        est = _estimate_fiber(items)
+    except Exception as e:
+        print(f"[food] stima fibre non riuscita: {e}", flush=True)
+        return 0
+    fixed = 0
+    for n, f in todo:
+        v = est.get(n)
+        if not isinstance(v, (int, float)) or v <= 0:
+            continue
+        # tetto fisico: proteine + carboidrati + grassi + fibre non superano 100 g, e mai oltre 50 g
+        room = 100 - sum(f.get(f"base_{m}_100g") or 0 for m in ("protein", "carbs", "fat"))
+        v = round(min(float(v), 50.0, max(room, 0.0)), 1)
+        if v <= 0:
+            continue
+        f["base_fiber_100g"] = v
+        f["final_fiber"] = round(v * f["amount_g"] / 100, 2)
+        fixed += 1
+        print(f"[food] fibre stimate per «{f.get('name')}»: {v} g/100 g", flush=True)
+    return fixed
 
 
 MACROS = ("calories", "protein", "carbs", "fat", "fiber")

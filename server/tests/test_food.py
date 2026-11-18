@@ -201,3 +201,50 @@ def test_log_meal_compat_shape(client, food_on, monkeypatch):
     assert f["db_id"] == "123" and f["final_calories"] == 105
     assert set(f) == {"db_id", "name", "brand", "amount_g", "base_calories_100g", "base_protein_100g",
                       "base_carbs_100g", "base_fat_100g", "final_calories", "final_protein", "final_carbs", "final_fat"}
+
+
+def test_fill_fiber_only_for_db_foods_with_zero_fiber(monkeypatch):
+    asked = []
+
+    def fake_estimate(items):
+        asked.extend(items)
+        return {x["i"]: {"Mela": 2.4, "Yogurt da bere": 0, "Strano": 80}.get(x["name"], 0) for x in items}
+
+    monkeypatch.setattr(llm, "_estimate_fiber", fake_estimate)
+    foods = [
+        fake_item(name="Mela", amount_g=180, base_carbs_100g=14, base_fiber_100g=0),
+        fake_item(name="Yogurt da bere", amount_g=200, base_fiber_100g=0),
+        fake_item(name="Banana", base_fiber_100g=2.7),                                   # c'è già: non si tocca
+        fake_item(name="Fiocchi", source="catalog", base_fiber_100g=0),                  # catalogo: valori dell'utente
+        fake_item(name="Creatina", kind="supplement", base_fiber_100g=0),
+        fake_item(name="Strano", amount_g=100, base_protein_100g=20, base_carbs_100g=40, base_fat_100g=30,
+                  base_fiber_100g=0),
+    ]
+    assert llm._fill_fiber(foods) == 2
+    assert [x["name"] for x in asked] == ["Mela", "Yogurt da bere", "Strano"]
+    assert "fiber_100g" not in asked[0]                     # al modello non si passa lo zero del DB
+    assert foods[0]["base_fiber_100g"] == 2.4 and foods[0]["final_fiber"] == 4.32
+    assert foods[0]["base_carbs_100g"] == 14                # gli altri valori restano quelli del DB
+    assert foods[1]["base_fiber_100g"] == 0                 # lo yogurt resta senza fibre
+    assert foods[2]["base_fiber_100g"] == 2.7
+    assert foods[5]["base_fiber_100g"] == 10                # tetto: 100 - 20 - 40 - 30
+
+
+def test_fill_fiber_keeps_zero_when_the_model_fails(monkeypatch):
+    def boom(items):
+        raise RuntimeError("quota")
+    monkeypatch.setattr(llm, "_estimate_fiber", boom)
+    foods = [fake_item(name="Mela", base_fiber_100g=0)]
+    assert llm._fill_fiber(foods) == 0 and foods[0]["base_fiber_100g"] == 0
+
+
+def test_patch_item_per100_values(client):
+    meal = client.post("/api/meals", json={"items": [fake_item(name="Mais", amount_g=140, base_fiber_100g=0)]}).json()
+    iid = meal["items"][0]["id"]
+    r = client.patch(f"/api/meal-items/{iid}", json={"base_fiber_100g": 2.5, "base_calories_100g": 80})
+    assert r.status_code == 200, r.text
+    it = r.json()["items"][0]
+    assert it["base_fiber_100g"] == 2.5 and it["fiber"] == pytest.approx(3.5)
+    assert it["calories"] == pytest.approx(112) and it["base_protein_100g"] == 1.1 and it["amount_g"] == 140
+    assert client.patch(f"/api/meal-items/{iid}", json={"base_fiber_100g": 150}).status_code == 422
+    assert client.patch(f"/api/meal-items/{iid}", json={"base_carbs_100g": 90, "base_fat_100g": 30}).status_code == 400

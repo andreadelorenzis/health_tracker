@@ -309,7 +309,9 @@ def test_meal_item_update_and_undo(client, agent):
     agent(call("update_meal_item", item_id=item_id, amount_g=200))
     ev = chat(client, "erano 200 g di banana")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    assert "Dopo: Banana — 200 g" in pending["details"][1]
+    prima, dopo = pending["details"][:2]
+    assert prima["label"] == "Prima" and prima["items"][0].startswith("Banana — 1 g")
+    assert dopo["label"] == "Dopo" and dopo["items"][0].startswith("Banana — 200 g")
     confirm(client, ev[0]["conversation_id"], pending["id"])
     after = client.get(f"/api/meals/{meal['id']}").json()
     assert after["items"][0]["amount_g"] == 200 and after["items"][0]["calories"] == pytest.approx(178)
@@ -318,6 +320,25 @@ def test_meal_item_update_and_undo(client, agent):
     restored = client.get(f"/api/meals/{meal['id']}").json()
     assert restored["items"][0]["amount_g"] == 118 and len(restored["items"]) == 2
 
+
+def test_meal_item_per100_values_and_undo(client, agent):
+    meal = client.post("/api/meals", json={"items": [fake_item(name="Mela", amount_g=200, base_fiber_100g=0)]}).json()
+    item_id = meal["items"][0]["id"]
+    agent(call("update_meal_item", item_id=item_id, base_fiber_100g=2.4))
+    ev = chat(client, "metti le fibre alla mela")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    prima, dopo = pending["details"][:2]
+    assert [prima["label"], dopo["label"]] == ["Prima", "Dopo"] and len(prima["items"]) == len(dopo["items"]) == 2
+    assert prima["items"][0] == dopo["items"][0]                                          # stessa quantità
+    assert "fibre 0" in prima["items"][1] and "fibre 2.4" in dopo["items"][1]             # stessa posizione
+    assert " del " in pending["title"] and f"pasto {meal['id']}" not in pending["title"]    # descrizione, non l'id
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    it = client.get(f"/api/meals/{meal['id']}").json()["items"][0]
+    assert it["base_fiber_100g"] == 2.4 and it["fiber"] == pytest.approx(4.8)
+    assert it["base_calories_100g"] == 89 and it["amount_g"] == 200        # il resto non cambia
+
+    client.post(f"/api/agent/actions/{pending['id']}/undo")
+    assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["base_fiber_100g"] == 0
 
 def test_write_limit_per_message(client, agent):
     ids = [add_run(client, external_id=f"r{i}", start=None) for i in range(1)]
