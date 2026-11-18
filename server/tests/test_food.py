@@ -16,7 +16,7 @@ def food_on(monkeypatch):
 def fake_item(**kw):
     item = {
         "ref_id": "123", "source": "db", "kind": "food", "name": "Banana", "brand": "",
-        "amount": 1, "unit": "g", "amount_g": 118, "estimated_amount": True,
+        "amount": 1, "unit": "pz", "amount_g": 118, "estimated_amount": True,
         "base_calories_100g": 89, "base_protein_100g": 1.1, "base_carbs_100g": 22.8,
         "base_fat_100g": 0.3, "base_fiber_100g": 2.6,
     }
@@ -248,3 +248,40 @@ def test_patch_item_per100_values(client):
     assert it["calories"] == pytest.approx(112) and it["base_protein_100g"] == 1.1 and it["amount_g"] == 140
     assert client.patch(f"/api/meal-items/{iid}", json={"base_fiber_100g": 150}).status_code == 422
     assert client.patch(f"/api/meal-items/{iid}", json={"base_carbs_100g": 90, "base_fat_100g": 30}).status_code == 400
+
+
+def test_counted_food_saved_as_g_becomes_pieces(client):
+    """«1 banana» salvata come «1 g (≈118 g)» diventa «1 pz»; i grammi stimati veri restano in g."""
+    meal = client.post("/api/meals", json={"items": [
+        fake_item(unit="g"),                                                  # errore del modello
+        fake_item(name="Burro di arachidi", amount=30, unit="g", amount_g=30),  # 2 cucchiai -> 30 g stimati
+        fake_item(name="Pasta", amount=80, unit="g", amount_g=80, estimated_amount=False),
+        fake_item(kind="supplement", name="Omega 3", amount=2, unit="g", amount_g=2.5),
+    ]}).json()
+    assert [i["unit"] for i in meal["items"]] == ["pz", "g", "g", "g"]
+    assert meal["items"][0]["calories"] == pytest.approx(105.02)
+
+
+def test_data_fix_turns_old_counted_items_into_pieces(client):
+    from sqlmodel import Session, select
+    from app import db
+    from app.models import Meal, MealItem
+    engine = db.get_engine()
+    with Session(engine) as s:
+        meal = Meal(eaten_at=datetime(2026, 11, 1, 12))
+        s.add(meal); s.flush()
+        s.add(MealItem(meal_id=meal.id, name="Mela", amount=1, unit="g", amount_g=150, estimated_amount=True))
+        s.add(MealItem(meal_id=meal.id, name="Riso", amount=70, unit="g", amount_g=70, estimated_amount=True))
+        s.commit()
+    db._fix_data(engine)
+    db._fix_data(engine)                                                      # idempotente
+    with Session(engine) as s:
+        assert [i.unit for i in s.exec(select(MealItem).order_by(MealItem.id))] == ["pz", "g"]
+
+
+def test_analyze_result_normalizes_units(client, food_on, monkeypatch):
+    from app.food import service
+    foods = [fake_item(unit="g")]
+    for f in foods:
+        service.normalize_unit(f)
+    assert foods[0]["unit"] == "pz"

@@ -225,13 +225,12 @@ def _per100_line(i) -> str:
 
 def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
     item = meals.get_meal_item(session, a.item_id)
+    amount, unit = meals.grams_override(item, a.amount_g, a.amount, a.unit)
     after = item.model_copy(update={k: v for k, v in
-                                    {"amount_g": a.amount_g, "amount": a.amount, "unit": a.unit,
+                                    {"amount_g": a.amount_g, "amount": amount, "unit": unit,
                                      "estimated_amount": False if a.amount_g is not None else item.estimated_amount,
                                      **a.per100()}.items()
                                     if v is not None})
-    if a.amount_g is not None and a.amount is None and item.unit == "g":
-        after.amount = a.amount_g
     # due elenchi paralleli: la riga n di «Prima» corrisponde alla riga n di «Dopo»
     before, after_ = [_item_line(item)], [_item_line(after)]
     if a.per100():

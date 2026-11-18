@@ -581,6 +581,8 @@ tr.fresh td { background: color-mix(in srgb, var(--z2) 14%, transparent); transi
 .draft-meal + .draft-meal { margin-top: 14px; }
 .draft-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 .draft-note { font-size: 0.82rem; margin: 10px 0 0; }
+.draft-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.draft-when .field { width: auto; padding: 4px 8px; }
 
 /* assistente: mai sopra l'ultima riga della pagina; nascosto durante l'allenamento */
 #view { padding-bottom: 76px; }

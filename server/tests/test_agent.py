@@ -310,11 +310,12 @@ def test_meal_item_update_and_undo(client, agent):
     ev = chat(client, "erano 200 g di banana")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
     prima, dopo = pending["details"][:2]
-    assert prima["label"] == "Prima" and prima["items"][0].startswith("Banana — 1 g")
+    assert prima["label"] == "Prima" and prima["items"][0].startswith("Banana — 1 pz (118 g)")
     assert dopo["label"] == "Dopo" and dopo["items"][0].startswith("Banana — 200 g")
     confirm(client, ev[0]["conversation_id"], pending["id"])
     after = client.get(f"/api/meals/{meal['id']}").json()
     assert after["items"][0]["amount_g"] == 200 and after["items"][0]["calories"] == pytest.approx(178)
+    assert after["items"][0]["unit"] == "g" and after["items"][0]["amount"] == 200        # da «1 pz» a «200 g»
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     restored = client.get(f"/api/meals/{meal['id']}").json()

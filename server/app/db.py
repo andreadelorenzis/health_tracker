@@ -26,6 +26,7 @@ def get_engine():
         new_catalog = not inspect(_engine).has_table("catalogitem")
         SQLModel.metadata.create_all(_engine)
         _add_missing_columns(_engine)
+        _fix_data(_engine)
         if new_catalog:
             from .food.catalog import seed_catalog
             with Session(_engine) as s:
@@ -53,6 +54,20 @@ def _add_missing_columns(engine):
                 default = col.default.arg if col.default is not None and not callable(col.default.arg) else None
                 extra = f" NOT NULL DEFAULT {int(default) if isinstance(default, bool) else repr(default)}"                     if default is not None else ""
                 conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{extra}')
+
+
+_DATA_FIXES = (
+    # alimenti contati a pezzi salvati come «1 g (≈118 g)»: erano «1 pz» (stessa regola di service.normalize_unit)
+    "UPDATE mealitem SET unit = 'pz' WHERE kind = 'food' AND unit = 'g' AND estimated_amount = 1 "
+    "AND amount > 0 AND amount <= 20 AND abs(amount - amount_g) > 0.5",
+)
+
+
+def _fix_data(engine):
+    """Correzioni una tantum dei dati, idempotenti: rieseguite a ogni avvio non cambiano più nulla."""
+    with engine.begin() as conn:
+        for sql in _DATA_FIXES:
+            conn.exec_driver_sql(sql)
 
 
 def reset_engine(url: str | None = None):

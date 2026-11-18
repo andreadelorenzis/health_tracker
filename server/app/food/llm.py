@@ -15,6 +15,7 @@ from .. import config
 from ..db import get_engine
 from .catalog import search_catalog
 from .search import search_foods
+from .service import normalize_unit
 
 Emit = Callable[..., None]
 
@@ -43,10 +44,13 @@ class FoodLog(BaseModel):
     kind: str = Field(description="'supplement' for supplements (creatine, vitamins, capsules...), otherwise 'food'.")
     name: str = Field(description="The exact name from the search result.")
     brand: str = Field(description="The exact brand from the search result (empty string if none).")
-    amount: float = Field(description="The quantity as stated by the user, in `unit` (e.g. 6 for '6g', 2 for '2 capsule').")
-    unit: str = Field(description="The unit as stated by the user: g, mg, ml, capsule, UI, ... Use 'g' for counts converted to grams.")
+    amount: float = Field(description="The quantity in `unit` (e.g. 6 for '6g', 1 for '1 banana', 30 for '2 cucchiai' -> 30 g, "
+                                      "2 for '2 capsule').")
+    unit: str = Field(description="Foods: only 'g', 'ml' or 'pz' ('pz' = pieces counted by the user, e.g. '1 banana'). "
+                                  "Supplements: the unit as stated by the user (g, mg, capsule, UI, ...).")
     amount_g: float = Field(description="Weight in grams used for the nutrition math.")
-    estimated_amount: bool = Field(description="True if amount_g was estimated from a count or size (e.g. '1 banana').")
+    estimated_amount: bool = Field(description="True if amount_g was estimated from a count, size or household measure "
+                                               "(e.g. '1 banana', '2 cucchiai').")
     base_calories_100g: float
     base_protein_100g: float
     base_carbs_100g: float
@@ -70,9 +74,15 @@ SYSTEM_INSTRUCTION = (
     "   - Example: '200g bonduelle cereali' -> search 'bonduelle cereali'\n"
     "   - Example: '1 medium banana' -> search 'banana'\n"
     "   - Example: '6g di creatina' -> search 'creatina'\n"
-    "2. UNIT ESTIMATION: If the user provides a count or size instead of grams (e.g., '1 medium banana', '2 slices of bread', '1 egg'), "
-    "estimate the realistic gram weight using standard nutritional averages (e.g., 1 medium banana = 118g, 1 large egg = 50g) "
-    "and set `estimated_amount` to true. NEVER query the database to find unit weights or conversions.\n"
+    "2. UNITS (foods): `unit` is only 'g', 'ml' or 'pz'. NEVER query the database to find unit weights or conversions.\n"
+    "   - Grams or ml stated by the user: keep them (e.g. '200g pasta' -> amount 200, unit 'g', amount_g 200).\n"
+    "   - Whole items counted by the user (e.g. '1 banana', '2 mele', '1 uovo', '3 fette biscottate'): amount = the count, "
+    "unit = 'pz', amount_g = realistic estimated weight of all the pieces (e.g. 1 medium banana = 118, 1 large egg = 50), "
+    "estimated_amount = true.\n"
+    "   - Household measures or vague portions (e.g. '2 cucchiai di burro di arachidi', '1 tazza di latte', 'una fetta di pane', "
+    "'un piatto di pasta'): convert to estimated grams: amount = amount_g = the estimate (e.g. 2 cucchiai of peanut butter = 30), "
+    "unit = 'g' ('ml' for drinks), estimated_amount = true. Do NOT use 'cucchiaio', 'tazza', 'fetta' or similar as unit.\n"
+    "   - If the chosen result has a `default_unit` other than 'g' and the user gives no unit, use that unit.\n"
     "3. MATCH SELECTION: Select the best matching candidate from the tool's response. Results with source 'catalog' come from the "
     "user's personal catalog: prefer them whenever they match. The first tool response for any item is final. "
     "Do NOT re-query or search alternative spellings.\n"
@@ -167,6 +177,8 @@ def analyze_meal(text: str, emit: Emit) -> list[dict]:
     if fixed:
         emit("🔗", f"Corretti id o valori di {fixed} voci con i dati originali del DB", "warn")
     _fill_fiber(foods)
+    for f in foods:
+        normalize_unit(f)
     emit("🧮", f"Calcolati i valori di {len(foods)} voci")
     return foods
 

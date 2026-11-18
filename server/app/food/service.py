@@ -76,8 +76,23 @@ def _apply_finals(item: MealItem):
         setattr(item, m, round(base * item.amount_g / 100, 2))
 
 
+def normalize_unit(item) -> None:
+    """Un alimento contato a pezzi («1 banana») non può essere «1 g» se i grammi stimati sono 118: è «1 pz».
+    Rete di sicurezza per quando il modello sbaglia l'unità; vale per MealItem e per i dict delle bozze."""
+    get = (lambda k: item.get(k)) if isinstance(item, dict) else (lambda k: getattr(item, k))
+    if (get("kind") or "food") != "food" or get("unit") != "g" or not get("estimated_amount"):
+        return
+    amount, grams = get("amount") or 0, get("amount_g") or 0
+    if 0 < amount <= 20 and abs(amount - grams) > 0.5:
+        if isinstance(item, dict):
+            item["unit"] = "pz"
+        else:
+            item.unit = "pz"
+
+
 def _build_item(meal_id: int, it: MealItemIn) -> MealItem:
     item = MealItem(meal_id=meal_id, **it.model_dump())
+    normalize_unit(item)
     _apply_finals(item)
     return item
 
@@ -156,6 +171,15 @@ class Per100(BaseModel):
         return {k: v for k, v in self.model_dump().items() if v is not None}
 
 
+def grams_override(item, amount_g, amount, unit):
+    """Solo i grammi indicati («erano 200 g»): una voce in g, o un alimento a pezzi, diventa «200 g».
+    Restituisce (amount, unit) da applicare; per le altre unità (capsule, mg…) non cambia nulla."""
+    if amount_g is not None and amount is None and unit is None and \
+            (item.unit == "g" or (item.kind == "food" and item.unit == "pz")):
+        return amount_g, "g"
+    return amount, unit
+
+
 def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
                      amount: float | None = None, unit: str | None = None, per100: dict | None = None) -> dict:
     """Corregge quantità e/o valori per 100 g di una voce; i valori finali si ricalcolano."""
@@ -166,11 +190,10 @@ def update_meal_item(session: Session, item_id: int, amount_g: float | None = No
             raise ServiceError("Proteine, carboidrati e grassi superano 100 g su 100 g")
         for k, v in per100.items():
             setattr(item, k, v)
+    amount, unit = grams_override(item, amount_g, amount, unit)
     if amount_g is not None:
         item.amount_g = amount_g
         item.estimated_amount = False
-        if amount is None and item.unit == "g":
-            item.amount = amount_g
     if amount is not None:
         item.amount = amount
     if unit is not None:

@@ -907,6 +907,12 @@ const MEAL_TYPES = ["colazione", "pranzo", "spuntino", "cena"];
 const n0 = (v) => (v == null ? "–" : Math.round(v).toLocaleString("it-IT"));
 const n1 = (v) => (v == null ? "–" : (Math.round(v * 10) / 10).toLocaleString("it-IT"));
 const qty = (amount, unit) => `${n1(amount)} ${unit}`;
+// quantità di una voce: «1 pz (≈118 g)», «30 g (stimato)», «200 g»
+function qtyLabel(i) {
+  const grams = i.unit !== "g" && i.amount_g && i.kind !== "supplement" ? ` <span class="muted">(≈${n0(i.amount_g)} g)</span>` : "";
+  const est = i.unit === "g" && i.estimated_amount ? ' <span class="muted">(stimato)</span>' : "";
+  return `${qty(i.amount, i.unit)}${grams}${est}`;
+}
 const dayFmt = new Intl.DateTimeFormat("it-IT", { weekday: "long", day: "numeric", month: "long" });
 
 function localInputValue(d = new Date()) {
@@ -916,6 +922,7 @@ function localInputValue(d = new Date()) {
 
 // anteprima del pasto analizzato, conservata se la vista viene ridisegnata
 let foodDraft = null;
+function draftChanged() {}
 
 function draftItem(f) {
   const amount = Number(f.amount) || 0, amountG = Number(f.amount_g) || 0;
@@ -928,11 +935,6 @@ function draftItem(f) {
   };
 }
 const itemValue = (it, m) => (it[`base_${m}_100g`] * it.amount_g) / 100;
-
-const dayLabel = (d) => {
-  const t = new Date(), y = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1);
-  return d.toDateString() === t.toDateString() ? "oggi" : d.toDateString() === y.toDateString() ? "ieri" : dateFmt.format(d);
-};
 
 function renderPreview() {
   const $p = document.getElementById("preview");
@@ -947,11 +949,15 @@ function renderPreview() {
   }
   const totals = (items) => Object.fromEntries(MACROS.map((m) => [m, items.reduce((a, it) => a + itemValue(it, m), 0)]));
   const table = (meal, mi) => {
-    const tot = totals(meal.items), at = new Date(meal.eaten_at);
+    const tot = totals(meal.items);
     return `<div class="draft-meal">
       <div class="draft-head">
-        <span><span class="tag">${esc(meal.meal_type)}</span> <b>${esc(dayLabel(at))}, ${timeFmt.format(at)}</b>
-          <span class="muted">· ${n0(tot.calories)} kcal</span></span>
+        <span class="draft-when">
+          <select class="field" data-type="${mi}" aria-label="Tipo di pasto">
+            ${MEAL_TYPES.map((t) => `<option value="${t}"${t === meal.meal_type ? " selected" : ""}>${t}</option>`).join("")}
+          </select>
+          <input class="field" type="datetime-local" value="${esc(meal.eaten_at)}" data-at="${mi}" aria-label="Giorno e ora" required>
+          <span class="muted">${n0(tot.calories)} kcal</span></span>
         ${foodDraft.meals.length > 1 ? `<button class="btn ghost small" data-del-meal="${mi}" title="Togli questo pasto">✕</button>` : ""}
       </div>
       <div class="table-wrap" style="margin:0"><table class="items">
@@ -962,7 +968,7 @@ function renderPreview() {
             ${it.kind === "supplement" ? '<span class="tag">integratore</span>' : ""}
             ${it.source === "catalog" ? '<span class="tag">catalogo</span>' : ""}
             ${it.estimated_amount ? `<span class="tag" title="${n0(it.amount_g)} g stimati">stimato</span>` : ""}</td>
-          <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-m="${mi}" data-i="${i}"> ${esc(it.unit)}</td>
+          <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-m="${mi}" data-i="${i}"> ${esc(it.unit)}${it.unit !== "g" && it.kind !== "supplement" && it.amount_g ? ` <span class="muted">≈${n0(it.amount_g)} g</span>` : ""}</td>
           <td>${n0(itemValue(it, "calories"))}</td><td>${n1(itemValue(it, "protein"))}</td>
           <td>${n1(itemValue(it, "carbs"))}</td><td>${n1(itemValue(it, "fat"))}</td>
           <td class="hide-sm">${n1(itemValue(it, "fiber"))}</td>
@@ -974,7 +980,7 @@ function renderPreview() {
   };
   const n = meals.length;
   $p.innerHTML = `${foodDraft.meals.map(table).join("")}
-    <p class="muted draft-note">Tipo, giorno e ora li ha dedotti dal testo: si possono correggere dopo con <b>Modifica</b> nello storico.</p>
+    <p class="muted draft-note">Tipo, giorno e ora li ha dedotti dal testo: correggili qui sopra prima di salvare.</p>
     <div class="actions">
       <button class="btn" id="cancel-meal">Annulla</button>
       <button class="btn primary" id="save-meal">${n > 1 ? `Salva ${n} pasti` : "Salva pasto"}</button>
@@ -985,16 +991,28 @@ function renderPreview() {
     it.amount = Math.max(0, Number(inp.value) || 0);
     it.amount_g = it.unit === "g" ? it.amount : it.unit === "mg" ? it.amount / 1000 : it.amount * it.g_per_unit;
     if (it.unit === "g") it.estimated_amount = false;
+    draftChanged();
     renderPreview();
+  }));
+  $p.querySelectorAll("[data-type]").forEach((sel) => sel.addEventListener("change", () => {
+    foodDraft.meals[sel.dataset.type].meal_type = sel.value;
+    draftChanged();
+  }));
+  $p.querySelectorAll("[data-at]").forEach((inp) => inp.addEventListener("change", () => {
+    if (!inp.value) { inp.value = foodDraft.meals[inp.dataset.at].eaten_at; return; }   // campo svuotato: torna com'era
+    foodDraft.meals[inp.dataset.at].eaten_at = inp.value;
+    draftChanged();
   }));
   $p.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
     const meal = foodDraft.meals[b.dataset.m];
     meal.items.splice(Number(b.dataset.del), 1);
     if (!meal.items.length && foodDraft.meals.length > 1) foodDraft.meals.splice(Number(b.dataset.m), 1);
+    draftChanged();
     renderPreview();
   }));
   $p.querySelectorAll("[data-del-meal]").forEach((b) => b.addEventListener("click", () => {
     foodDraft.meals.splice(Number(b.dataset.delMeal), 1);
+    draftChanged();
     renderPreview();
   }));
   document.getElementById("cancel-meal").onclick = () => { foodDraft = null; renderPreview(); };
@@ -1124,7 +1142,7 @@ function mealHtml(m) {
     </div>
     ${m.raw_text ? `<div class="meal-text">“${esc(m.raw_text)}”</div>` : ""}
     <ul>${m.items.map((i) => `<li>${esc(i.name)}${i.brand ? ` <span class="muted">· ${esc(i.brand)}</span>` : ""}
-      — ${qty(i.amount, i.unit)}${i.estimated_amount ? ` <span class="muted">(≈${n0(i.amount_g)} g)</span>` : ""}
+      — ${qtyLabel(i)}
       ${i.kind === "supplement" ? '<span class="chip">integratore</span>' : ""}
       <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)} · F ${n1(i.fiber)}</span></li>`).join("")}</ul>
   </div>`;
