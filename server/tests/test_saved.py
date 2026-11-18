@@ -76,6 +76,29 @@ def test_apply_catalog_supplement_with_fixed_dose(client):
     assert mg["meal"]["items"][0]["amount_g"] == pytest.approx(0.3)
 
 
+def test_set_today_dose(client):
+    c = omega(client)
+    path = f"/api/food/catalog/{c['id']}/today"
+    first = client.post(f"/api/food/catalog/{c['id']}/apply", json={"meal_type": "colazione"}).json()["meal"]
+    client.post(f"/api/food/catalog/{c['id']}/apply", json={"meal_type": "cena"})
+
+    r = client.put(path, json={"amount": 3})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"catalog_id": c["id"], "amount": 3, "unit": "capsule"}
+    supp = [s for s in client.get("/api/meals/daily?days=1").json()["days"][-1]["supplements"] if s["catalog_id"] == c["id"]]
+    assert len(supp) == 1 and supp[0]["amount"] == 3
+    meal = client.get(f"/api/meals/{first['id']}").json()
+    assert meal["items"][0]["amount"] == 3 and meal["items"][0]["amount_g"] == 3
+
+    assert client.put(path, json={"amount": -1}).status_code == 422
+    assert client.put(path, json={"amount": 0}).json()["amount"] == 0
+    assert c["id"] not in client.get("/api/food/catalog").json()["taken_today"]
+    assert client.get(f"/api/meals/{first['id']}").status_code == 404     # era l'unica voce: pasto eliminato
+
+    assert client.put(path, json={"amount": 1}).status_code == 200        # non preso oggi: lo registra
+    assert c["id"] in client.get("/api/food/catalog").json()["taken_today"]
+
+
 def test_daily_supplements_grouped_by_catalog_entry(client):
     c = omega(client)
     now = datetime.now(config.LOCAL_TZ).replace(tzinfo=None, microsecond=0).isoformat()

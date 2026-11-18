@@ -250,6 +250,36 @@ def apply_catalog(session: Session, catalog_id: int, where: ApplyIn) -> dict:
     return _log(session, [catalog_item_entry(c, where.amount)], where, c.name)
 
 
+def _today_items(session: Session, catalog_id: int) -> list[MealItem]:
+    today = meal_day.now_local().date()
+    lo, hi = service.day_bounds(today, today)
+    return list(session.exec(select(MealItem).join(Meal, Meal.id == MealItem.meal_id)
+                             .where(Meal.eaten_at >= lo, Meal.eaten_at < hi,
+                                    MealItem.ref_id == f"catalog:{catalog_id}")
+                             .order_by(MealItem.id)).all())
+
+
+def set_today_dose(session: Session, catalog_id: int, amount: float) -> dict:
+    """Imposta la dose totale di oggi di una voce del catalogo, nella sua unità: la prima voce di oggi prende
+    la nuova dose, le altre si eliminano; 0 elimina tutto. Se oggi non c'è, la registra nel pasto dell'ora."""
+    if amount < 0:
+        raise ServiceError("La dose non può essere negativa")
+    c = service.get_catalog_item(session, catalog_id)
+    items = _today_items(session, catalog_id)
+    if amount == 0:
+        for it in items:
+            service.delete_meal_item(session, it.id)
+        return {"catalog_id": catalog_id, "amount": 0, "unit": c.default_unit}
+    entry = catalog_item_entry(c, amount)
+    if not items:
+        _log(session, [entry], ApplyIn(meal_type=meal_day.guess_meal_type(meal_day.now_local())), c.name)
+    else:
+        for it in items[1:]:
+            service.delete_meal_item(session, it.id)
+        service.update_meal_item(session, items[0].id, amount_g=entry["amount_g"], amount=amount, unit=entry["unit"])
+    return {"catalog_id": catalog_id, "amount": amount, "unit": entry["unit"]}
+
+
 def taken_today(session: Session) -> set[int]:
     """Id del catalogo degli integratori già registrati oggi."""
     today = datetime.now(config.LOCAL_TZ).date()
