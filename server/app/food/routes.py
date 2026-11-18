@@ -313,3 +313,31 @@ class SaveAsIn(BaseModel):
 @router.post("/api/meals/{meal_id}/save-as", dependencies=[Depends(require_dashboard)])
 def save_meal_as(meal_id: int, payload: SaveAsIn, session: Session = Depends(get_session)):
     return saved.from_meal(session, meal_id, payload.name, payload.meal_type)
+
+
+# ---------- analisi ----------
+
+@router.get("/api/food/stats/trends")
+def stats_trends(period: str = Query("week", pattern="^(week|month)$"), n: int = Query(12, ge=2, le=36),
+                 session: Session = Depends(get_session)):
+    from . import stats
+    return stats.trends(session, period, n)
+
+
+@router.get("/api/food/stats/summary")
+def stats_summary(period: str = Query("week", pattern="^(week|month)$"), session: Session = Depends(get_session)):
+    from . import stats
+    return stats.summary(session, period)
+
+
+@router.get("/api/food/stats/top")
+def stats_top(days: int = Query(90, ge=7, le=730), by: str = Query("food", pattern="^(food|meal)$"),
+              limit: int = Query(15, ge=1, le=50), session: Session = Depends(get_session)):
+    from . import stats
+    return stats.top(session, days, by, limit)
+
+
+@router.get("/api/food/stats/supplements")
+def stats_supplements(days: int = Query(56, ge=7, le=365), session: Session = Depends(get_session)):
+    from . import stats
+    return stats.supplements(session, days)

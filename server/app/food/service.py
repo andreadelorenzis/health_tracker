@@ -356,7 +356,15 @@ def get_catalog_item(session: Session, item_id: int) -> CatalogItem:
     return item
 
 
+def _check_unique_name(session: Session, name: str, kind: str, exclude_id: int | None = None):
+    """Due voci con lo stesso nome dividerebbero le analisi (es. la costanza di un integratore) in due."""
+    for other in session.exec(select(CatalogItem).where(CatalogItem.kind == kind)).all():
+        if other.id != exclude_id and other.name.strip().casefold() == name.strip().casefold():
+            raise ServiceError(f"«{other.name}» c'è già nel catalogo: modifica quella voce")
+
+
 def add_catalog_item(session: Session, payload: CatalogIn) -> dict:
+    _check_unique_name(session, payload.name, payload.kind)
     item = CatalogItem(**payload.model_dump())
     session.add(item)
     session.commit()
@@ -370,6 +378,7 @@ def update_catalog_item(session: Session, item_id: int, changes: dict) -> dict:
         data = CatalogIn(**{**item.model_dump(exclude={"id"}), **changes})   # rivalida tutto
     except ValidationError as e:
         raise ServiceError(f"Valori non validi: {e.errors()[0]['loc']} {e.errors()[0]['msg']}")
+    _check_unique_name(session, data.name, data.kind, exclude_id=item_id)
     for k, v in data.model_dump().items():
         setattr(item, k, v)
     session.add(item)

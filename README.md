@@ -189,6 +189,7 @@ Configurazione nel file `.env`: `GEMINI_API_KEY`, `TIDB_HOST`, `TIDB_USER`, `TID
   - Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello; altrimenti si crea il pasto all'orario tipico.
   - Nel Registro, la card **Integratori di oggi** mostra quelli presi e, tratteggiati, quelli del catalogo ancora da prendere: un tocco li registra subito con la dose fissa.
   - L'assistente fa lo stesso con i tool `list_saved_meals`, `save_meal_template`, `update_saved_meal`, `delete_saved_meal`, `log_saved_meal` e `log_catalog_item`, sempre con conferma.
+- **Analisi** (scheda della pagina Pasti): gli ultimi 7 o 30 giorni contro l'obiettivo e contro il periodo prima; l'andamento settimanale o mensile di calorie, proteine, carboidrati, grassi e fibre con la linea dell'obiettivo; le calorie per tipo di pasto; gli alimenti e i pasti più frequenti degli ultimi 90 giorni; il calendario degli integratori con la costanza. Le medie sono sui soli giorni registrati. L'assistente legge gli stessi dati con `nutrition_trends`, `top_foods` e `supplement_adherence`.
 - **Privacy**: i testi e gli audio dei pasti vengono inviati a Google (Gemini). Lo storico resta nel database locale.
 
 ## Assistente

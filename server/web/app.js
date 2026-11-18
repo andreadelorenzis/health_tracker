@@ -1412,7 +1412,7 @@ function historyHtml(meals) {
   }).join("");
 }
 
-const FOOD_TABS = [["", "Registro"], ["saved", "I miei pasti"]];
+const FOOD_TABS = [["", "Registro"], ["saved", "I miei pasti"], ["stats", "Analisi"]];
 function foodHeader(tab, sub) {
   return `<h1>Pasti</h1>
     <div class="seg gym-tabs" role="tablist">${FOOD_TABS.map(([k, l]) => `<a role="tab" href="#/food${k ? "/" + k : ""}" aria-pressed="${k === tab}">${l}</a>`).join("")}</div>
@@ -1466,6 +1466,7 @@ function bindSupplementChips($root, catalog) {
 
 async function viewFood(h = "") {
   if (h.startsWith("#/food/saved")) return viewFoodSaved(h);
+  if (h.startsWith("#/food/stats")) return viewFoodStats(h);
   const [cfg, daily, list, catalog] = await Promise.all([
     api("/api/config"), api("/api/meals/daily?days=30"), api("/api/meals?limit=300"), api("/api/food/catalog"),
   ]);

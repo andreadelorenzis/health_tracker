@@ -16,7 +16,7 @@ def today():
 
 
 def omega(client, **kw):
-    data = {"name": "Omega 3 ", "kind": "supplement", "default_unit": "capsule ", "default_amount": 2,
+    data = {"name": "Omega 3 Plus ", "kind": "supplement", "default_unit": "capsule ", "default_amount": 2,
             "calories_100g": 900, "fat_100g": 100, "notes": "1 capsula ≈ 1 g", **kw}
     r = client.post("/api/food/catalog", json=data)
     assert r.status_code == 200, r.text
@@ -25,7 +25,7 @@ def omega(client, **kw):
 
 def test_catalog_strips_names_and_keeps_fixed_dose(client):
     c = omega(client)
-    assert c["name"] == "Omega 3" and c["default_unit"] == "capsule" and c["default_amount"] == 2
+    assert c["name"] == "Omega 3 Plus" and c["default_unit"] == "capsule" and c["default_amount"] == 2
     assert client.post("/api/food/catalog", json={"name": "X", "kind": "boh"}).status_code == 422
 
 
@@ -70,7 +70,7 @@ def test_apply_catalog_supplement_with_fixed_dose(client):
     assert item["amount_g"] == 2 and item["calories"] == pytest.approx(18) and item["ref_id"] == f"catalog:{c['id']}"
     assert c["id"] in client.get("/api/food/catalog").json()["taken_today"]
 
-    no_dose = omega(client, name="Magnesio", default_unit="mg", default_amount=0, notes="")
+    no_dose = omega(client, name="Magnesio bisglicinato", default_unit="mg", default_amount=0, notes="")
     assert client.post(f"/api/food/catalog/{no_dose['id']}/apply", json={"meal_type": "cena"}).status_code == 400
     mg = client.post(f"/api/food/catalog/{no_dose['id']}/apply", json={"meal_type": "cena", "amount": 300}).json()
     assert mg["meal"]["items"][0]["amount_g"] == pytest.approx(0.3)
@@ -81,10 +81,10 @@ def test_daily_supplements_grouped_by_catalog_entry(client):
     now = datetime.now(config.LOCAL_TZ).replace(tzinfo=None, microsecond=0).isoformat()
     ref = {"source": "catalog", "ref_id": f"catalog:{c['id']}", "kind": "supplement", "unit": "capsule",
            "amount": 1, "amount_g": 1, "estimated_amount": False}
-    client.post("/api/meals", json={"eaten_at": now, "items": [fake_item(**ref, name="Omega 3")]})
+    client.post("/api/meals", json={"eaten_at": now, "items": [fake_item(**ref, name="Omega 3 Plus")]})
     client.post("/api/meals", json={"eaten_at": now, "items": [fake_item(**ref, name="Omega-3 Nutrilife")]})
     supp = client.get("/api/meals/daily?days=1").json()["days"][-1]["supplements"]
-    assert supp == [{"name": "Omega 3", "unit": "capsule", "amount": 2, "catalog_id": c["id"]}]
+    assert supp == [{"name": "Omega 3 Plus", "unit": "capsule", "amount": 2, "catalog_id": c["id"]}]
 
 
 def test_ground_uses_catalog_unit_for_supplement_synonyms():
@@ -104,7 +104,7 @@ def test_agent_logs_catalog_item_and_saved_meal_with_undo(client, agent):
     agent(call("log_catalog_item", item_id=c["id"], meal_type="colazione"))
     ev = chat(client, "ho preso l'omega 3")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    assert "Omega 3 2 capsule" in pending["title"] and pending["details"][0].startswith("Nuovo pasto")
+    assert "Omega 3 Plus 2 capsule" in pending["title"] and pending["details"][0].startswith("Nuovo pasto")
     confirm(client, ev[0]["conversation_id"], pending["id"])
     meals = client.get("/api/meals").json()["meals"]
     assert len(meals) == 1 and meals[0]["meal_type"] == "colazione"
@@ -130,3 +130,10 @@ def test_agent_saves_meal_template_from_history(client, agent):
     assert [s["name"] for s in saved] == ["Pranzo veloce"] and saved[0]["items"][0]["name"] == "Banana"
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     assert client.get("/api/food/saved").json()["meals"] == []
+
+
+def test_catalog_rejects_duplicate_names(client):
+    assert client.post("/api/food/catalog", json={"name": " omega 3", "default_unit": "capsule"}).status_code == 400
+    cid = client.post("/api/food/catalog", json={"name": "Zinco", "default_unit": "mg"}).json()["id"]
+    assert client.patch(f"/api/food/catalog/{cid}", json={"name": "Magnesio"}).status_code == 400
+    assert client.patch(f"/api/food/catalog/{cid}", json={"name": "Zinco", "default_amount": 10}).status_code == 200
