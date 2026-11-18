@@ -15,6 +15,8 @@ from .. import config
 from ..db import get_engine
 from .catalog import search_catalog
 from .search import search_foods
+from .groups import DESCRIPTION as FOOD_GROUP_DESCRIPTION
+from .groups import normalize as normalize_group
 from .service import normalize_unit
 
 Emit = Callable[..., None]
@@ -51,6 +53,7 @@ class FoodLog(BaseModel):
     amount_g: float = Field(description="Weight in grams used for the nutrition math.")
     estimated_amount: bool = Field(description="True if amount_g was estimated from a count, size or household measure "
                                                "(e.g. '1 banana', '2 cucchiai').")
+    food_group: str = Field(description=FOOD_GROUP_DESCRIPTION)
     base_calories_100g: float
     base_protein_100g: float
     base_carbs_100g: float
@@ -180,6 +183,7 @@ def analyze_meal(text: str, emit: Emit) -> list[dict]:
     _fill_fiber(foods)
     for f in foods:
         normalize_unit(f)
+        f["food_group"] = normalize_group(f.get("food_group"), f.get("kind") or "food")
     emit("🧮", f"Calcolati i valori di {len(foods)} voci")
     return foods
 
@@ -275,6 +279,8 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
         food["kind"] = "supplement"
         if row["source"] == "catalog":
             food["unit"] = catalog_unit(food.get("unit"), row.get("default_unit"))
+    elif row.get("food_group"):
+        food["food_group"] = row["food_group"]          # alimento del catalogo: il gruppo scelto dall'utente
     for m in MACROS:
         true = row.get(f"{m}_100g") or 0.0
         if abs((food.get(f"base_{m}_100g") or 0) - true) > 0.05:

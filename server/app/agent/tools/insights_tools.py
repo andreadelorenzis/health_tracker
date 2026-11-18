@@ -35,16 +35,19 @@ def nutrition_goals(session: Session, a: GoalDaysIn):
 
 def _preview_goals(session, a: insights.Goals, emit) -> Preview:
     data = a.model_dump(exclude_none=True)
-    if not data:
+    goal = data.pop("goal")
+    if not data and goal == "maintain":
         raise ToolError("Indica almeno un obiettivo")
-    labels = {"calories": "Calorie", "protein_g": "Proteine (g)", "protein_g_per_kg": "Proteine (g/kg)",
-              "carbs_g": "Carboidrati (g)", "fat_g": "Grassi (g)", "fiber_g": "Fibre (g)"}
-    return Preview(title="Imposta gli obiettivi nutrizionali", details=[f"{labels[k]}: {v:g}" for k, v in data.items()])
+    labels = {"target_rate_pct": "Variazione di peso (% a settimana)", "calories": "Calorie", "protein_g": "Proteine (g)",
+              "protein_g_per_kg": "Proteine (g/kg)", "carbs_g": "Carboidrati (g)", "fat_g": "Grassi (g)", "fiber_g": "Fibre (g)"}
+    return Preview(title="Imposta gli obiettivi nutrizionali",
+                   details=[f"Obiettivo: {insights.GOAL_TYPES[goal]}"] + [f"{labels[k]}: {v:g}" for k, v in data.items()])
 
 
 @tool("write", preview=_preview_goals)
 def set_nutrition_goals(session: Session, a: insights.Goals, frozen: dict):
-    """Imposta gli obiettivi nutrizionali giornalieri. I campi non indicati vengono tolti (nessun obiettivo).
+    """Imposta gli obiettivi nutrizionali giornalieri e l'obiettivo di peso (goal: cut, maintain, bulk; con
+    target_rate_pct facoltativo). I campi non indicati vengono tolti (nessun obiettivo).
     Per le proteine puoi dare protein_g oppure protein_g_per_kg (calcolato sul peso più recente)."""
     before = insights.get_goals(session)["goals"]
     return WriteResult(insights.save_goals(session, a), {"kind": "restore_goals", "goals": before})

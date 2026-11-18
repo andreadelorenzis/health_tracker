@@ -928,7 +928,7 @@ function draftItem(f) {
   return {
     kind: f.kind === "supplement" ? "supplement" : "food", source: f.source || "db", ref_id: f.ref_id ?? null,
     name: f.name || "?", brand: f.brand || null, amount, unit: f.unit || "g", amount_g: amountG,
-    estimated_amount: !!f.estimated_amount,
+    estimated_amount: !!f.estimated_amount, food_group: f.food_group || "",
     g_per_unit: amount ? amountG / amount : 0,
     ...Object.fromEntries(MACROS.map((m) => [`base_${m}_100g`, Number(f[`base_${m}_100g`]) || 0])),
   };

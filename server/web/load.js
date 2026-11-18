@@ -89,8 +89,12 @@ function goalBarsHtml(day, targets) {
 
 function goalsDialog(current, onSaved) {
   const g = current.goals;
-  const field = (k, label, step = 1) => `<label class="dash-field">${label}<input class="field" type="number" min="0" step="${step}" name="${k}" value="${g[k] ?? ""}"></label>`;
+  const field = (k, label, step = 1, min = 0) => `<label class="dash-field">${label}<input class="field" type="number" min="${min}" step="${step}" name="${k}" value="${g[k] ?? ""}"></label>`;
   dashDialog("Obiettivi nutrizionali", `
+    <label class="dash-field">Obiettivo<select class="field" name="goal">
+      ${[["cut", "Dimagrire"], ["maintain", "Mantenere il peso"], ["bulk", "Mettere su massa"]].map(([k, l]) => `<option value="${k}"${(g.goal || "maintain") === k ? " selected" : ""}>${l}</option>`).join("")}
+    </select></label>
+    ${field("target_rate_pct", "Variazione di peso voluta, % del peso a settimana (vuoto = tipica: −0,5…−1 per dimagrire, +0,25…+0,5 per la massa)", 0.05, -1.5)}
     ${field("calories", "Calorie al giorno (kcal)", 50)}
     ${field("protein_g_per_kg", `Proteine in g per kg di peso${current.weight_kg ? ` (peso: ${n1(current.weight_kg)} kg)` : " (serve un peso registrato)"}`, 0.1)}
     ${field("protein_g", "…oppure proteine in grammi fissi", 5)}
@@ -101,6 +105,7 @@ function goalsDialog(current, onSaved) {
     box.querySelector("[data-ok]").onclick = async () => {
       const body = {};
       box.querySelectorAll("input").forEach((i) => { if (i.value !== "") body[i.name] = Number(i.value); });
+      body.goal = box.querySelector("[name=goal]").value;
       try { await sendJson("PUT", "/api/food/goals", body); close(); onSaved(); }
       catch (e) { alertBox("Obiettivi non salvati", e.message); }
     };

@@ -110,6 +110,7 @@ class MealItem(SQLModel, table=True):
     unit: str = "g"                          # g | mg | ml | capsule | UI ...
     amount_g: float = 0                      # grammi usati per i calcoli
     estimated_amount: bool = False           # grammi stimati da "1 banana", "2 fette"...
+    food_group: str = ""                     # food/groups.py GROUPS; "" = da classificare
     base_calories_100g: float = 0
     base_protein_100g: float = 0
     base_carbs_100g: float = 0
@@ -130,6 +131,7 @@ class CatalogItem(SQLModel, table=True):
     kind: str = "supplement"                 # food | supplement
     default_unit: str = "g"
     default_amount: float = 0                # dose fissa (integratori) o porzione abituale; 0 = non indicata
+    food_group: str = ""
     calories_100g: float = 0
     protein_100g: float = 0
     carbs_100g: float = 0
@@ -162,6 +164,7 @@ class SavedMealItem(SQLModel, table=True):
     unit: str = "g"
     amount_g: float = 0
     estimated_amount: bool = False
+    food_group: str = ""
     base_calories_100g: float = 0
     base_protein_100g: float = 0
     base_carbs_100g: float = 0

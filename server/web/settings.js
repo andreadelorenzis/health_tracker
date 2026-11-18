@@ -4,11 +4,31 @@
 async function viewSettings() {
   $view.innerHTML = `
     <h1>Impostazioni</h1>
-    <div class="card section" id="backups"><p class="muted">Caricamento…</p></div>`;
+    <div class="card section" id="backups"><p class="muted">Caricamento…</p></div>
+    <div class="card section" id="food-groups"><p class="muted">Caricamento…</p></div>`;
   mountBackups(document.getElementById("backups"));
+  mountFoodGroups(document.getElementById("food-groups"));
 }
 
 registerView("#/settings", "settings", () => viewSettings());
+
+// ----- gruppi alimentari delle voci dei pasti (per punteggio e analisi) -----
+async function mountFoodGroups($el) {
+  const d = await (await fetch("/api/food/groups")).json();
+  const st = d.status;
+  $el.innerHTML = `<div class="card-head"><h2>Gruppi alimentari</h2><button class="btn small" data-run${st.running ? " disabled" : ""}>${st.running ? `In corso… ${st.done}/${st.todo}` : "Classifica adesso"}</button></div>
+    <p class="muted" style="margin-top:0">Ogni voce dei pasti ha un gruppo (frutta, verdura, cereali integrali, carne rossa…): servono al punteggio
+      dell'alimentazione e alle analisi. L'IA lo assegna analizzando il pasto; le voci vecchie o senza gruppo vengono classificate all'avvio del server, o da qui.</p>
+    <p>${d.missing ? `<b>${d.missing}</b> voci senza gruppo.` : "✓ Tutte le voci hanno un gruppo."}${st.error ? ` <span class="err">Ultimo tentativo non riuscito: ${esc(st.error)}</span>` : ""}</p>`;
+  $el.querySelector("[data-run]").onclick = async () => {
+    try {
+      const r = await (await authFetch("/api/food/groups/backfill", { method: "POST" })).json();
+      toast(r.started ? "Classificazione avviata" : "Già in corso", r.started);
+      setTimeout(() => mountFoodGroups($el), 3000);
+    } catch (e) { toast(e.message, false); }
+  };
+  if (st.running) setTimeout(() => document.body.contains($el) && mountFoodGroups($el), 3000);
+}
 
 // ----- backup del database -----
 const RESTORE_WORD = "RIPRISTINA";

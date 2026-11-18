@@ -253,6 +253,25 @@ def search_food(q: str = Query(min_length=2, max_length=100), session: Session =
     return {"results": rows, "errors": [str(e) for e in errors]}
 
 
+# ---------- gruppi alimentari ----------
+
+@router.get("/api/food/groups")
+def food_groups_status(session: Session = Depends(get_session)):
+    from sqlalchemy import func
+    from sqlmodel import select
+
+    from ..models import MealItem
+    from . import groups
+    missing = session.exec(select(func.count()).select_from(MealItem).where(MealItem.food_group == "")).one()
+    return {"groups": groups.GROUPS, "missing": missing, "status": groups.status}
+
+
+@router.post("/api/food/groups/backfill", dependencies=[Depends(require_dashboard), Depends(require_food)])
+def food_groups_backfill():
+    from . import groups
+    return {"started": groups.start_backfill(), "status": groups.status}
+
+
 # ---------- I miei pasti ----------
 
 @router.get("/api/food/saved")

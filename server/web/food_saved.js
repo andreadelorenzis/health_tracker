@@ -23,6 +23,7 @@ function rowToItem(r) {
   return {
     kind: r.kind === "supplement" ? "supplement" : "food", source: r.source || "db", ref_id: r.id ?? null,
     name: r.name, brand: r.brand || null, amount, unit, amount_g: amount * gpu, estimated_amount: false, g_per_unit: gpu,
+    food_group: r.food_group || "",
     ...Object.fromEntries(MACROS.map((m) => [`base_${m}_100g`, Number(r[`${m}_100g`]) || 0])),
   };
 }

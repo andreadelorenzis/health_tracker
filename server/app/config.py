@@ -31,6 +31,8 @@ AGENT_MODELS_FILE = Path(os.environ.get("AGENT_MODELS_FILE", DATA_DIR / "agent_m
 # report settimanale del coach: modello (id del registro; vuoto = il primo disponibile) e generazione automatica
 COACH_MODEL_ID = os.environ.get("COACH_MODEL_ID", "")
 COACH_AUTO = os.environ.get("COACH_AUTO", "true").strip().lower() in ("1", "true", "yes", "on")
+# all'avvio assegna il gruppo alimentare (per punteggio e analisi) alle voci dei pasti che non ce l'hanno
+FOOD_GROUPS_AUTO = os.environ.get("FOOD_GROUPS_AUTO", "true").strip().lower() in ("1", "true", "yes", "on")
 # backup automatico del database: ogni giorno a mezzanotte in data/backups/ (7 giornalieri + 4 settimanali)
 BACKUP_AUTO = os.environ.get("BACKUP_AUTO", "true").strip().lower() in ("1", "true", "yes", "on")
 BACKUP_DIR = os.environ.get("BACKUP_DIR", "")

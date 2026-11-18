@@ -42,6 +42,9 @@ async def lifespan(_app):
         jobs.recover(s)
     if food.enabled():
         threading.Thread(target=_warmup_food, daemon=True).start()
+        if config.FOOD_GROUPS_AUTO:
+            from .food.groups import start_backfill
+            start_backfill()
     coach.start_scheduler()
     backup.start_scheduler()
     async with mcp_server.endpoint.lifespan():

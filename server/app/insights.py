@@ -10,6 +10,7 @@ Prontezza (0-100): HRV e FC nel sonno della notte rispetto alla propria media de
 durata del sonno rispetto a 7 ore e mezza. È una stima semplice, non un dato medico.
 """
 import json
+from typing import Literal
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -168,7 +169,14 @@ def load_api(days: int = Query(60, ge=14, le=365), session: Session = Depends(ge
 GOALS_KEY = "nutrition_goals"
 
 
+GOAL_TYPES = {"cut": "Dimagrire", "maintain": "Mantenere", "bulk": "Mettere su massa"}
+
+
 class Goals(BaseModel):
+    goal: Literal["cut", "maintain", "bulk"] = Field("maintain", description="Obiettivo: cut (dimagrire), maintain "
+                                                                             "(mantenere) o bulk (mettere su massa)")
+    target_rate_pct: float | None = Field(None, ge=-1.5, le=1.0, description="Variazione di peso voluta in % del peso "
+                                          "a settimana (es. -0.5 per dimagrire, 0.3 per la massa); vuoto = valore tipico")
     calories: float | None = Field(None, ge=500, le=8000)
     protein_g: float | None = Field(None, ge=10, le=500, description="Proteine al giorno in grammi")
     protein_g_per_kg: float | None = Field(None, ge=0.3, le=4, description="In alternativa: grammi per kg di peso")

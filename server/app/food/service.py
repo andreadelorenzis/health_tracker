@@ -2,13 +2,14 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlmodel import Session, select
 
 from .. import config
 from ..errors import NotFound, ServiceError
 from ..models import CatalogItem, Meal, MealItem
 from ..timeutil import iso, local, to_utc_naive
+from . import groups
 
 MACROS = ("calories", "protein", "carbs", "fat", "fiber")
 
@@ -25,11 +26,17 @@ class MealItemIn(BaseModel):
     unit: str = "g"
     amount_g: float = Field(ge=0, le=10000)
     estimated_amount: bool = False
+    food_group: str = ""
     base_calories_100g: float | None = Field(0, ge=0, le=1000)
     base_protein_100g: float | None = Field(0, ge=0, le=100)
     base_carbs_100g: float | None = Field(0, ge=0, le=100)
     base_fat_100g: float | None = Field(0, ge=0, le=100)
     base_fiber_100g: float | None = Field(0, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _group(self):
+        self.food_group = groups.normalize(self.food_group, self.kind)
+        return self
 
 
 class MealIn(BaseModel):
@@ -47,6 +54,7 @@ class CatalogIn(BaseModel):
     kind: str = "supplement"
     default_unit: str = "g"
     default_amount: float = Field(0, ge=0, le=100000)
+    food_group: str = ""
     calories_100g: float = Field(0, ge=0, le=1000)
     protein_100g: float = Field(0, ge=0, le=100)
     carbs_100g: float = Field(0, ge=0, le=100)
@@ -66,6 +74,11 @@ class CatalogIn(BaseModel):
         if v not in ("food", "supplement"):
             raise ValueError("kind deve essere 'food' o 'supplement'")
         return v
+
+    @model_validator(mode="after")
+    def _group(self):
+        self.food_group = groups.normalize(self.food_group, self.kind)
+        return self
 
 
 # ---------- pasti ----------

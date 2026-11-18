@@ -18,7 +18,7 @@ from . import day as meal_day
 from . import service
 from .service import MACROS, MealIn, MealItemIn
 
-_ITEM_FIELDS = ("kind", "source", "ref_id", "name", "brand", "amount", "unit", "amount_g", "estimated_amount",
+_ITEM_FIELDS = ("kind", "source", "ref_id", "name", "brand", "amount", "unit", "amount_g", "estimated_amount", "food_group",
                 *(f"base_{m}_100g" for m in MACROS))
 
 
@@ -241,6 +241,7 @@ def catalog_item_entry(c: CatalogItem, amount: float | None = None) -> dict:
         grams = amount * (grams_per_unit(c) or 0)
     return {"kind": c.kind, "source": "catalog", "ref_id": f"catalog:{c.id}", "name": c.name, "brand": None,
             "amount": amount, "unit": unit, "amount_g": round(grams, 4), "estimated_amount": False,
+            "food_group": "integratore" if c.kind == "supplement" else c.food_group,
             **{f"base_{m}_100g": getattr(c, f"{m}_100g") or 0 for m in MACROS}}
 
 
