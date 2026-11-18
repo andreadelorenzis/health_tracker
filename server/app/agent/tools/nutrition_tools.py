@@ -42,3 +42,18 @@ def supplement_adherence(session: Session, a: SuppIn):
     """Integratori presi negli ultimi giorni: in quali giorni, dose media e costanza (giorni presi / giorni dal
     primo della finestra)."""
     return stats.supplements(session, a.days)
+
+
+class ScoreIn(BaseModel):
+    weeks: int = Field(8, ge=1, le=52)
+
+
+@tool("read")
+def nutrition_score(session: Session, a: ScoreIn):
+    """Punteggio settimanale dell'alimentazione (0-100) = metà qualità della dieta (verdura, frutta, legumi e
+    frutta secca, cereali integrali, fibre, pesce, carne rossa e lavorata, dolci e bevande zuccherate, alcol,
+    distribuzione dei macro; per 1000 kcal come l'HEI) e metà obiettivo (calorie, proteine in g/kg, andamento
+    del peso, costanza; secondo dimagrire, mantenere o massa). Per ogni componente: valore, obiettivo e punti.
+    Servono almeno 4 giorni registrati nella settimana."""
+    from ...food import score
+    return score.weekly(session, a.weeks)

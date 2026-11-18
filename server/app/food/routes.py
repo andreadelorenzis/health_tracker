@@ -341,3 +341,9 @@ def stats_top(days: int = Query(90, ge=7, le=730), by: str = Query("food", patte
 def stats_supplements(days: int = Query(56, ge=7, le=365), session: Session = Depends(get_session)):
     from . import stats
     return stats.supplements(session, days)
+
+
+@router.get("/api/food/score")
+def nutrition_score(weeks: int = Query(12, ge=1, le=52), session: Session = Depends(get_session)):
+    from . import score
+    return score.weekly(session, weeks)

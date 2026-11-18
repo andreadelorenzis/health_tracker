@@ -129,3 +129,67 @@ function supplementsCalendarHtml(s) {
     }).join("")}</div>
   </div>`;
 }
+
+// ---------- punteggio dell'alimentazione ----------
+const GOAL_LABEL = { cut: "dimagrire", maintain: "mantenere", bulk: "mettere su massa" };
+const scoreColor = (v) => (v == null ? "--muted" : v >= 75 ? "--z2" : v >= 50 ? "--z3" : "--z5");
+
+function componentRows(comps) {
+  return comps.map((c) => `<div class="score-comp">
+    <span>${esc(c.label)}</span>
+    <div class="goal-track"><i style="width:${(c.score / c.max) * 100}%;background:var(${scoreColor((c.score / c.max) * 100)})"></i></div>
+    <b>${n1(c.score)}<small>/${c.max}</small></b>
+    <small class="muted">${c.key === "macro" ? esc(c.target) : `${n1(c.value)} ${esc(c.unit)} · obiettivo ${esc(c.target)}`}</small>
+  </div>`).join("");
+}
+
+async function mountScoreCard($el) {
+  const d = await api("/api/food/score?weeks=12");
+  const scored = d.weeks.filter((w) => w.total != null);
+  if (!scored.length) {
+    $el.innerHTML = `<div class="card section"><h2>Punteggio dell'alimentazione</h2>
+      <p class="muted">Serve almeno una settimana con ${d.min_days} giorni registrati.</p></div>`;
+    return;
+  }
+  let sel = scored[scored.length - 1].week_start;
+  const render = () => {
+    const w = d.weeks.find((x) => x.week_start === sel);
+    $el.innerHTML = `<div class="card section score-card">
+      <div class="card-head"><h2>Punteggio dell'alimentazione</h2>
+        <select class="field" data-week aria-label="Settimana">${scored.map((x) => `<option value="${x.week_start}"${x.week_start === sel ? " selected" : ""}>settimana del ${esc(x.label)}${x.current ? " (in corso)" : ""}</option>`).join("")}</select></div>
+      <div class="score-top">
+        <div class="score-big" style="color:var(${scoreColor(w.total)})">${w.total}<small>/100</small></div>
+        <div class="score-subs">
+          <div><span class="muted">Alimentazione sana</span><b style="color:var(${scoreColor(w.health.score)})">${w.health.score}</b></div>
+          <div><span class="muted">Obiettivo: ${GOAL_LABEL[d.goal] || d.goal}</span><b style="color:var(${scoreColor(w.goal.score)})">${w.goal.score ?? "–"}</b></div>
+          <div class="muted" style="font-size:.8rem">${w.logged_days} giorni registrati · voto = metà sano + metà obiettivo</div>
+        </div>
+        <div class="chart score-trend"><canvas id="score-trend"></canvas></div>
+      </div>
+      <details class="score-details"><summary>Dettaglio dei punti</summary>
+        <h3>Alimentazione sana <span class="muted">(10 componenti, quantità per 1000 kcal)</span></h3>
+        ${componentRows(w.health.components)}
+        <h3>Obiettivo <span class="muted">(${GOAL_LABEL[d.goal] || d.goal})</span></h3>
+        ${w.goal.components.length ? componentRows(w.goal.components) : ""}
+        ${w.goal.note ? `<p class="muted draft-note">${esc(w.goal.note)}</p>` : ""}
+        <p class="muted draft-note">Criteri dall'Healthy Eating Index 2020, dall'AHEI-2010 e dal DQI-I; proteine e andamento del peso secondo le
+          raccomandazioni per lo sport (ISSN, Helms 2014, Morton 2018, Iraki 2019). Contano solo grammi per gruppo alimentare e
+          valori nutrizionali, non come è scritto il pasto. Tipo di obiettivo e calorie si impostano in Obiettivi, nel Registro.</p>
+      </details>
+    </div>`;
+    $el.querySelector("[data-week]").onchange = (e) => { sel = e.target.value; render(); };
+    chart("score-trend", {
+      type: "line",
+      data: { labels: d.weeks.map((x) => x.label), datasets: [
+        { data: d.weeks.map((x) => x.total), borderColor: css("--accent"), backgroundColor: css("--accent"), tension: 0.3, pointRadius: 2.5, spanGaps: true },
+      ] },
+      options: (() => {
+        const o = baseChartOptions({ plugins: { legend: { display: false }, tooltip: { displayColors: false, callbacks: {
+          label: (i) => { const x = d.weeks[i.dataIndex]; return x.total == null ? "pochi giorni registrati" : `${x.total}/100 · sano ${x.health.score} · obiettivo ${x.goal.score ?? "–"}`; } } } } });
+        o.scales.y.min = 0; o.scales.y.max = 100; o.scales.x.ticks.maxTicksLimit = 6;
+        return o;
+      })(),
+    });
+  };
+  render();
+}

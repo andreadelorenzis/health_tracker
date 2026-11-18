@@ -638,3 +638,23 @@ body.no-ai #view { padding-bottom: 0; }
 .supp-cells i.pre { background: transparent; outline: 1px dashed color-mix(in srgb, var(--muted) 25%, transparent); outline-offset: -1px; }
 .supp-cells i.on { background: var(--z2); }
 .card-head:has(.seg) { flex-wrap: wrap; }
+
+/* pasti: punteggio */
+.score-top { display: grid; grid-template-columns: auto 1fr 1.4fr; gap: 16px; align-items: center; }
+.score-big { font-size: 2.8rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.score-big small { font-size: 1rem; color: var(--muted); font-weight: 600; }
+.score-subs { display: flex; flex-direction: column; gap: 4px; }
+.score-subs > div { display: flex; justify-content: space-between; gap: 10px; }
+.score-trend { height: 110px; }
+.score-card .card-head select { width: auto; }
+.score-details { margin-top: 12px; }
+.score-details summary { cursor: pointer; font-weight: 600; }
+.score-details h3 { font-size: 0.9rem; margin: 14px 0 6px; }
+.score-comp { display: grid; grid-template-columns: 11em 1fr 3.4em; gap: 2px 10px; align-items: center; font-size: 0.85rem; padding: 3px 0; }
+.score-comp small.muted { grid-column: 1 / -1; font-size: 0.75rem; }
+.score-comp b small { color: var(--muted); font-weight: 500; }
+@media (max-width: 700px) {
+  .score-top { grid-template-columns: auto 1fr; }
+  .score-trend { grid-column: 1 / -1; }
+  .score-comp { grid-template-columns: 8.5em 1fr 3.4em; }
+}

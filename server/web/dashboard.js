@@ -340,3 +340,14 @@ const rethrowStale = (fallback) => (e) => { if (e instanceof StaleRoute) throw e
 
 registerView("#/home", "home", viewDashboard);
 homeRoute = "#/home";
+
+registerDashCard("nutrition_score", {
+  title: "Punteggio alimentazione", group: "Pasti",
+  async load() {
+    const d = await dget("/api/food/score?weeks=4");
+    const w = [...d.weeks].reverse().find((x) => x.total != null);
+    if (!w) return `<a href="#/food/stats">${dashEmpty(`Serve una settimana con ${d.min_days} giorni registrati`)}</a>`;
+    return `<a href="#/food/stats">${dashValue(`<span style="color:var(${w.total >= 75 ? "--z2" : w.total >= 50 ? "--z3" : "--z5"})">${w.total}</span>`, "/100",
+      `sano ${w.health.score} · obiettivo ${w.goal.score ?? "–"} · settimana del ${esc(w.label)}${w.current ? " (in corso)" : ""}`)}</a>`;
+  },
+});
