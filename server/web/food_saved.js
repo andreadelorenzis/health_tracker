@@ -47,7 +47,7 @@ function logDialog({ title, mealType, amount, unit, factor }) {
       </select></label>
       <label>Giorno <input class="field" type="date" name="day" value="${today}" required></label>
       <label>Ora <input class="field" type="time" name="time"></label>
-      <p class="muted draft-note" style="margin:0">Senza ora: l'orario tipico del pasto, o adesso se è il pasto di quest'ora. Se quel giorno c'è già un pasto dello stesso tipo, si aggiunge a quello.</p>
+      <p class="muted draft-note" style="margin:0">Senza ora: l'orario tipico del pasto. Se quel giorno c'è già un pasto dello stesso tipo, si aggiunge a quello.</p>
       ${amount !== undefined ? `<label>Quantità <span class="qty-in"><input class="field" type="number" name="amount" min="0" step="any" value="${amount || ""}" required> ${esc(unit || "")}</span></label>` : ""}
       ${factor ? `<label>Porzione <select class="field" name="factor">
         ${[[0.5, "metà"], [1, "normale"], [1.5, "una volta e mezza"], [2, "doppia"]].map(([v, l]) => `<option value="${v}"${v === 1 ? " selected" : ""}>${l}</option>`).join("")}

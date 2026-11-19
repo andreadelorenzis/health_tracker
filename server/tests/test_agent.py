@@ -297,10 +297,31 @@ def test_log_day_meals_one_preview_for_the_whole_day(client, agent, monkeypatch)
     confirm(client, ev[0]["conversation_id"], pending[0]["id"])
     assert sorted(seen) == ["una banana", "una mela", "una pera"]           # analizzati una volta sola
     got = {m["meal_type"]: m["local_time"][:16] for m in client.get("/api/meals").json()["meals"]}
-    assert got == {"colazione": "2026-11-10T08:00", "pranzo": "2026-11-10T13:30", "cena": "2026-11-10T20:00"}
+    assert got == {"colazione": "2026-11-10T08:00", "pranzo": "2026-11-10T13:30", "cena": "2026-11-10T21:00"}
 
     client.post(f"/api/agent/actions/{pending[0]['id']}/undo")
     assert client.get("/api/meals").json()["meals"] == []
+
+
+def test_log_day_meals_adds_to_existing_meal_and_undo_restores_it(client, agent, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr(llm, "analyze_meal", lambda text, emit: [fake_item(name=text.capitalize())])
+    cena = client.post("/api/meals", json={"eaten_at": "2026-11-10T21:00", "meal_type": "cena", "raw_text": "pasta",
+                                           "items": [fake_item(name="Pasta")]}).json()
+
+    agent(call("log_day_meals", day="2026-11-10", meals=[
+        {"meal_type": "pranzo", "text": "una mela"}, {"meal_type": "cena", "text": "una pera"}]))
+    ev = chat(client, "a pranzo una mela e a cena anche una pera")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    meals = {m["meal_type"]: m for m in client.get("/api/meals").json()["meals"]}
+    assert len(meals) == 2 and meals["cena"]["id"] == cena["id"]
+    assert [i["name"] for i in meals["cena"]["items"]] == ["Pasta", "Una pera"]
+
+    client.post(f"/api/agent/actions/{pending['id']}/undo")
+    left = client.get("/api/meals").json()["meals"]
+    assert [(m["id"], [i["name"] for i in m["items"]], m["raw_text"]) for m in left] == [(cena["id"], ["Pasta"], "pasta")]
 
 
 def test_meal_item_update_and_undo(client, agent):

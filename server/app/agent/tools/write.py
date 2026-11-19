@@ -94,9 +94,9 @@ def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
 def log_meal(session: Session, a: LogMealIn, frozen: dict):
     """Registra un nuovo pasto a partire dalla descrizione in linguaggio naturale. Il motore dei pasti
     trova gli alimenti e calcola i valori; l'utente vede l'anteprima e conferma."""
-    m = meals.create_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type, raw_text=a.text,
-                                          source="assistant", items=frozen["items"]))
-    return WriteResult(m, {"kind": "delete_meal", "id": m["id"]})
+    out = meals.log_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type, raw_text=a.text,
+                                         source="assistant", items=frozen["items"]))
+    return WriteResult(out["meal"], out["undo"])
 
 
 class DayMealIn(BaseModel):
@@ -142,12 +142,13 @@ def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
 @tool("write", preview=_preview_log_day_meals)
 def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
     """Registra in una volta sola tutti i pasti di una giornata descritti dall'utente (colazione, pranzo,
-    spuntino, cena...): un elemento di `meals` per pasto, con il suo tipo e la sua descrizione. Usalo al posto di
+    spuntino, cena...): un elemento di `meals` per pasto, con il suo tipo e la sua descrizione. Se quel giorno c'è già
+    un pasto dello stesso tipo, le voci si aggiungono a quello. Usalo al posto di
     più log_meal quando l'utente racconta più pasti insieme. Un'unica anteprima da confermare."""
-    created = [meals.create_meal(session, MealIn(eaten_at=datetime.fromisoformat(m["eaten_at"]), meal_type=m["meal_type"],
-                                                 raw_text=m["text"], source="assistant", items=m["items"]))
-               for m in frozen["meals"]]
-    return WriteResult({"meals": created}, {"kind": "delete_meals", "ids": [m["id"] for m in created]})
+    done = [meals.log_meal(session, MealIn(eaten_at=datetime.fromisoformat(m["eaten_at"]), meal_type=m["meal_type"],
+                                           raw_text=m["text"], source="assistant", items=m["items"]))
+            for m in frozen["meals"]]
+    return WriteResult({"meals": [d["meal"] for d in done]}, {"kind": "many", "steps": [d["undo"] for d in done]})
 
 
 class AddToMealIn(BaseModel):
@@ -447,6 +448,7 @@ def _undo_delete_meal(session, u):
 UNDO = {
     "delete_meal": _undo_delete_meal,
     "delete_meals": lambda s, u: [_undo_delete_meal(s, {"id": i}) for i in u["ids"]],
+    "many": lambda s, u: [undo(s, step) for step in reversed(u["steps"])],   # in ordine inverso
     "restore_meal": lambda s, u: meals.restore_meal(s, u["snapshot"]),
     "delete_catalog": lambda s, u: meals.delete_catalog_item(s, u["id"]),
     "restore_catalog": lambda s, u: meals.restore_catalog_item(s, u["snapshot"]),

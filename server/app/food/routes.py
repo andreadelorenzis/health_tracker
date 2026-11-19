@@ -152,7 +152,8 @@ def log_meal_compat(payload: AnalyzeIn):
 
 @router.post("/api/meals", dependencies=[Depends(require_dashboard)])
 def create_meal(payload: MealIn, session: Session = Depends(get_session)):
-    return service.create_meal(session, payload)
+    """Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello."""
+    return service.log_meal(session, payload)["meal"]
 
 
 @router.get("/api/meals")

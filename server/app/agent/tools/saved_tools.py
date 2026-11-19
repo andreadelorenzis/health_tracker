@@ -134,7 +134,7 @@ class LogSavedIn(WhereIn):
 
 def _where_line(session: Session, a: WhereIn) -> str:
     day_ = a.day or saved.meal_day.now_local().date()
-    existing = saved._target_meal(session, day_, a.meal_type)
+    existing = saved.service.target_meal(session, day_, a.meal_type)
     when = f"{a.meal_type} del {day_:%d/%m/%Y}"
     return f"Aggiunto alla {when} già registrata" if existing else f"Nuovo pasto: {when}" + (f" alle {a.time}" if a.time else "")
 

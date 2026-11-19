@@ -148,6 +148,29 @@ def create_meal(session: Session, payload: MealIn) -> dict:
     return get_meal(session, meal.id)
 
 
+def target_meal(session: Session, day_: date, meal_type: str) -> Meal | None:
+    """Il primo pasto di quel tipo in quel giorno locale."""
+    lo, hi = day_bounds(day_, day_)
+    return session.exec(select(Meal).where(Meal.eaten_at >= lo, Meal.eaten_at < hi, Meal.meal_type == meal_type)
+                        .order_by(Meal.eaten_at)).first()
+
+
+def log_meal(session: Session, payload: MealIn) -> dict:
+    """Aggiunge le voci al pasto dello stesso tipo nello stesso giorno, che tiene il suo orario, o crea il pasto.
+    Restituisce {meal, created, undo}."""
+    at = payload.eaten_at or datetime.now(config.LOCAL_TZ)
+    existing = target_meal(session, (local(at) if at.tzinfo else at).date(), payload.meal_type) if payload.meal_type else None
+    if not existing:
+        meal = create_meal(session, payload)
+        return {"meal": meal, "created": True, "undo": {"kind": "delete_meal", "id": meal["id"]}}
+    snap = meal_snapshot(session, existing.id)
+    if text := payload.raw_text.strip():
+        existing.raw_text = "\n".join(t for t in (existing.raw_text, text) if t)
+        session.add(existing)
+    return {"meal": add_meal_items(session, existing.id, payload.items), "created": False,
+            "undo": {"kind": "restore_meal", "snapshot": snap}}
+
+
 def update_meal(session: Session, meal_id: int, eaten_at: datetime | None = None,
                 meal_type: str | None = None) -> dict:
     meal = session.get(Meal, meal_id)

@@ -169,26 +169,12 @@ def _scaled(it: dict, factor: float) -> dict:
     return {**it, "amount": round(it["amount"] * factor, 2), "amount_g": round(it["amount_g"] * factor, 2)}
 
 
-def _target_meal(session: Session, day_: date, meal_type: str) -> Meal | None:
-    lo, hi = service.day_bounds(day_, day_)
-    return session.exec(select(Meal).where(Meal.eaten_at >= lo, Meal.eaten_at < hi, Meal.meal_type == meal_type)
-                        .order_by(Meal.eaten_at)).first()
-
-
 def _log(session: Session, items: list[dict], where: ApplyIn, raw_text: str, saved_meal_id: int | None = None) -> dict:
     """Aggiunge le voci al pasto di quel tipo in quel giorno, o crea il pasto. Restituisce anche come annullare."""
     day_ = where.day or meal_day.now_local().date()
-    existing = _target_meal(session, day_, where.meal_type)
-    if existing:
-        snap = service.meal_snapshot(session, existing.id)
-        meal = service.add_meal_items(session, existing.id, [MealItemIn(**i) for i in items])
-        return {"meal": meal, "created": False, "undo": {"kind": "restore_meal", "snapshot": snap}}
     at = meal_day.meal_datetime(where.meal_type, day_, where.time)
-    meal = service.create_meal(session, MealIn(eaten_at=at, meal_type=where.meal_type, raw_text=raw_text,
-                                               source="saved", saved_meal_id=saved_meal_id,
-                                               items=[MealItemIn(**i) for i in items]))
-    return {"meal": meal, "created": True, "undo": {"kind": "delete_meal", "id": meal["id"]}}
-
+    return service.log_meal(session, MealIn(eaten_at=at, meal_type=where.meal_type, raw_text=raw_text, source="saved",
+                                            saved_meal_id=saved_meal_id, items=[MealItemIn(**i) for i in items]))
 
 def saved_items(session: Session, saved_id: int, factor: float = 1.0) -> list[dict]:
     return [_scaled(i.model_dump(include=set(_ITEM_FIELDS)), factor) for i in _items(session, saved_id)]

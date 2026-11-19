@@ -167,7 +167,7 @@ L'assistente legge sonno e metriche con tool dedicati (`sleep_summary`, `metric_
 
 La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a partire da un testo scritto o dettato. Può essere un pasto solo ("80 g di pasta al pomodoro, una mela e 6 g di creatina") o più pasti insieme ("ieri sera pizza, oggi a colazione caffè e fette biscottate, a pranzo alle 13:30 riso e pollo"). Non ci sono selettori di data, ora o tipo di pasto: li deduce l'AI dal testo.
 
-1. Una prima chiamata a Gemini divide il testo nei singoli pasti, ciascuno con tipo, giorno («ieri», «lunedì»...) ed eventuale ora. Senza ora vale l'orario tipico (08:00, 13:00, 16:30, 20:00), oppure adesso se è il pasto di quest'ora di oggi. Se il testo non nomina nessun pasto, è un pasto solo, del tipo che corrisponde all'ora attuale.
+1. Una prima chiamata a Gemini divide il testo nei singoli pasti, ciascuno con tipo, giorno («ieri», «lunedì»...) ed eventuale ora. Senza ora vale l'orario tipico (08:00, 13:00, 16:30, 21:00). Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello invece di crearne un altro. Se il testo non nomina nessun pasto, è un pasto solo, del tipo che corrisponde all'ora attuale.
 2. Per ogni pasto, due alla volta, Gemini (`FOOD_LLM_MODEL`) divide il testo nei singoli alimenti e li cerca, uno alla volta:
    - prima nel **catalogo personale**, che sta nel SQLite locale;
    - poi nel catalogo alimenti su **TiDB**: OpenFoodFacts + FDC, 5 shard, ricerca vettoriale (`all-MiniLM-L6-v2` via fastembed) e full-text.
@@ -205,7 +205,7 @@ L'**Assistente IA** è una chat con l'IA sui tuoi dati: corse, attività, pasti,
 
 - **Domande**: il modello usa dei tool per leggere il database. Ci sono tool specifici (attività, riepiloghi di corsa, record, pasti, totali giornalieri, catalogo, ricerca alimenti) e un tool `query_sql` per le domande che non rientrano. Sotto ogni risposta si vedono i passi fatti e i token usati.
 - **Modifiche**: pasti (registra, aggiungi voci, correggi quantità o valori per 100 g di una voce, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**.
-- **Pasti di tutta la giornata**: descrivi i pasti in un messaggio, indicando di quale si tratta (es. «a colazione yogurt e una banana, a pranzo 100 g di pasta al pomodoro, a cena salmone e insalata»). L'assistente crea un pasto per ciascuno, con il suo tipo, in un'unica card da confermare. Senza orario usa 08:00, 13:00, 16:30 e 20:00; un giorno diverso da oggi va detto («ieri», «il 12»). In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
+- **Pasti di tutta la giornata**: descrivi i pasti in un messaggio, indicando di quale si tratta (es. «a colazione yogurt e una banana, a pranzo 100 g di pasta al pomodoro, a cena salmone e insalata»). L'assistente crea un pasto per ciascuno, con il suo tipo, in un'unica card da confermare; se quel giorno c'è già un pasto dello stesso tipo, aggiunge le voci a quello. Senza orario usa 08:00, 13:00, 16:30 e 21:00; un giorno diverso da oggi va detto («ieri», «il 12»). In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
 
 ### Sicurezza
 - `query_sql` gira su una connessione SQLite aperta in sola lettura. Accetta solo una SELECT alla volta, con un filtro che blocca scritture, `ATTACH`, `PRAGMA` ed estensioni, un timeout di 3 s e al massimo 200 righe.

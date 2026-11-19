@@ -88,11 +88,27 @@ def test_split_falls_back_to_one_meal_now(monkeypatch):
 def test_meal_datetime_rules():
     from app.food import day
     now = datetime(2026, 11, 16, 13, 20)
-    assert day.meal_datetime("pranzo", None, None, now) == now                         # il pasto di quest'ora: adesso
+    assert day.meal_datetime("pranzo", None, None, now) == datetime(2026, 11, 16, 13, 0)  # anche se è il pasto di quest'ora
+    assert day.meal_datetime("cena", None, None, datetime(2026, 11, 16, 22, 36)) == datetime(2026, 11, 16, 21, 0)
     assert day.meal_datetime("colazione", None, None, now) == datetime(2026, 11, 16, 8, 0)
-    assert day.meal_datetime("cena", date(2026, 11, 15), None, now) == datetime(2026, 11, 15, 20, 0)
+    assert day.meal_datetime("cena", date(2026, 11, 15), None, now) == datetime(2026, 11, 15, 21, 0)
     assert day.meal_datetime("cena", None, "21:30", now) == datetime(2026, 11, 16, 21, 30)
     assert day.meal_datetime("colazione", None, None, datetime(2026, 11, 16, 3, 4)) == datetime(2026, 11, 16, 8, 0)  # di notte
+
+
+def test_post_meal_adds_to_same_type_same_day(client):
+    first = client.post("/api/meals", json={"eaten_at": "2026-11-19T21:00", "meal_type": "cena", "raw_text": "nuggets",
+                                            "items": [fake_item(name="Nuggets")]}).json()
+    again = client.post("/api/meals", json={"eaten_at": "2026-11-19T22:47", "meal_type": "cena", "raw_text": "olio",
+                                            "items": [fake_item(name="Olio")]}).json()
+    assert again["id"] == first["id"] and [i["name"] for i in again["items"]] == ["Nuggets", "Olio"]
+    assert again["raw_text"] == "nuggets\nolio" and again["local_time"].startswith("2026-11-19T21:00")   # tiene il suo orario
+    other = client.post("/api/meals", json={"eaten_at": "2026-11-19T13:00", "meal_type": "pranzo",
+                                            "items": [fake_item()]}).json()
+    next_day = client.post("/api/meals", json={"eaten_at": "2026-11-20T21:00", "meal_type": "cena",
+                                               "items": [fake_item()]}).json()
+    untyped = client.post("/api/meals", json={"eaten_at": "2026-11-19T21:00", "items": [fake_item()]}).json()
+    assert len({first["id"], other["id"], next_day["id"], untyped["id"]}) == 4
 
 
 def test_food_requires_token_and_config(client, monkeypatch):

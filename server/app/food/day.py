@@ -3,7 +3,7 @@
 1. `split_meals`: una chiamata a Gemini divide il testo in pasti, ciascuno con tipo, giorno ed eventuale ora
    (le parole relative come «ieri» le risolve il modello, che riceve data e ora correnti).
 2. `analyze_parts`: il motore dei pasti (`llm.analyze_meal`) analizza ogni pasto, in parallelo.
-3. `meal_datetime`: l'orario mancante si deduce dal tipo di pasto.
+3. `meal_datetime`: senza ora, l'orario tipico del tipo di pasto.
 
 Lo usano la pagina Pasti (`POST /api/food/analyze` con `split: true`) e il tool `log_day_meals` dell'assistente.
 """
@@ -19,7 +19,7 @@ from .. import config
 
 MEAL_TYPES = ("colazione", "pranzo", "spuntino", "cena")
 # orario usato quando l'utente non lo dice
-MEAL_TIMES = {"colazione": time(8, 0), "pranzo": time(13, 0), "spuntino": time(16, 30), "cena": time(20, 0)}
+MEAL_TIMES = {"colazione": time(8, 0), "pranzo": time(13, 0), "spuntino": time(16, 30), "cena": time(21, 0)}
 MAX_MEALS = 8
 
 Emit = Callable[..., None]
@@ -36,16 +36,12 @@ def guess_meal_type(t: datetime) -> str:
 
 def meal_datetime(meal_type: str, day: date | None = None, at: str | None = None,
                   now: datetime | None = None) -> datetime:
-    """Ora locale (naive) del pasto. Senza ora: adesso se è il pasto di quest'ora di oggi (non di notte),
-    altrimenti l'orario tipico."""
+    """Ora locale (naive) del pasto: l'ora detta dall'utente, altrimenti l'orario tipico del pasto."""
     now = now or now_local()
     day = day or now.date()
     if at:
         return datetime.combine(day, time.fromisoformat(at))
-    if day == now.date() and now.hour >= 5 and meal_type == guess_meal_type(now):
-        return now
     return datetime.combine(day, MEAL_TIMES.get(meal_type, now.time()))
-
 
 # ---------- 1. divisione del testo in pasti ----------
 
