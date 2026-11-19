@@ -243,16 +243,6 @@ def apply_catalog(item_id: int, payload: saved.ApplyIn, session: Session = Depen
     return {"meal": out["meal"], "created": out["created"]}
 
 
-class TodayDoseIn(BaseModel):
-    amount: float = Field(ge=0)
-
-
-@router.put("/api/food/catalog/{item_id}/today", dependencies=[Depends(require_dashboard)])
-def set_today_dose(item_id: int, payload: TodayDoseIn, session: Session = Depends(get_session)):
-    """Dose totale di oggi di un integratore del catalogo (0 = toglie quelle registrate oggi)."""
-    return saved.set_today_dose(session, item_id, payload.amount)
-
-
 @router.get("/api/food/search", dependencies=[Depends(require_dashboard)])
 def search_food(q: str = Query(min_length=2, max_length=100), session: Session = Depends(get_session)):
     """Ricerca per il form dei pasti salvati: prima il catalogo personale, poi TiDB (se configurato)."""

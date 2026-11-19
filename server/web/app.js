@@ -1482,53 +1482,17 @@ function supplementsCardHtml(today, catalog) {
   return `<div class="card" id="supp-card"><h2>Integratori di oggi</h2>
     <div class="chips">
       ${supps.map((c) => taken.has(c.id)
-        ? `<button class="chip" data-dose="${c.id}" title="Cambia la dose di oggi">✓ ${esc(c.name)} ${esc(amountOf(c))}</button>`
+        ? `<button class="chip" data-take="${c.id}" title="Registra un'altra dose di ${esc(c.name)}">✓ ${esc(c.name)} ${esc(amountOf(c))}</button>`
         : `<button class="chip todo" data-take="${c.id}" title="Registra ${esc(c.name)}${c.default_amount ? ` (${esc(doseLabel(c))})` : ""}">+ ${esc(c.name)}${c.default_amount ? ` ${esc(doseLabel(c))}` : ""}</button>`).join("")}
       ${extra.map((s) => `<span class="chip">✓ ${esc(s.name)} ${qty(s.amount, s.unit)}</span>`).join("")}
     </div>
-    ${supps.length ? `<p class="muted draft-note">Tocca un integratore per registrarlo scegliendo pasto, giorno e dose; tocca uno già preso per cambiare la dose di oggi. Dosi e nuovi integratori in <a href="#/food/saved">I miei pasti</a>.</p>` : ""}
+    ${supps.length ? `<p class="muted draft-note">Tocca un integratore per registrarlo scegliendo pasto, giorno e dose, anche se l'hai già preso oggi. Dosi e nuovi integratori in <a href="#/food/saved">I miei pasti</a>.</p>` : ""}
   </div>`;
 }
 
-const MASS_UNITS = new Set(["g", "mg", "mcg", "µg", "microgrammi", "ml", "ui"]);
-
-/** Popup con −/+ per la dose di oggi (nell'unità del catalogo), fino a zero. Risolve con il numero o null. */
-function doseDialog(c, current) {
-  const unit = c.default_unit || "";
-  const step = MASS_UNITS.has(unit.trim().toLowerCase()) ? (c.default_amount || 1) : 1;
-  return new Promise((resolve) => {
-    const box = document.createElement("div");
-    box.className = "modal-bg";
-    box.innerHTML = `<form class="card modal dose-form">
-      <b>${esc(c.name)} oggi</b>
-      <div class="dose-stepper">
-        <button type="button" class="btn" data-step="-1" aria-label="Meno">−</button>
-        <input class="field" type="number" name="amount" min="0" step="any" value="${+current.toFixed(2)}" aria-label="Dose in ${esc(unit)}">
-        <button type="button" class="btn" data-step="1" aria-label="Più">+</button>
-      </div>
-      <p class="muted dose-unit">${esc(unit)}${c.default_amount ? ` · dose fissa ${esc(doseLabel(c))}` : ""}</p>
-      <div class="actions"><button type="button" class="btn" data-cancel>Annulla</button><button class="btn primary" data-ok>Salva</button></div>
-    </form>`;
-    const $f = box.querySelector("form"), $in = $f.amount, $ok = box.querySelector("[data-ok]");
-    const sync = () => { $ok.textContent = Number($in.value) > 0 ? "Salva" : "Togli"; };
-    const done = (v) => { box.remove(); resolve(v); };
-    box.querySelectorAll("[data-step]").forEach((b) => b.onclick = () => {
-      $in.value = +Math.max(0, (Number($in.value) || 0) + Number(b.dataset.step) * step).toFixed(2);
-      sync();
-    });
-    $in.oninput = sync;
-    box.querySelector("[data-cancel]").onclick = () => done(null);
-    box.onclick = (e) => { if (e.target === box) done(null); };
-    $f.onsubmit = (e) => { e.preventDefault(); done(Math.max(0, Number($in.value) || 0)); };
-    document.body.appendChild(box);
-    sync();
-    $in.focus();
-  });
-}
-
-function bindSupplementChips($root, catalog, today) {
+function bindSupplementChips($root, catalog) {
   const byId = (id) => catalog.items.find((x) => x.id === Number(id));
-  // da prendere: come in I miei pasti → Integratori (pasto, giorno, ora, dose)
+  // da prendere o già preso: come in I miei pasti → Integratori (pasto, giorno, ora, dose), aggiunge un'altra registrazione
   $root.querySelectorAll("[data-take]").forEach((b) => b.addEventListener("click", async () => {
     const c = byId(b.dataset.take);
     if (!c) return;
@@ -1537,24 +1501,6 @@ function bindSupplementChips($root, catalog, today) {
     if (!where) return;
     try { await logAndReport(`/api/food/catalog/${c.id}/apply`, where, c.name); await route(true); }
     catch (e) { alertBox("Registrazione non riuscita", e.message); }
-  }));
-  // già preso: −/+ sulla dose totale di oggi, 0 la toglie
-  $root.querySelectorAll("[data-dose]").forEach((b) => b.addEventListener("click", async () => {
-    const c = byId(b.dataset.dose);
-    if (!c) return;
-    const unit = (c.default_unit || "").trim();
-    const mine = today.supplements.filter((s) => s.catalog_id === c.id);
-    const same = mine.filter((s) => (s.unit || "").trim() === unit);
-    const current = same.length ? same.reduce((a, s) => a + s.amount, 0) : (c.default_amount || 0);
-    const amount = await doseDialog(c, current);
-    if (amount === null || (amount === current && same.length === mine.length)) return;
-    try {
-      const r = await (await authFetch(`/api/food/catalog/${c.id}/today`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount }),
-      })).json();
-      toast(r.amount ? `✓ ${c.name}: oggi ${qty(r.amount, r.unit)}` : `✓ ${c.name} tolto da oggi`);
-      await route(true);
-    } catch (e) { alertBox("Errore", e.message); }
   }));
 }
 
@@ -1612,7 +1558,7 @@ async function viewFood(h = "") {
   mountGoals(document.getElementById("goals-card")).catch(() => {});
   bindMealButtons($view);
 
-  bindSupplementChips($view, catalog, today);
+  bindSupplementChips($view, catalog);
 
   chart("kcal", {
     type: "bar",
