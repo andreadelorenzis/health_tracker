@@ -205,11 +205,13 @@ class UpdateItemIn(meals.Per100):
     amount_g: float | None = Field(None, ge=0, le=5000, description="Nuovi grammi")
     amount: float | None = Field(None, ge=0, le=100000, description="Nuova quantità nell'unità della voce")
     unit: str | None = None
+    name: str | None = Field(None, min_length=1, max_length=200,
+                             description="Nuovo nome della voce, es. «Fettine di manzo magre» invece del nome del DB")
 
     @model_validator(mode="after")
     def _something(self):
-        if self.amount_g is None and self.amount is None and not self.per100():
-            raise ValueError("indica amount_g, amount o almeno un valore per 100 g")
+        if self.amount_g is None and self.amount is None and not self.per100() and not (self.name or "").strip():
+            raise ValueError("indica name, amount_g, amount o almeno un valore per 100 g")
         return self
 
     def per100(self) -> dict:
@@ -227,7 +229,8 @@ def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
     item = meals.get_meal_item(session, a.item_id)
     amount, unit = meals.grams_override(item, a.amount_g, a.amount, a.unit)
     after = item.model_copy(update={k: v for k, v in
-                                    {"amount_g": a.amount_g, "amount": amount, "unit": unit,
+                                    {"name": " ".join(a.name.split()) if a.name else None,
+                                     "amount_g": a.amount_g, "amount": amount, "unit": unit,
                                      "estimated_amount": False if a.amount_g is not None else item.estimated_amount,
                                      **a.per100()}.items()
                                     if v is not None})
@@ -243,12 +246,14 @@ def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_item)
 def update_meal_item(session: Session, a: UpdateItemIn, frozen: dict):
-    """Corregge una voce di un pasto: la quantità e/o i valori per 100 g (kcal, proteine, carboidrati, grassi,
-    fibre), ad esempio fibre mancanti o valori del DB sbagliati. Passa solo i valori da cambiare: gli altri restano.
-    La correzione vale solo per questa voce (non tocca il catalogo né altri pasti). I totali vengono ricalcolati."""
+    """Corregge una voce di un pasto: il nome (rinominarla), la quantità e/o i valori per 100 g (kcal, proteine,
+    carboidrati, grassi, fibre), ad esempio fibre mancanti o valori del DB sbagliati. Passa solo i valori da
+    cambiare: gli altri restano. La correzione vale solo per questa voce (non tocca il catalogo né altri pasti).
+    I totali vengono ricalcolati."""
     item = meals.get_meal_item(session, a.item_id)
     snap = meals.meal_snapshot(session, item.meal_id)
-    return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit, a.per100()),
+    return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit, a.per100(),
+                                              name=a.name),
                        {"kind": "restore_meal", "snapshot": snap})
 
 

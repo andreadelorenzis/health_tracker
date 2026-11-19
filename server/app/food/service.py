@@ -209,9 +209,17 @@ def grams_override(item, amount_g, amount, unit):
 
 
 def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
-                     amount: float | None = None, unit: str | None = None, per100: dict | None = None) -> dict:
-    """Corregge quantità e/o valori per 100 g di una voce; i valori finali si ricalcolano."""
+                     amount: float | None = None, unit: str | None = None, per100: dict | None = None,
+                     name: str | None = None) -> dict:
+    """Corregge nome, quantità e/o valori per 100 g di una voce; i valori finali si ricalcolano."""
     item = get_meal_item(session, item_id)
+    if name is not None:
+        name = " ".join(name.split())
+        if not name:
+            raise ServiceError("Il nome non può essere vuoto")
+        if len(name) > 200:
+            raise ServiceError("Nome troppo lungo (max 200 caratteri)")
+        item.name = name
     if per100:
         merged = {m: per100.get(f"base_{m}_100g", getattr(item, f"base_{m}_100g") or 0) for m in MACROS}
         if merged["protein"] + merged["carbs"] + merged["fat"] > 105:

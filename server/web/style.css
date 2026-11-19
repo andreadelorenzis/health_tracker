@@ -625,6 +625,7 @@ body.no-ai #view { padding-bottom: 0; }
 .chip.todo:hover { color: var(--accent); border-color: var(--accent); }
 button.chip[data-dose] { border: 1px solid transparent; cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 600; }
 button.chip[data-dose]:hover { border-color: var(--z2); }
+.items input.item-name { min-width: 9em; width: 100%; max-width: 22em; }
 .dose-form { display: flex; flex-direction: column; gap: 10px; width: min(300px, 100%); }
 .dose-stepper { display: grid; grid-template-columns: 48px 1fr 48px; gap: 8px; align-items: center; }
 .dose-stepper .btn { font-size: 1.3rem; padding: 6px 0; }

@@ -24,8 +24,8 @@ class FakeProvider:
         return self.turns.pop(0) if self.turns else Turn(text="fine")
 
 
-def call(name, **args):
-    return Turn(tool_calls=[ToolCall(id=f"c-{name}", name=name, args=args)])
+def call(tool_name, /, **args):
+    return Turn(tool_calls=[ToolCall(id=f"c-{tool_name}", name=tool_name, args=args)])
 
 
 @pytest.fixture()
@@ -340,6 +340,31 @@ def test_meal_item_per100_values_and_undo(client, agent):
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["base_fiber_100g"] == 0
+
+
+def test_meal_item_rename_and_undo(client, agent):
+    meal = client.post("/api/meals", json={"items": [fake_item(name="Beef, ground", amount_g=150)]}).json()
+    item_id = meal["items"][0]["id"]
+    agent(call("update_meal_item", **{"item_id": item_id, "name": "  Fettine di  manzo "}))
+    ev = chat(client, "chiamala fettine di manzo")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    prima, dopo = pending["details"][:2]
+    assert prima["items"][0].startswith("Beef, ground —") and dopo["items"][0].startswith("Fettine di manzo —")
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    it = client.get(f"/api/meals/{meal['id']}").json()["items"][0]
+    assert it["name"] == "Fettine di manzo" and it["amount_g"] == 150          # solo il nome cambia
+
+    client.post(f"/api/agent/actions/{pending['id']}/undo")
+    assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["name"] == "Beef, ground"
+
+
+def test_meal_item_rename_route(client):
+    meal = client.post("/api/meals", json={"items": [fake_item()]}).json()
+    path = f"/api/meal-items/{meal['items'][0]['id']}"
+    r = client.patch(path, json={"name": " Banana  matura "})
+    assert r.status_code == 200, r.text
+    assert r.json()["items"][0]["name"] == "Banana matura" and r.json()["items"][0]["amount_g"] == 118
+    assert client.patch(path, json={"name": "   "}).status_code == 400
 
 def test_write_limit_per_message(client, agent):
     ids = [add_run(client, external_id=f"r{i}", start=None) for i in range(1)]

@@ -1075,7 +1075,8 @@ function closeAnalysis() {
 
 function draftFromResult(a) {
   if (a.draft) return a.draft;
-  const meals = a.result.meals.map((m) => ({ meal_type: m.meal_type, eaten_at: m.eaten_at, text: m.text, items: m.foods.map(draftItem) }));
+  const meals = a.result.meals.map((m) => ({ meal_type: m.meal_type, eaten_at: m.eaten_at, text: m.text, items: m.foods.map(draftItem) }))
+    .sort((x, y) => String(x.eaten_at || "").localeCompare(String(y.eaten_at || "")));
   return { text: a.query, meals };
 }
 
@@ -1158,15 +1159,43 @@ async function analyzeMeal() {
 }
 
 // voce: dettatura del browser dove è permessa (HTTPS/localhost), altrimenti registratore del telefono + Gemini
-let recognition = null;
+let recognition = null, recorder = null;
 function setupVoice() {
   const $mic = document.getElementById("mic"), $file = document.getElementById("audio-file");
   const $text = document.getElementById("meal-text");
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const append = (t) => { $text.value = [$text.value.trim(), t.trim()].filter(Boolean).join(" "); };
 
+  const canRecord = window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.MediaRecorder;
+
+  // registrazione dentro la pagina (browser senza dettatura, o dettatura non disponibile), trascritta da Gemini
+  async function record() {
+    if (recorder) { recorder.stop(); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (_) { $file.click(); return; }                                  // microfono negato: app di registrazione
+    const mime = ["audio/ogg;codecs=opus", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"]
+      .find((m) => MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined), chunks = [];
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      recorder = null;
+      $mic.classList.remove("rec");
+      $mic.title = "Detta il pasto";
+      const type = (rec.mimeType || mime || "audio/webm").split(";")[0];
+      if (chunks.length) transcribe(new File(chunks, `pasto.${type.split("/")[1]}`, { type }));
+    };
+    recorder = rec;
+    rec.start();
+    $mic.classList.add("rec");
+    $mic.title = "Tocca di nuovo per fermare";
+    toast("🎙️ Registro: tocca di nuovo 🎤 per fermare");
+  }
+
   $mic.onclick = () => {
-    if (!(SR && window.isSecureContext)) { $file.click(); return; }
+    if (recorder) { recorder.stop(); return; }
+    if (!(SR && window.isSecureContext)) { canRecord ? record() : $file.click(); return; }
     if (recognition) { recognition.stop(); return; }
     const base = $text.value.trim();
     recognition = new SR();
@@ -1176,16 +1205,22 @@ function setupVoice() {
       const t = Array.from(e.results).map((r) => r[0].transcript).join(" ");
       $text.value = [base, t.trim()].filter(Boolean).join(" ");
     };
-    recognition.onerror = (e) => { if (e.error === "not-allowed") $file.click(); };
+    recognition.onerror = (e) => {
+      if (e.error === "not-allowed") $file.click();
+      else if (["network", "service-not-allowed", "language-not-supported"].includes(e.error) && canRecord) record();
+    };
     recognition.onend = () => { recognition = null; $mic.classList.remove("rec"); };
     $mic.classList.add("rec");
     recognition.start();
   };
 
-  $file.onchange = async () => {
+  $file.onchange = () => {
     const f = $file.files[0];
     $file.value = "";
-    if (!f) return;
+    if (f) transcribe(f);
+  };
+
+  async function transcribe(f) {
     const $steps = document.getElementById("steps");
     $steps.hidden = false;
     addStep($steps, { icon: "🎙️", text: `Trascrivo l'audio (${Math.round(f.size / 1024)} KB)…` });
@@ -1235,7 +1270,7 @@ function openMealEditor($meal, meal) {
   // copia di lavoro: niente viene salvato finché non si preme Salva
   const ed = {
     // newBase: valori per 100 g modificabili (es. fibre mancanti nel DB), salvati solo se cambiano
-    items: meal.items.map((i) => ({ ...i, newAmount: i.amount, removed: false, open: false,
+    items: meal.items.map((i) => ({ ...i, newAmount: i.amount, newName: i.name, removed: false, open: false,
                                     newBase: Object.fromEntries(MACROS.map((m) => [m, i[`base_${m}_100g`] || 0])) })),
     added: [],
   };
@@ -1248,7 +1283,7 @@ function openMealEditor($meal, meal) {
   const render = () => {
     const rows = ed.items.map((it, i) => `
       <tr class="${it.removed ? "removed" : ""}">
-        <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""}</td>
+        <td><input class="field item-name" value="${esc(it.newName)}" maxlength="200" data-name="${i}" aria-label="Nome" title="Rinomina" ${it.removed ? "disabled" : ""}>${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""}</td>
         <td><input class="field" type="number" min="0" step="any" value="${it.newAmount}" data-amount="${i}" ${it.removed ? "disabled" : ""}> ${esc(it.unit)}</td>
         <td>${n0(kcal(it, it.newAmount))}</td>
         <td class="acts"><button type="button" class="btn ghost small" data-values="${i}" title="Valori per 100 g" ${it.removed ? "disabled" : ""}>${Object.keys(changedBase(it)).length ? "100 g ✱" : "100 g"}</button>
@@ -1259,7 +1294,7 @@ function openMealEditor($meal, meal) {
       </div></td></tr>` : ""}`).join("");
     const added = ed.added.map((it, i) => `
       <tr>
-        <td>${esc(it.name)}${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""} <span class="tag">nuovo</span></td>
+        <td><input class="field item-name" value="${esc(it.name)}" maxlength="200" data-new-name="${i}" aria-label="Nome" title="Rinomina">${it.brand ? ` <span class="muted">· ${esc(it.brand)}</span>` : ""} <span class="tag">nuovo</span></td>
         <td><input class="field" type="number" min="0" step="any" value="${it.amount}" data-new-amount="${i}"> ${esc(it.unit)}</td>
         <td>${n0(itemValue(it, "calories"))}</td>
         <td><button type="button" class="btn ghost small" data-new-remove="${i}" title="Togli">✕</button></td>
@@ -1292,6 +1327,9 @@ function openMealEditor($meal, meal) {
     $meal.querySelectorAll("[data-amount]").forEach((inp) => inp.addEventListener("change", () => {
       ed.items[inp.dataset.amount].newAmount = Math.max(0, Number(inp.value) || 0); render();
     }));
+    // il nome si salva nella copia di lavoro senza ridisegnare, così il cursore resta nel campo
+    $meal.querySelectorAll("[data-name]").forEach((inp) => inp.addEventListener("input", () => { ed.items[inp.dataset.name].newName = inp.value; }));
+    $meal.querySelectorAll("[data-new-name]").forEach((inp) => inp.addEventListener("input", () => { ed.added[inp.dataset.newName].name = inp.value; }));
     $meal.querySelectorAll("[data-values]").forEach((b) => b.addEventListener("click", () => {
       const it = ed.items[b.dataset.values]; it.open = !it.open; render();
     }));
@@ -1350,13 +1388,20 @@ function openMealEditor($meal, meal) {
       try { await authFetch(`/api/meals/${meal.id}`, { method: "DELETE" }); await route(); } catch (err) { alertBox("Errore", err.message); }
       return;
     }
+    const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+    if ([...kept.map((i) => i.newName), ...ed.added.map((i) => i.name)].some((n) => !clean(n))) {
+      alertBox("Nome mancante", "Ogni alimento deve avere un nome.");
+      return;
+    }
+    ed.added.forEach((it) => { it.name = clean(it.name); });
     $save.disabled = true;
     try {
       await sendJson("PATCH", `/api/meals/${meal.id}`, { eaten_at: $form.eaten_at.value, meal_type: $form.meal_type.value || null });
       // prima le aggiunte e poi le eliminazioni: il pasto non resta mai senza voci a metà salvataggio
       if (ed.added.length) await postJson(`/api/meals/${meal.id}/items`, { items: ed.added.map(({ g_per_unit, ...it }) => it) });
       for (const it of kept) {
-        const body = { ...changedBase(it), ...(it.newAmount !== it.amount ? { amount: it.newAmount, amount_g: gramsFor(it, it.newAmount) } : {}) };
+        const body = { ...changedBase(it), ...(it.newAmount !== it.amount ? { amount: it.newAmount, amount_g: gramsFor(it, it.newAmount) } : {}),
+                       ...(clean(it.newName) !== it.name ? { name: clean(it.newName) } : {}) };
         if (Object.keys(body).length) await sendJson("PATCH", `/api/meal-items/${it.id}`, body);
       }
       for (const it of ed.items.filter((i) => i.removed)) await authFetch(`/api/meal-items/${it.id}`, { method: "DELETE" });
@@ -1403,6 +1448,7 @@ function historyHtml(meals) {
     days.get(key).push(m);
   }
   return [...days].map(([day, ms]) => {
+    ms.sort((a, b) => a.local_time.localeCompare(b.local_time));     // giorni dal più recente, pasti in ordine di orario
     const tot = Object.fromEntries(MACROS.map((k) => [k, ms.reduce((a, m) => a + m.totals[k], 0)]));
     return `<div class="card day">
       <div class="day-head"><b>${dayFmt.format(new Date(`${day}T12:00`))}</b>
