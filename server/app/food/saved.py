@@ -236,6 +236,30 @@ def apply_catalog(session: Session, catalog_id: int, where: ApplyIn) -> dict:
     return _log(session, [catalog_item_entry(c, where.amount)], where, c.name)
 
 
+
+def log_item(session: Session, item_id: int, where: ApplyIn) -> dict:
+    """Registra di nuovo una voce dello storico, con la sua quantità o con quella indicata (nella stessa unità)."""
+    it = service.get_meal_item(session, item_id)
+    entry = it.model_dump(include=set(_ITEM_FIELDS))
+    if where.amount and it.amount:
+        entry = _scaled(entry, where.amount / it.amount)
+    return _log(session, [entry], where, it.name)
+
+
+_WEIGHT_UNITS = {"g", "mg", "mcg", "µg", "microgrammi", "ml"}
+
+
+def item_to_catalog(session: Session, item_id: int, name: str | None = None) -> dict:
+    """Copia una voce dello storico nel catalogo (I miei pasti → Alimenti o Integratori): valori per 100 g,
+    quantità come porzione abituale; per i pezzi una nota «1 pz ≈ 118 g», così si possono registrare a pezzi."""
+    it = service.get_meal_item(session, item_id)
+    unit = (it.unit or "g").strip()
+    notes = f"1 {unit} ≈ {round(it.amount_g / it.amount, 3):g} g"         if unit.casefold() not in _WEIGHT_UNITS and it.amount and it.amount_g else ""
+    return service.add_catalog_item(session, service.CatalogIn(
+        name=(name or "").strip() or it.name, kind=it.kind, default_unit=unit, default_amount=it.amount or 0,
+        food_group=it.food_group, notes=notes, **{f"{m}_100g": getattr(it, f"base_{m}_100g") or 0 for m in MACROS}))
+
+
 def taken_today(session: Session) -> set[int]:
     """Id del catalogo degli integratori già registrati oggi."""
     today = datetime.now(config.LOCAL_TZ).date()

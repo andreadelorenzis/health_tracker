@@ -1253,7 +1253,10 @@ function mealHtml(m) {
     <ul>${m.items.map((i) => `<li>${esc(i.name)}${i.brand ? ` <span class="muted">· ${esc(i.brand)}</span>` : ""}
       — ${qtyLabel(i)}
       ${i.kind === "supplement" ? '<span class="chip">integratore</span>' : ""}
-      <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)} · F ${n1(i.fiber)}</span></li>`).join("")}</ul>
+      <span class="muted">· ${n0(i.calories)} kcal · P ${n1(i.protein)} · C ${n1(i.carbs)} · G ${n1(i.fat)} · F ${n1(i.fiber)}</span>
+      <span class="item-acts"><button class="item-act" data-log-item="${i.id}" title="Registra di nuovo" aria-label="Registra di nuovo ${esc(i.name)}">+</button>${inCatalog(i)
+        ? `<span class="item-act on" title="È nei miei ${i.kind === "supplement" ? "integratori" : "alimenti"}">★</span>`
+        : `<button class="item-act" data-star-item="${i.id}" title="Aggiungi ai miei ${i.kind === "supplement" ? "integratori" : "alimenti"}" aria-label="Aggiungi ${esc(i.name)} ai miei alimenti">☆</button>`}</span></li>`).join("")}</ul>
   </div>`;
 }
 
@@ -1416,7 +1419,34 @@ function openMealEditor($meal, meal) {
 }
 
 let mealsById = new Map();
+let catalogItems = [];
+// voce già nel catalogo: registrata dal catalogo, o con lo stesso nome e tipo
+const inCatalog = (i) => catalogItems.some((c) => i.ref_id === `catalog:${c.id}`
+  || (c.kind === i.kind && c.name.trim().toLowerCase() === i.name.trim().toLowerCase()));
+const mealItemById = (id) => {
+  for (const m of mealsById.values()) { const it = m.items.find((x) => x.id === id); if (it) return [m, it]; }
+  return [];
+};
+
 function bindMealButtons($root) {
+  $root.querySelectorAll("[data-log-item]").forEach((b) => b.addEventListener("click", async () => {
+    const [, it] = mealItemById(Number(b.dataset.logItem));
+    if (!it) return;
+    const where = await logDialog({ title: `Registra ${it.name}`, amount: it.amount, unit: it.unit });
+    if (!where) return;
+    try { await logAndReport(`/api/meals/items/${it.id}/log`, where, it.name); await route(true); }
+    catch (e) { alertBox("Registrazione non riuscita", e.message); }
+  }));
+  $root.querySelectorAll("[data-star-item]").forEach((b) => b.addEventListener("click", async () => {
+    const [, it] = mealItemById(Number(b.dataset.starItem));
+    if (!it) return;
+    const where = it.kind === "supplement" ? "integratori" : "alimenti";
+    const name = await modal({ title: `Aggiungi ai miei ${where}`, input: true, type: "text", value: it.name, ok: "Aggiungi",
+      html: `Lo ritrovi in <b>I miei pasti → ${where.replace(/^./, (c) => c.toUpperCase())}</b>, con i valori per 100 g e la porzione di questa voce (${esc(qtyLabel(it))}). L'IA dei pasti lo cerca per primo.` });
+    if (!name) return;
+    try { await postJson(`/api/meals/items/${it.id}/to-catalog`, { name }); toast(`✓ ${name} tra i miei ${where}`); await route(true); }
+    catch (e) { alertBox("Errore", e.message); }
+  }));
   $root.querySelectorAll("[data-del-meal]").forEach((b) => b.addEventListener("click", async () => {
     if (!(await confirmBox("Eliminare questo pasto?"))) return;
     try { await authFetch(`/api/meals/${b.dataset.delMeal}`, { method: "DELETE" }); await route(); }
@@ -1555,6 +1585,7 @@ async function viewFood(h = "") {
   });
 
   mealsById = new Map(list.meals.map((m) => [m.id, m]));
+  catalogItems = catalog.items;
   mountGoals(document.getElementById("goals-card")).catch(() => {});
   bindMealButtons($view);
 

@@ -318,6 +318,22 @@ def save_meal_as(meal_id: int, payload: SaveAsIn, session: Session = Depends(get
     return saved.from_meal(session, meal_id, payload.name, payload.meal_type)
 
 
+@router.post("/api/meals/items/{item_id}/log", dependencies=[Depends(require_dashboard)])
+def log_meal_item(item_id: int, payload: saved.ApplyIn, session: Session = Depends(get_session)):
+    """Registra di nuovo una voce dello storico (stessa quantità, o `amount` nella sua unità)."""
+    out = saved.log_item(session, item_id, payload)
+    return {"meal": out["meal"], "created": out["created"]}
+
+
+class ToCatalogIn(BaseModel):
+    name: str | None = Field(None, max_length=200)
+
+
+@router.post("/api/meals/items/{item_id}/to-catalog", dependencies=[Depends(require_dashboard)])
+def meal_item_to_catalog(item_id: int, payload: ToCatalogIn, session: Session = Depends(get_session)):
+    return saved.item_to_catalog(session, item_id, payload.name)
+
+
 # ---------- analisi ----------
 
 @router.get("/api/food/stats/trends")

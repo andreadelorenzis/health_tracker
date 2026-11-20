@@ -76,6 +76,30 @@ def test_apply_catalog_supplement_with_fixed_dose(client):
     assert mg["meal"]["items"][0]["amount_g"] == pytest.approx(0.3)
 
 
+def test_log_item_from_history_and_add_to_catalog(client):
+    meal = client.post("/api/meals", json={"eaten_at": "2026-11-18T21:00", "meal_type": "cena", "raw_text": "banana",
+                                           "items": [fake_item(food_group="frutta")]}).json()
+    item = meal["items"][0]
+
+    r = client.post(f"/api/meals/items/{item['id']}/log", json={"meal_type": "spuntino", "day": "2026-11-19", "amount": 2})
+    assert r.status_code == 200, r.text
+    again = r.json()
+    assert again["created"] and again["meal"]["meal_type"] == "spuntino"
+    got = again["meal"]["items"][0]
+    assert got["name"] == "Banana" and got["amount"] == 2 and got["amount_g"] == pytest.approx(236)
+    same = client.post(f"/api/meals/items/{item['id']}/log", json={"meal_type": "spuntino", "day": "2026-11-19"}).json()
+    assert not same["created"] and [i["amount"] for i in same["meal"]["items"]] == [2, 1]     # nello stesso pasto
+
+    r = client.post(f"/api/meals/items/{item['id']}/to-catalog", json={"name": "Banana media"})
+    assert r.status_code == 200, r.text
+    c = r.json()
+    assert (c["name"], c["kind"], c["default_unit"], c["default_amount"], c["food_group"]) == ("Banana media", "food", "pz", 1, "frutta")
+    assert c["calories_100g"] == 89 and c["notes"] == "1 pz ≈ 118 g"
+    logged = client.post(f"/api/food/catalog/{c['id']}/apply", json={"meal_type": "pranzo", "day": "2026-11-20"}).json()
+    assert logged["meal"]["items"][0]["amount_g"] == pytest.approx(118)                       # a pezzi grazie alla nota
+    assert client.post(f"/api/meals/items/{item['id']}/to-catalog", json={"name": "banana media"}).status_code == 400
+
+
 def test_daily_supplements_grouped_by_catalog_entry(client):
     c = omega(client)
     now = datetime.now(config.LOCAL_TZ).replace(tzinfo=None, microsecond=0).isoformat()

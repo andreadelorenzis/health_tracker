@@ -172,6 +172,12 @@ textarea.field { width: 100%; resize: vertical; min-height: 4.5em; }
 .meal-text { color: var(--muted); font-size: 0.85rem; font-style: italic; margin: 2px 0 4px; }
 .meal ul { margin: 4px 0 0; padding-left: 18px; font-size: 0.88rem; }
 .meal li { margin: 2px 0; }
+.item-acts { display: inline-flex; gap: 2px; margin-left: 4px; vertical-align: middle; }
+.item-act { border: 0; background: none; color: var(--muted); font: inherit; font-size: 0.85rem; line-height: 1; padding: 2px 5px;
+  border-radius: 6px; opacity: 0.55; cursor: pointer; }
+.item-act:hover, .item-act:focus-visible { opacity: 1; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.item-act.on { opacity: 0.8; color: var(--z3); cursor: default; }
+.item-act.on:hover { background: none; }
 .meal-edit .add-row { display: flex; gap: 8px; margin-top: 10px; }
 .meal-edit .add-row .field { flex: 1; }
 .meal-edit tr.removed td { opacity: 0.45; text-decoration: line-through; }
