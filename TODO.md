@@ -2,25 +2,20 @@
 
 ## Backlog
 
-- [ ] **Framework frontend, da valutare.** Oggi le pagine sono HTML composto come testo in JavaScript e messo nella pagina tutto insieme: per mostrare un dato cambiato bisogna ridisegnare la pagina intera (es. dopo una conferma dell'assistente). Con un framework reattivo i dati stanno in uno stato condiviso e si aggiornano solo i pezzi che ne dipendono (es. un pasto modificato → la sua riga, il totale del giorno, le card, il grafico).
-  - **Candidati**: React, Vue, Angular, oppure alternative più leggere (es. Preact + signals, Svelte, Solid, Alpine.js). Criteri: peso, se serve una fase di build (Dockerfile), migrazione graduale accanto al codice attuale, robustezza della modalità allenamento.
-  - **Migrazione**: una pagina alla volta, non tutto insieme. Prima Pasti (più stato: Registro, I miei pasti, Analisi), poi l'assistente e le proposte; la modalità allenamento per ultima.
 - [ ] **Obiettivi nutrizionali predefiniti.** Senza obiettivi impostati valgono quelli di una dieta sana per un adulto medio, così la card delle calorie del giorno ha sempre una barra per ogni macro: assunzioni di riferimento UE (Reg. 1169/2011) per 2000 kcal, cioè proteine 50 g, carboidrati 260 g, grassi 70 g, più fibre 25 g (EFSA).
   - I valori dell'utente sostituiscono i predefiniti campo per campo; i campi lasciati vuoti restano predefiniti, scalati in proporzione alle calorie se l'utente ha cambiato quelle. La card dice se gli obiettivi sono predefiniti o personali.
   - Da fare sul server (`/api/food/goals`, punteggio, report, tool dell'agente e dell'MCP), non solo nell'interfaccia.
-- [ ] **Colore per sezione**, da fare con la migrazione del frontend. Font, spazi, raggi, componenti e neutri restano unificati; ogni sezione cambia solo `--accent` e `--accent-soft`, impostati dal router con `data-section` sulla pagina (in entrambi i temi).
-  - **Proposta di partenza**: Corsa arancio (quello di oggi), Palestra blu indaco, Pasti verde oliva/lime, Sonno viola notte, Attività teal, Altri dati blu ardesia. Da rifinire per il contrasto nei due temi.
-  - **Regole**: i colori di stato (ok, errore, oltre l'obiettivo) e dei dati (macro, zone cardiache, fasi del sonno) sono globali e nessun accento li riusa. Dashboard, assistente e coach hanno l'accento neutro e ogni card porta il colore del suo modulo come piccolo segno (pallino, icona), non come sfondo.
-  - Ogni modulo dichiara nome, icona e colore in un posto solo, insieme ai moduli attivabili.
-- [ ] **Moduli attivabili**, da fare insieme alla migrazione del frontend. L'app resta un servizio unico (coach, report, assistente e MCP incrociano sonno, allenamenti e pasti), ma chi la forka può spegnere le aree che non gli servono.
-  - Una variabile `MODULES=runs,gym,food,sleep,...` nel `.env`: per i moduli spenti non si caricano route, tool dell'agente e dell'MCP, card della dashboard.
-  - Nel frontend ogni area è una cartella (`pages/<area>`, `store/<area>`) e il menu mostra solo i moduli attivi; coach e assistente lavorano con i dati che ci sono.
+- [ ] **Moduli attivabili sul server.** L'app resta un servizio unico (coach, report, assistente e MCP incrociano sonno, allenamenti e pasti), ma chi la forka può spegnere le aree che non gli servono.
+  - Fatto nel frontend nuovo: Impostazioni → Moduli toglie la sezione dal menu e le sue card dalla dashboard, solo su quel dispositivo.
+  - Da fare: una variabile `MODULES=runs,gym,food,sleep,...` nel `.env`, letta da `/api/config`: per i moduli spenti non si caricano route, tool dell'agente e dell'MCP, e il frontend parte da quella lista.
+- [ ] **Togliere il frontend vecchio** quando il nuovo ha girato abbastanza: `server/web/*.js` e `style.css`, il ponte in `nx/main.js` e la sezione Sviluppo delle Impostazioni.
 - [ ] **Preparare il repo pubblico su GitHub.** `.env` e `data/` non sono mai stati committati.
   - Controllare che `NIGHT_REPORT.md`, `scripts/seed_demo.py` e gli altri file non contengano dati personali, e decidere che email lasciare negli autori dei commit.
   - README per altri: cosa fa, come la uso io, come l'ho costruita con l'IA e come adattarla. Dire chiaramente cosa è su misura: dati da Samsung Health (export e app Android con SDK Samsung), database alimenti su TiDB caricato col notebook, solo italiano, un solo utente.
 
 ## Fatto
 
+- [x] (21/11) **Frontend nuovo** in Preact + signals + htm, senza build (librerie con versione fissa in `server/web/nx/vendor/`, font in locale). Tutte le pagine riscritte, con dati che si aggiornano senza ridisegnare la pagina (anche dopo una conferma dell'assistente), colore per sezione, elenchi paginati, grafici SVG senza Chart.js. Il frontend vecchio resta raggiungibile da Impostazioni → Sviluppo (modalità debug) per il confronto.
 - [x] (17/11) Correggere i valori per 100 g di una voce di un pasto, sia dall'assistente sia dall'editor ✏️ dello storico.
 - [x] (18/11) L'analisi dei pasti gira in background sul server: ricaricando la pagina o cambiando scheda continua, e il client la riprende dal punto in cui è arrivata. Anche le correzioni dell'anteprima restano sul server.
 - [x] (18/11) Tipo, giorno e ora di ogni pasto modificabili nell'anteprima dopo l'analisi.
