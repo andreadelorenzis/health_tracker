@@ -218,10 +218,10 @@ td.acts { white-space: nowrap; width: 1%; }
 .ring circle { transition: stroke-dasharray .3s ease; }
 .big-side b { display: block; font-family: var(--mono); font-size: 1.2rem; font-weight: 500; }
 .meters { display: grid; gap: 8px; padding: 8px 12px 12px; }
-.meter { display: grid; grid-template-columns: 82px 1fr 84px; gap: 8px; align-items: center; font-size: .84rem; }
+.meter { display: grid; grid-template-columns: 82px 1fr auto; gap: 8px; align-items: center; font-size: .84rem; }
 .track { height: 6px; background: var(--rule-soft); border-radius: 999px; overflow: hidden; display: block; }
 .track > span { display: block; height: 100%; border-radius: 999px; transition: width .3s ease; }
-.meter .v { text-align: right; font-family: var(--mono); font-size: .8rem; color: var(--muted); }
+.meter .v { white-space: nowrap; min-width: 70px; text-align: right; font-family: var(--mono); font-size: .8rem; color: var(--muted); }
 .meter .v b { color: var(--ink); font-weight: 500; }
 .foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--rule); font-size: .8rem; color: var(--muted); }
 .foot .btn { margin-left: auto; }
@@ -517,3 +517,33 @@ table.sets td, table.sets th { padding: 3px 6px; }
 .wo-add-block:hover { border-color: var(--accent); color: var(--accent); }
 .wo-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; z-index: 5; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- aggiunte del frontend vero ---------- */
+.plainbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.plainbtn:hover { color: var(--accent); text-decoration: underline; }
+.ib.rec { color: #fff; background: var(--danger); }
+.cmd textarea { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; resize: none; overflow: hidden; line-height: 1.45; max-height: 40vh; }
+.cmd textarea:focus { outline: none; }
+.log .err { color: var(--danger); }
+.log .t { opacity: .7; }
+.log.running div:last-child::after { content: " …"; }
+.meal-head .tools, td.acts .tools { display: inline-flex; }
+.meal-head .tools { margin-left: 2px; }
+.sheet-name { width: 100%; font: 600 1.15rem var(--sans); border: 1px solid transparent; border-radius: 6px; padding: 2px 4px; margin-left: -4px; background: none; color: var(--ink); }
+.sheet-name:hover { border-color: var(--rule); }
+.sheet-name:focus { border-color: var(--accent); outline: none; }
+.sheet-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.sheet .f5 { margin-top: 8px; }
+.md { display: grid; gap: 8px; }
+.md p, .md h4 { margin: 0; }
+.md ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.report.compact .md { max-height: 260px; overflow: auto; }
+.toast.bad { background: var(--danger); color: #fff; }
+.toast.bad button { color: #fff; }
+td.acts .ib { width: 26px; height: 26px; }
+.grid2 { align-items: start; }
+/* le colonne non si allargano oltre lo schermo per colpa di tabelle o grafici: scorrono dentro il loro contenitore */
+.cols > *, .grid2 > *, .stack > *, .side > * { min-width: 0; }
+@media (max-width: 980px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.shell { overflow-x: clip; }

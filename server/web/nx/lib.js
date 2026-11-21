@@ -257,10 +257,11 @@ export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, un
   const step = W / Math.max(1, data.length - 1);
   const y = (v) => base - ((v - lo) / (hi - lo || 1)) * (base - 8);
   const pts = data.map((d, i) => (d.v == null ? null : `${i * step},${y(d.v)}`)).filter(Boolean).join(" ");
+  const firstI = data.findIndex((d) => d.v != null), lastI = data.length - 1 - [...data].reverse().findIndex((d) => d.v != null);
   const si = data.findIndex((d) => d.key === selected);
   return html`<svg class="spark" viewBox="-4 0 ${W + 8} ${H}" style="height:${H}px" role="img">
     ${goal && html`<line x1="0" x2=${W} y1=${y(goal)} y2=${y(goal)} stroke="var(--muted)" stroke-dasharray="2 3" stroke-width=".8" />`}
-    <polygon points="0,${base} ${pts} ${W},${base}" fill="var(--accent-soft)" />
+    <polygon points="${firstI * step},${base} ${pts} ${lastI * step},${base}" fill="var(--accent-soft)" />
     <polyline points=${pts} fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" />
     ${si >= 0 && data[si].v != null && html`<line x1=${si * step} x2=${si * step} y1="4" y2=${base} stroke="var(--rule)" /><circle cx=${si * step} cy=${y(data[si].v)} r="3.5" fill="var(--accent)" />`}
     ${data.map((d, i) => html`<rect class=${onPick ? "hit" : ""} x=${i * step - step / 2} y="0" width=${step} height=${base} fill="transparent" onClick=${onPick ? () => onPick(d.key) : null}><title>${d.label}: ${d.v == null ? "–" : fmt(d.v)}${unit}</title></rect>`)}
