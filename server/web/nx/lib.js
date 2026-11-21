@@ -95,10 +95,17 @@ addEventListener("pagehide", () => { for (const j of [...pending]) { clearTimeou
 export const version = signal(0);
 export const invalidate = () => { version.value++; };
 
-export async function getJson(path) {
-  const r = await fetch(path);
-  if (!r.ok) { let d = `${r.status}`; try { d = (await r.json()).detail || d; } catch (_) {} throw new Error(d); }
-  return r.json();
+// più componenti che chiedono lo stesso indirizzo nello stesso momento (es. le card della Dashboard) fanno una sola richiesta
+const inflight = new Map();
+export function getJson(path) {
+  if (inflight.has(path)) return inflight.get(path);
+  const p = (async () => {
+    const r = await fetch(path);
+    if (!r.ok) { let d = `${r.status}`; try { d = (await r.json()).detail || d; } catch (_) {} throw new Error(d); }
+    return r.json();
+  })().finally(() => setTimeout(() => inflight.delete(path), 300));
+  inflight.set(path, p);
+  return p;
 }
 
 // token per le scritture (lo stesso del frontend vecchio, salvato con la stessa chiave)
@@ -291,15 +298,15 @@ export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", 
   const step = 10 ** Math.floor(Math.log10(hi / 1.08 || 1));
   const ticks = [...new Set([0, hi / 2 / 1.08, hi / 1.08].map((v) => Math.round((v / step) * 2) / 2 * step))];
   return html`<div ref=${ref} class="chart-box"><svg class="bars" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img">
-    ${ticks.map((t) => html`<line x1="0" x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="2" y=${y(t) - 3}>${(tickFmt || fmt)(t)}</text>`)}
+    ${H >= 100 && ticks.map((t) => html`<line x1="0" x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="2" y=${y(t) - 3}>${(tickFmt || fmt)(t)}</text>`)}
     ${goal && html`<line x1="0" x2=${W} y1=${y(goal)} y2=${y(goal)} stroke="var(--muted)" stroke-dasharray="3 4" />`}
     ${selected != null && selected >= 0 && html`<rect x=${selected * bw + 1} y=${top - 6} width=${bw - 2} height=${base - top + 6} rx="3" fill="var(--accent-soft)" />`}
     ${labels.map((l, i) => { let acc = 0; return html`<g class=${onPick ? "hit" : ""} onClick=${onPick ? () => onPick(i) : null}>
       ${onPick && html`<rect x=${i * bw} y="0" width=${bw} height=${base} fill="transparent" />`}
       ${series.map((se, si) => { const v = se.values[i] || 0; const y1 = y(acc + v), hh = y(acc) - y1; acc += v;
-        const fill = colors ? colors[i] : highlightLast && series.length === 1 ? (i === labels.length - 1 ? "var(--accent)" : "color-mix(in srgb, var(--accent) 50%, var(--rule))") : se.color;
+        const fill = colors ? colors[i] : highlightLast && series.length === 1 ? (i === labels.length - 1 ? se.color : `color-mix(in srgb, ${se.color} 50%, var(--rule))`) : se.color;
         return hh > 0 && html`<rect x=${i * bw + bw * 0.18} y=${y1} width=${bw * 0.64} height=${hh} rx=${si === series.length - 1 ? 3 : 0} fill=${fill}><title>${l} · ${se.label}: ${fmt(v)}${unit}</title></rect>`; })}
-      ${i % every === 0 && html`<text x=${i * bw + bw / 2} y=${H - 4} text-anchor="middle">${l}</text>`}</g>`; })}</svg></div>`;
+      ${i % every === 0 && html`<text x=${i === 0 && bw < 40 ? 0 : i * bw + bw / 2} y=${H - 4} text-anchor=${i === 0 && bw < 40 ? "start" : "middle"}>${l}</text>`}</g>`; })}</svg></div>`;
 }
 
 // linea su asse numerico, con bande colorate, area e lettura al passaggio del mouse; series = [{ points: [[x, y]], color }]
