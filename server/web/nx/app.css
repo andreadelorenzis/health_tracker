@@ -478,8 +478,8 @@ table.sets td, table.sets th { padding: 3px 6px; }
   background: var(--ink); color: var(--panel); border-radius: 8px; padding: 8px 12px; }
 .rest b { font-size: 1.3rem; }
 .rest.over { background: var(--ok); color: #fff; }
-.rest-track { flex: 1; min-width: 80px; height: 4px; border-radius: 999px; background: rgba(255,255,255,.2); overflow: hidden; }
-.rest-track span { display: block; height: 100%; background: var(--panel); transition: width .25s linear; }
+.rest-track { flex: 1; min-width: 80px; height: 4px; border-radius: 999px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
+.rest-track span { display: block; height: 100%; background: currentColor; transition: width .25s linear; }
 .rest .btn { background: transparent; color: inherit; border-color: rgba(255,255,255,.35); }
 .wo { display: grid; gap: 12px; max-width: 760px; width: 100%; margin: 0 auto; }
 .wo-hero { display: grid; gap: 8px; }
@@ -549,3 +549,7 @@ td.acts .ib { width: 26px; height: 26px; }
 .shell { overflow-x: clip; }
 .map { height: 360px; border-radius: 0 0 8px 8px; z-index: 0; }
 .chart-box { width: 100%; min-width: 0; }
+.sync.err { color: var(--danger); }
+.ex-img { width: 100%; border-radius: 8px; background: #fff; display: block; }
+.media-ph { display: grid; place-items: center; aspect-ratio: 3 / 4; background: var(--bg); border-radius: 6px; color: var(--muted); }
+img.exthumb { background: #fff; }

@@ -5,6 +5,15 @@ import { html, render, signal, computed, useEffect, ls, isOn, enabled, debugOn, 
 
 // sezioni migrate: key = nome del toggle di debug, section = colore, load = modulo della pagina
 export const ROUTES = [
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym$/, load: () => import("./pages/gym.js"), comp: "Overview" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/templates$/, load: () => import("./pages/gym.js"), comp: "Templates" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/templates\/(new|\d+)$/, load: () => import("./pages/gym.js"), comp: "TemplateEditor" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/exercises$/, load: () => import("./pages/gym.js"), comp: "Exercises" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/exercises\/(.+)$/, load: () => import("./pages/gym.js"), comp: "Exercise" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/history$/, load: () => import("./pages/gym.js"), comp: "History" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/history\/(.+)$/, load: () => import("./pages/gym.js"), comp: "Session" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/body$/, load: () => import("./pages/gym.js"), comp: "Body" },
+  { key: "gym", label: "Palestra", section: "gym", re: /^\/gym\/session$/, load: () => import("./pages/workout.js"), comp: "Workout" },
   { key: "data", label: "Altri dati", section: "data", re: /^\/data(?:\/(.*))?$/, load: () => import("./pages/data.js"), comp: "Data" },
   { key: "activities", label: "Attività", section: "activities", re: /^\/activities$/, load: () => import("./pages/activities.js"), comp: "Activities" },
   { key: "runs", label: "Corse", section: "runs", re: /^\/runs$/, load: () => import("./pages/runs.js"), comp: "Runs" },
