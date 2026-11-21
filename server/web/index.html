@@ -2,16 +2,28 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Health Tracker</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <!-- due fogli di stile: il ponte (nx/main.js) accende quello della pagina aperta, vecchia o nuova -->
+  <link rel="stylesheet" href="style.css" id="css-legacy">
+  <link rel="stylesheet" href="nx/app.css" id="css-nx" disabled>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="importmap">
+  { "imports": {
+      "preact": "./nx/vendor/preact.js",
+      "preact/hooks": "./nx/vendor/hooks.js",
+      "@preact/signals-core": "./nx/vendor/signals-core.js",
+      "@preact/signals": "./nx/vendor/signals.js",
+      "htm": "./nx/vendor/htm.js"
+  } }
+  </script>
 </head>
 <body>
-  <header class="topbar">
+  <!-- frontend vecchio: resta per le sezioni non ancora migrate e per il confronto dal debug -->
+  <header class="topbar" id="legacy-top" hidden>
     <a class="brand" href="#/">Health Tracker</a>
     <nav>
       <a href="#/" data-nav="home">Dashboard</a>
@@ -26,7 +38,10 @@
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </a>
   </header>
-  <main id="view" class="container"></main>
+  <main id="view" class="container" hidden></main>
+  <!-- frontend nuovo (Preact) -->
+  <div id="nx-app" hidden></div>
+  <div id="nx-debug"></div>
   <script src="app.js"></script>
   <script src="food_saved.js"></script>
   <script src="food_stats.js"></script>
@@ -40,5 +55,6 @@
   <script src="workout.js"></script>
   <script src="proposals.js"></script>
   <script src="main.js"></script>
+  <script type="module" src="nx/main.js"></script>
 </body>
 </html>
