@@ -547,3 +547,5 @@ td.acts .ib { width: 26px; height: 26px; }
 @media (max-width: 980px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
 .shell { overflow-x: clip; }
+.map { height: 360px; border-radius: 0 0 8px 8px; z-index: 0; }
+.chart-box { width: 100%; min-width: 0; }

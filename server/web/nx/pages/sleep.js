@@ -1,5 +1,5 @@
 // Sonno: notte selezionata (ipnogramma), fasi e orari per notte, medie, recupero notturno, elenco.
-import { html, signal, useState, useEffect, ls, todayKey, addDays, dateOf, cap, n0, n1, short, F, hmin, clock, useApi, getJson,
+import { html, signal, useState, useEffect, useWidth, ls, todayKey, addDays, dateOf, cap, n0, n1, short, F, hmin, clock, useApi, getJson,
   PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage } from "../lib.js";
 
 const STAGES = [
@@ -72,16 +72,17 @@ function StagesPanel({ nights }) {
 
 // finestra di sonno per notte: barra da quando ti addormenti a quando ti svegli, sull'asse delle ore
 function WindowPanel({ nights, avg }) {
+  const [ref, W] = useWidth(600);
   const n = range.value, list = nights.slice(-n);
   const has = list.filter((x) => x.bedtime && x.wake_time);
   if (!has.length) return null;
   const beds = has.map((x) => axisMin(x.bedtime)), wakes = has.map((x) => { const w = axisMin(x.wake_time); return w; });
   const lo = Math.floor(Math.min(...beds) / 60) * 60, hi = Math.ceil(Math.max(...wakes) / 60) * 60;
-  const W = 600, H = 210, top = 8, base = H - 20, L = 40, y = (m) => top + ((m - lo) / (hi - lo || 1)) * (base - top), w = (W - L) / list.length;
+  const H = 210, top = 8, base = H - 20, L = 40, y = (m) => top + ((m - lo) / (hi - lo || 1)) * (base - top), w = (W - L) / list.length;
   const hours = []; for (let t = lo; t <= hi; t += Math.max(60, Math.round((hi - lo) / 6 / 60) * 60)) hours.push(t);
   const every = n > 30 ? 10 : n > 14 ? 4 : 2;
   return html`<${Panel} title="Orari di sonno" right=${html`<span class="right">${avg?.bedtime ? `a letto in media ${avg.bedtime} (±${n0(avg.bedtime_spread_min)} min), sveglia ${avg.wake_time}` : ""}</span>`}>
-    <div class="chart-pad"><svg class="bars" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" aria-label="Orari di sonno per notte">
+    <div class="chart-pad"><div ref=${ref} class="chart-box"><svg class="bars" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" aria-label="Orari di sonno per notte">
       ${hours.map((t) => html`<line x1=${L} x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="0" y=${y(t) + 3}>${hhmm(t)}</text>`)}
       ${avg?.bedtime && html`<line x1=${L} x2=${W} y1=${y(axisMin(avg.bedtime))} y2=${y(axisMin(avg.bedtime))} stroke="var(--accent)" stroke-dasharray="3 4" opacity=".7" />`}
       ${avg?.wake_time && html`<line x1=${L} x2=${W} y1=${y(axisMin(avg.wake_time))} y2=${y(axisMin(avg.wake_time))} stroke="var(--accent)" stroke-dasharray="3 4" opacity=".7" />`}
@@ -89,7 +90,7 @@ function WindowPanel({ nights, avg }) {
         <rect x=${cx} y=${top} width=${w} height=${base - top} fill=${on ? "var(--accent-soft)" : "transparent"} rx="3" />
         ${x.bedtime && x.wake_time && html`<rect x=${cx + w * 0.22} y=${y(axisMin(x.bedtime))} width=${w * 0.56} height=${Math.max(2, y(axisMin(x.wake_time)) - y(axisMin(x.bedtime)))} rx="3" fill=${on ? "var(--accent)" : "color-mix(in srgb, var(--accent) 55%, var(--rule))"}><title>${short(x.date)}: ${x.bedtime} → ${x.wake_time}</title></rect>`}
         ${i % every === 0 && html`<text x=${cx + w / 2} y=${H - 4} text-anchor="middle">${short(x.date)}</text>`}</g>`; })}
-    </svg><div class="legend"><span>Tratteggio: orari medi. Barre più allineate = sonno più regolare.</span></div></div><//>`;
+    </svg></div><div class="legend"><span>Tratteggio: orari medi. Barre più allineate = sonno più regolare.</span></div></div><//>`;
 }
 
 function AvgPanel({ s, metrics }) {

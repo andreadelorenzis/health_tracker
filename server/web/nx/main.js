@@ -5,6 +5,9 @@ import { html, render, signal, computed, useEffect, ls, isOn, enabled, debugOn, 
 
 // sezioni migrate: key = nome del toggle di debug, section = colore, load = modulo della pagina
 export const ROUTES = [
+  { key: "runs", label: "Corse", section: "runs", re: /^\/runs$/, load: () => import("./pages/runs.js"), comp: "Runs" },
+  { key: "runs", label: "Corse", section: "runs", re: /^\/runs\/trends$/, load: () => import("./pages/runs.js"), comp: "Trends" },
+  { key: "run", label: "Dettaglio attività", section: () => (sessionStorage.getItem("lastList") === "#/runs" ? "runs" : "activities"), re: /^\/run\/(\d+)$/, load: () => import("./pages/run.js"), comp: "Run" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food$/, load: () => import("./pages/food.js"), comp: "Registro" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/saved(?:\/(meals|foods|supplements))?$/, load: () => import("./pages/food_saved.js"), comp: "Saved" },
   { key: "sleep", label: "Sonno", section: "sleep", re: /^\/sleep$/, load: () => import("./pages/sleep.js"), comp: "Sleep" },

@@ -247,10 +247,23 @@ export const Meter = ({ label, value, max, text, color = "var(--accent)", cols }
   <span class="lab">${label}</span><span class="track"><span style="width:${max ? Math.max(0, Math.min(100, ((value || 0) / max) * 100)) : 0}%;background:${color}"></span></span>
   <span class="v">${text}</span></div>`;
 
+// larghezza vera del contenitore: i grafici disegnano in pixel reali, senza deformarsi e riempiendo il pannello
+export function useWidth(def) {
+  const ref = useRef(), [w, setW] = useState(def);
+  useEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => { const v = Math.round(e.contentRect.width); if (v > 0) setW(v); });
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w];
+}
+
 // area + linea; data = [{ key, v, label }]
 export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, unit = "", min0 = true }) {
+  const [ref, W] = useWidth(300);
   if (!data.length) return html`<div class="empty">Nessun dato.</div>`;
-  const W = 300, H = height, base = H - 14;
+  const H = height, base = H - 14;
   const vals = data.map((d) => d.v).filter((v) => v != null);
   if (!vals.length) return html`<div class="empty">Nessun dato.</div>`;
   const hi = Math.max(...vals, goal || 0) * 1.08 || 1, lo = min0 ? 0 : Math.min(...vals) * 0.96;
@@ -259,24 +272,25 @@ export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, un
   const pts = data.map((d, i) => (d.v == null ? null : `${i * step},${y(d.v)}`)).filter(Boolean).join(" ");
   const firstI = data.findIndex((d) => d.v != null), lastI = data.length - 1 - [...data].reverse().findIndex((d) => d.v != null);
   const si = data.findIndex((d) => d.key === selected);
-  return html`<svg class="spark" viewBox="-4 0 ${W + 8} ${H}" style="height:${H}px" role="img">
+  return html`<div ref=${ref} class="chart-box"><svg class="spark" viewBox="-4 0 ${W + 8} ${H}" style="height:${H}px" role="img">
     ${goal && html`<line x1="0" x2=${W} y1=${y(goal)} y2=${y(goal)} stroke="var(--muted)" stroke-dasharray="2 3" stroke-width=".8" />`}
     <polygon points="${firstI * step},${base} ${pts} ${lastI * step},${base}" fill="var(--accent-soft)" />
     <polyline points=${pts} fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" />
     ${si >= 0 && data[si].v != null && html`<line x1=${si * step} x2=${si * step} y1="4" y2=${base} stroke="var(--rule)" /><circle cx=${si * step} cy=${y(data[si].v)} r="3.5" fill="var(--accent)" />`}
     ${data.map((d, i) => html`<rect class=${onPick ? "hit" : ""} x=${i * step - step / 2} y="0" width=${step} height=${base} fill="transparent" onClick=${onPick ? () => onPick(d.key) : null}><title>${d.label}: ${d.v == null ? "–" : fmt(d.v)}${unit}</title></rect>`)}
-    <text x="0" y=${H - 2}>${data[0]?.label}</text><text x=${W} y=${H - 2} text-anchor="end">${data[data.length - 1]?.label}</text></svg>`;
+    <text x="0" y=${H - 2}>${data[0]?.label}</text><text x=${W} y=${H - 2} text-anchor="end">${data[data.length - 1]?.label}</text></svg></div>`;
 }
 
 // barre verticali, anche impilate; series = [{ label, color, values }]
 export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", every = 1, highlightLast = false, onPick, selected, tickFmt, colors }) {
-  const W = 600, H = height, base = H - 18, top = 10;
+  const [ref, W] = useWidth(600);
+  const H = height, base = H - 18, top = 10;
   const totals = labels.map((_, i) => series.reduce((s, se) => s + (se.values[i] || 0), 0));
   const hi = Math.max(...totals, goal || 0) * 1.08 || 1;
   const bw = W / Math.max(1, labels.length), y = (v) => base - (v / hi) * (base - top);
   const step = 10 ** Math.floor(Math.log10(hi / 1.08 || 1));
   const ticks = [...new Set([0, hi / 2 / 1.08, hi / 1.08].map((v) => Math.round((v / step) * 2) / 2 * step))];
-  return html`<svg class="bars" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img">
+  return html`<div ref=${ref} class="chart-box"><svg class="bars" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img">
     ${ticks.map((t) => html`<line x1="0" x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="2" y=${y(t) - 3}>${(tickFmt || fmt)(t)}</text>`)}
     ${goal && html`<line x1="0" x2=${W} y1=${y(goal)} y2=${y(goal)} stroke="var(--muted)" stroke-dasharray="3 4" />`}
     ${selected != null && selected >= 0 && html`<rect x=${selected * bw + 1} y=${top - 6} width=${bw - 2} height=${base - top + 6} rx="3" fill="var(--accent-soft)" />`}
@@ -285,15 +299,16 @@ export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", 
       ${series.map((se, si) => { const v = se.values[i] || 0; const y1 = y(acc + v), hh = y(acc) - y1; acc += v;
         const fill = colors ? colors[i] : highlightLast && series.length === 1 ? (i === labels.length - 1 ? "var(--accent)" : "color-mix(in srgb, var(--accent) 50%, var(--rule))") : se.color;
         return hh > 0 && html`<rect x=${i * bw + bw * 0.18} y=${y1} width=${bw * 0.64} height=${hh} rx=${si === series.length - 1 ? 3 : 0} fill=${fill}><title>${l} · ${se.label}: ${fmt(v)}${unit}</title></rect>`; })}
-      ${i % every === 0 && html`<text x=${i * bw + bw / 2} y=${H - 4} text-anchor="middle">${l}</text>`}</g>`; })}</svg>`;
+      ${i % every === 0 && html`<text x=${i * bw + bw / 2} y=${H - 4} text-anchor="middle">${l}</text>`}</g>`; })}</svg></div>`;
 }
 
 // linea su asse numerico, con bande colorate, area e lettura al passaggio del mouse; series = [{ points: [[x, y]], color }]
 export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", reverse = false, bands = [], area = false, yMin, yMax }) {
   const [hover, setHover] = useState(null);
+  const [ref, W] = useWidth(600);
   const all = series.flatMap((s) => s.points).filter((p) => p[1] != null && isFinite(p[1]));
   if (all.length < 2) return html`<div class="empty">Dati insufficienti.</div>`;
-  const W = 600, H = height, L = 40, R = 8, top = 8, base = H - 18;
+  const H = height, L = 40, R = 8, top = 8, base = H - 18;
   const x0 = Math.min(...all.map((p) => p[0])), x1 = Math.max(...all.map((p) => p[0]));
   let lo = yMin ?? Math.min(...all.map((p) => p[1])), hi = yMax ?? Math.max(...all.map((p) => p[1]));
   if (yMin == null || yMax == null) { const padY = (hi - lo) * 0.08 || 1; if (yMin == null) lo -= padY; if (yMax == null) hi += padY; }
@@ -309,7 +324,7 @@ export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", re
     for (let i = 1; i < first.length; i++) if (Math.abs(first[i][0] - vx) < Math.abs(first[best][0] - vx)) best = i;
     setHover(first[best]);
   };
-  return html`<svg class="bars line" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" onMouseMove=${move} onMouseLeave=${() => setHover(null)}>
+  return html`<div ref=${ref} class="chart-box"><svg class="bars line" viewBox="0 0 ${W} ${H}" style="height:${H}px" role="img" onMouseMove=${move} onMouseLeave=${() => setHover(null)}>
     ${bands.map((b) => { const ya = y(Math.max(lo, Math.min(hi, b.from))), yb = y(Math.max(lo, Math.min(hi, b.to))); return html`<rect x=${L} y=${Math.min(ya, yb)} width=${W - L - R} height=${Math.abs(yb - ya)} fill=${b.color} opacity=".13" />`; })}
     ${yt.map((t) => html`<line x1=${L} x2=${W - R} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x=${L - 4} y=${y(t) + 3} text-anchor="end">${yFmt(t)}</text>`)}
     ${xt.map((t, i) => html`<text x=${x(t)} y=${H - 4} text-anchor=${i === 0 ? "start" : i === 4 ? "end" : "middle"}>${xFmt(t)}</text>`)}
@@ -318,7 +333,7 @@ export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", re
     ${hover && html`<line x1=${x(hover[0])} x2=${x(hover[0])} y1=${top} y2=${base} stroke="var(--muted)" stroke-width=".8" />
       <circle cx=${x(hover[0])} cy=${y(hover[1])} r="3.5" fill=${series[0].color} />
       <g transform="translate(${Math.min(W - R - 130, Math.max(L, x(hover[0]) - 65))},${top})"><rect width="130" height="18" rx="3" fill="var(--ink)" />
-        <text x="65" y="12.5" text-anchor="middle" class="tip">${xFmt(hover[0])} · ${yFmt(hover[1])}${unit}</text></g>`}</svg>`;
+        <text x="65" y="12.5" text-anchor="middle" class="tip">${xFmt(hover[0])} · ${yFmt(hover[1])}${unit}</text></g>`}</svg></div>`;
 }
 
 export const HBars = ({ rows, fmt = n0, color = "var(--accent)" }) => { const hi = Math.max(...rows.map((r) => r.value)) || 1; return html`<div class="hbars">
