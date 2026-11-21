@@ -2,21 +2,22 @@
 
 ## Backlog
 
-- [ ] Oltre alla modifica del singolo pasto, poter spostare in un colpo solo tutti i pasti di un giorno a un'altra data, sia nello storico sia nell'anteprima dopo l'analisi.
-- [ ] Fibre a zero alla fonte. Oggi si correggono a mano (o con l'assistente) i valori per 100 g della voce; da sistemare nei dati.
-  - **Cause**:
-    - molti prodotti di Open Food Facts non dichiarano le fibre (in UE sono facoltative in etichetta). Il 16/11 pane, yogurt, insalata, mais, mela e verdure non avevano il campo in `food.parquet`;
-    - il caricamento su TiDB (`food_tracker/data_upload_tidb.ipynb`) trasforma il dato mancante in 0 (`COALESCE(..., 0.0)` per Open Food Facts, `or 0` per FDC), quindi «sconosciuto» non si distingue da «zero». Il 61,5% del dataset (1,9 milioni di prodotti su 3,1) ha fibre = 0;
-    - per gli alimenti generici la ricerca sceglie prodotti a marchio di Open Food Facts poco compilati (completezza 0,27–0,57) invece delle voci FDC generiche, che hanno le fibre (es. «Mela» → un codice a barre invece di «Apples, raw»).
-  - **Correzioni**:
-    - ricaricare TiDB con `NULL` quando le fibre mancano; nell'app mostrare «—» o una stima dell'IA segnata come stimata, invece di contare 0;
-    - per gli alimenti senza marca preferire le voci FDC generiche, e usare Open Food Facts quando c'è una marca;
-    - nel frattempo, il catalogo personale (I miei pasti → Alimenti) con i valori corretti per gli alimenti abituali (viene cercato per primo).
-  - **Tampone attivo dal 17/11**: per le voci del DB con fibre a 0, l'analisi le fa stimare a Gemini senza ricerca (`_fill_fiber` in `server/app/food/llm.py`). Da rivedere o togliere dopo il ricaricamento con `NULL`.
-- [ ] Valori della carne: «fettine di manzo» ha preso 193 kcal e 13 g di grassi per 100 g (valori da macinato), invece di circa 125 kcal e 4 g per un taglio magro. Questione di dati, come le fibre.
 - [ ] **Framework frontend, da valutare.** Oggi le pagine sono HTML composto come testo in JavaScript e messo nella pagina tutto insieme: per mostrare un dato cambiato bisogna ridisegnare la pagina intera (es. dopo una conferma dell'assistente). Con un framework reattivo i dati stanno in uno stato condiviso e si aggiornano solo i pezzi che ne dipendono (es. un pasto modificato → la sua riga, il totale del giorno, le card, il grafico).
   - **Candidati**: React, Vue, Angular, oppure alternative più leggere (es. Preact + signals, Svelte, Solid, Alpine.js). Criteri: peso, se serve una fase di build (Dockerfile), migrazione graduale accanto al codice attuale, robustezza della modalità allenamento.
   - **Migrazione**: una pagina alla volta, non tutto insieme. Prima Pasti (più stato: Registro, I miei pasti, Analisi), poi l'assistente e le proposte; la modalità allenamento per ultima.
+- [ ] **Obiettivi nutrizionali predefiniti.** Senza obiettivi impostati valgono quelli di una dieta sana per un adulto medio, così la card delle calorie del giorno ha sempre una barra per ogni macro: assunzioni di riferimento UE (Reg. 1169/2011) per 2000 kcal, cioè proteine 50 g, carboidrati 260 g, grassi 70 g, più fibre 25 g (EFSA).
+  - I valori dell'utente sostituiscono i predefiniti campo per campo; i campi lasciati vuoti restano predefiniti, scalati in proporzione alle calorie se l'utente ha cambiato quelle. La card dice se gli obiettivi sono predefiniti o personali.
+  - Da fare sul server (`/api/food/goals`, punteggio, report, tool dell'agente e dell'MCP), non solo nell'interfaccia.
+- [ ] **Colore per sezione**, da fare con la migrazione del frontend. Font, spazi, raggi, componenti e neutri restano unificati; ogni sezione cambia solo `--accent` e `--accent-soft`, impostati dal router con `data-section` sulla pagina (in entrambi i temi).
+  - **Proposta di partenza**: Corsa arancio (quello di oggi), Palestra blu indaco, Pasti verde oliva/lime, Sonno viola notte, Attività teal, Altri dati blu ardesia. Da rifinire per il contrasto nei due temi.
+  - **Regole**: i colori di stato (ok, errore, oltre l'obiettivo) e dei dati (macro, zone cardiache, fasi del sonno) sono globali e nessun accento li riusa. Dashboard, assistente e coach hanno l'accento neutro e ogni card porta il colore del suo modulo come piccolo segno (pallino, icona), non come sfondo.
+  - Ogni modulo dichiara nome, icona e colore in un posto solo, insieme ai moduli attivabili.
+- [ ] **Moduli attivabili**, da fare insieme alla migrazione del frontend. L'app resta un servizio unico (coach, report, assistente e MCP incrociano sonno, allenamenti e pasti), ma chi la forka può spegnere le aree che non gli servono.
+  - Una variabile `MODULES=runs,gym,food,sleep,...` nel `.env`: per i moduli spenti non si caricano route, tool dell'agente e dell'MCP, card della dashboard.
+  - Nel frontend ogni area è una cartella (`pages/<area>`, `store/<area>`) e il menu mostra solo i moduli attivi; coach e assistente lavorano con i dati che ci sono.
+- [ ] **Preparare il repo pubblico su GitHub.** `.env` e `data/` non sono mai stati committati.
+  - Controllare che `NIGHT_REPORT.md`, `scripts/seed_demo.py` e gli altri file non contengano dati personali, e decidere che email lasciare negli autori dei commit.
+  - README per altri: cosa fa, come la uso io, come l'ho costruita con l'IA e come adattarla. Dire chiaramente cosa è su misura: dati da Samsung Health (export e app Android con SDK Samsung), database alimenti su TiDB caricato col notebook, solo italiano, un solo utente.
 
 ## Fatto
 
