@@ -112,8 +112,8 @@ export function Trends() {
       const delta = (a, c, fmt, better) => { if (a == null || c == null || firstM === lastM) return ""; const d = c - a, good = better === "down" ? d < 0 : d > 0; return html`<small style="color:${Math.abs(d) < 1e-9 ? "var(--muted)" : good ? "var(--ok)" : "var(--warn)"}"> ${d > 0 ? "+" : "−"}${fmt(Math.abs(d))}</small>`; };
       const p0 = avg(firstM, (x) => x.pace_s_per_km), p1 = avg(lastM, (x) => x.pace_s_per_km), h0 = avg(firstM, (x) => x.avg_hr), h1 = avg(lastM, (x) => x.avg_hr), e0 = avg(firstM, eff), e1 = avg(lastM, eff);
       const chart = (title, f, opts, note) => { const pts = list.map((x) => [X(x.date), f(x)]).filter((p) => p[1] != null); return html`<${Panel} title=${title} right=${note && html`<span class="right">${note}</span>`}><div class="chart-pad">
-        ${pts.length > 1 ? html`<${Line} series=${[{ points: rolling(pts), color: "var(--accent)" }, { points: pts, color: "color-mix(in srgb, var(--accent) 35%, transparent)" }]} height=${190} xFmt=${xDate} ...${opts} />
-          <div class="legend"><span>Linea piena: media delle ultime 5 corse. Linea chiara: ogni corsa.</span></div>` : html`<div class="empty">Dati insufficienti.</div>`}</div><//>`; };
+        ${pts.length > 1 ? html`<${Line} series=${[{ points: rolling(pts), color: "var(--accent)" }, { points: pts, color: "color-mix(in srgb, var(--accent) 45%, transparent)", dots: true }]} height=${190} xFmt=${xDate} ...${opts} />
+          <div class="legend"><span>Ogni punto è una corsa; la linea è la media delle ultime 5, per vedere la tendenza senza gli sbalzi di una singola uscita.</span></div>` : html`<div class="empty">Dati insufficienti.</div>`}</div><//>`; };
       const months = [...new Set(list.map((x) => x.date.slice(0, 7)))].slice(-12);
       return html`<${Kv} wide items=${[["Corse", list.length], ["Km", n0(list.reduce((a, x) => a + x.distance_m, 0) / 1000)], ["Passo medio", html`${pace(p1)}${delta(p0, p1, (v) => `${n0(v)} s/km`, "down")}`],
           ["FC media", html`${n0(h1)} bpm${delta(h0, h1, (v) => `${n0(v)} bpm`, "down")}`], ["Efficienza", html`${n2(e1)} m/batt.${delta(e0, e1, n2, "up")}`]]} />

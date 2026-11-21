@@ -238,7 +238,6 @@ function DayPanel() {
 function DayCard() {
   const d = day.value, g = goals.value, t = sumVals(dayMeals().flatMap((m) => m.items)), left = g.calories - t.calories, today = todayKey();
   const word = d === today ? "oggi" : d === addDays(today, -1) ? "ieri" : `del ${short(d)}`;
-  const alerts = goalsData.value?.alerts || [];
   return html`<section class="panel">
     <div class="daynav"><button class="arrow" onClick=${() => (day.value = addDays(d, -1))} aria-label="Giorno prima" title="Giorno prima">‹</button>
       <span class="d">${dayName(d)}<small>${short(d)}</small></span>
@@ -246,7 +245,6 @@ function DayCard() {
     <div class="ring-box"><${Ring} value=${t.calories} max=${g.calories} label=${n0(t.calories)} sub="/ ${n0(g.calories)} kcal" color=${t.calories > g.calories * 1.1 ? "var(--warn)" : "var(--accent)"} />
       <div class="big-side">Calorie di ${word}<b>${left >= 0 ? `−${n0(left)}` : `+${n0(-left)}`} kcal</b><span class="muted small">${left >= 0 ? "per arrivare all'obiettivo" : "oltre l'obiettivo"}</span></div></div>
     <div class="meters">${["protein", "carbs", "fat", "fiber"].map((k) => html`<${Meter} label=${LABEL[k]} value=${t[k]} max=${g[k]} color="var(--m-${k})" text=${html`<b>${n0(t[k])}</b> / ${n0(g[k])} g`} />`)}</div>
-    ${alerts.length > 0 && html`<div class="pad" style="padding-top:0">${alerts.map((a) => html`<p class="note" style="color:var(--warn)">⚠ ${a}</p>`)}</div>`}
     <div class="foot"><span>${g.allDef ? "Obiettivi predefiniti (adulto medio)" : MACROS.some((k) => g.isDef[k]) ? "Obiettivi personali, gli altri predefiniti" : "Obiettivi personali"}</span>
       <button class="btn sm" onClick=${() => (goalsOpen.value = true)}>Modifica obiettivi</button></div></section>`;
 }

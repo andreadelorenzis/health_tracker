@@ -38,7 +38,7 @@ function Assistant() {
   return html`<${Panel} title="Assistente IA"><div class="pad set-rows">
     <${Row} title="Modello predefinito" hint="Si può cambiare anche dal pannello dell'assistente.">
       ${models ? html`<select class="field" value=${model || models.default} onChange=${(e) => { setModel(e.target.value); ls.set("nxAgentModel", e.target.value); notify("Modello aggiornato"); }}>
-        ${models.models.map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>` : html`<button class="btn sm" onClick=${() => authJson("/api/agent/models").then(setModels).catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`}<//>
+        ${(models.models || []).map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>` : html`<button class="btn sm" onClick=${() => authJson("/api/agent/models").then(setModels).catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`}<//>
     <${Row} title="Proposte di modifica dall'MCP" hint="Le modifiche chieste da Claude Desktop o da altri client MCP arrivano come proposte da approvare nel pannello dell'assistente. Si attivano con MCP_PROPOSALS nel file .env."><span class="muted small">dal server</span><//>
   </div><//>`;
 }
@@ -98,7 +98,7 @@ const DataLinks = () => html`<${Panel} title="Dati"><div class="pad set-rows">
 
 function Dev() {
   const on = debugOn.value, old = forcedOld.value;
-  return html`<${Panel} title="Sviluppo"><div class="pad set-rows">
+  return html`<${Panel} title="Sviluppo: versione vecchia delle pagine"><div class="pad set-rows">
     <${Row} title="Modalità debug" hint="Mostra in basso a sinistra un selettore per passare subito dalla versione nuova a quella vecchia della pagina aperta."><${Toggle} on=${on} label="Modalità debug" onChange=${(v) => (debugOn.value = v)} /><//>
     ${on && SECTIONS.map(([k, l]) => html`<${Row} title=${l}><${Seg} tiny value=${old.includes(k) ? "old" : "new"} onChange=${(v) => setForcedOld(k, v === "old")} label=${l} options=${[["new", "nuova"], ["old", "vecchia"]]} /><//>`)}
     ${on && html`<p class="note">La scelta vale solo in questo browser. Le due versioni usano gli stessi dati.</p>`}
@@ -107,5 +107,5 @@ function Dev() {
 
 export function Settings() {
   return html`<${PageHead} title="Impostazioni" />
-    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /><${Dev} /></div><div class="stack"><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
+    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /></div><div class="stack"><${Dev} /><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
 }

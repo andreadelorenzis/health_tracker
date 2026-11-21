@@ -67,7 +67,7 @@ function SessionsTable({ list, records }) {
 }
 
 export function Overview() {
-  const r = useApi(["/api/gym/progress?days=84", "/api/gym/sessions?limit=6", "/api/gym/templates"]);
+  const r = useApi(["/api/gym/progress?days=84", "/api/gym/sessions?limit=8", "/api/gym/templates"]);
   return html`<${PageHead} title="Palestra" tabs=${TABS} current="#/gym" /><${Wait} r=${r}>${([p, ss, tp]) => {
     const a = p.active, w0 = weekStart(todayKey());
     const weeks = Array.from({ length: 12 }, (_, i) => { const s = addDays(w0, -7 * (11 - i)); return { s, w: p.weekly.find((x) => x.week.slice(0, 10) === s) }; });
@@ -79,14 +79,14 @@ export function Overview() {
           <button class="start" onClick=${() => startWorkout(null)}><span class="go"><${Icon} name="plus" size=${14} /></span><b>Allenamento libero</b><small>aggiungi gli esercizi strada facendo</small></button></div><//>`}
         <${Panel} title="Volume per settimana" right=${html`<span class="right">kg sollevati, senza riscaldamento</span>`}><div class="chart-pad">
           <${Bars} labels=${weeks.map((x) => short(x.s))} series=${[{ label: "volume", color: "var(--accent)", values: weeks.map((x) => x.w?.volume_kg || 0) }]} height=${180} highlightLast unit=" kg" every=${2} /></div><//>
-        <${Panel} title="Ultime sessioni" right=${html`<a class="right" href="#/gym/history" style="text-decoration:none">tutto lo storico →</a>`}>
-          ${ss.sessions.length ? html`<${SessionsTable} list=${ss.sessions} />` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//>
       </div><aside class="side">
-        <${Kv} items=${[["Sessioni (30 gg)", p.weekly.filter((x) => x.week >= addDays(todayKey(), -35)).reduce((s, x) => s + x.sessions, 0)], ["Volume settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? `${n0(lastWeek.volume_kg)} kg` : "0 kg"], ["Serie settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? lastWeek.sets : 0]]} />
+        <${Kv} items=${[["Sessioni (30 gg)", p.weekly.filter((x) => x.week >= addDays(todayKey(), -35)).reduce((s, x) => s + x.sessions, 0)], ["Volume settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? `${n0(lastWeek.volume_kg)} kg` : "0 kg"], ["Serie settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? lastWeek.sets : 0], ["Record (30 gg)", p.records.length]]} />
         <${Panel} title="Muscoli allenati" right=${html`<span class="right">serie, 7 giorni</span>`}>${p.muscles_7.length ? html`<div class="meters">${p.muscles_7.map((m) => html`<${Meter} label=${cap(m.muscle_it)} value=${m.sets} max=${mx} text=${html`<b>${m.sets}</b>`} cols="110px 1fr auto" />`)}</div>` : html`<div class="empty">Nessuna serie negli ultimi 7 giorni.</div>`}<//>
         <${Panel} title="Record recenti">${p.records.length ? html`<table><tbody>${p.records.map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/exercises/${encodeURIComponent(x.exercise_id)}`)}><td class="name">${x.name}<span class="sub">${x.set}</span></td><td class="n muted">${short(x.date)}</td></tr>`)}</tbody></table>`
           : html`<div class="empty">I record compaiono quando superi un tuo massimo (1RM stimato).</div>`}<//>
-      </aside></div><${Picker} />`; }}<//>`;
+      </aside></div>
+      <${Panel} title="Ultime sessioni" right=${html`<a class="right" href="#/gym/history" style="text-decoration:none">tutto lo storico →</a>`}>
+        ${ss.sessions.length ? html`<${SessionsTable} list=${ss.sessions} />` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//><${Picker} />`; }}<//>`;
 }
 
 // ---------- Programmi ----------
@@ -218,7 +218,7 @@ function Progress({ h }) {
 
 // ---------- Storico ----------
 export function History() {
-  const r = useApi("/api/gym/sessions?limit=1000");
+  const r = useApi("/api/gym/sessions?limit=500");
   return html`<${PageHead} title="Palestra" tabs=${TABS} current="#/gym/history" /><${Wait} r=${r}>${({ sessions }) => html`<${HistoryList} list=${sessions} />`}<//>`;
 }
 function HistoryList({ list }) {
@@ -237,16 +237,16 @@ export function Session({ params }) {
     const del = async () => { if (!(await ask({ title: "Eliminare questo allenamento?", ok: "Elimina", danger: true }))) return; try { await send("DELETE", `/api/gym/sessions/${id}`); notify("Allenamento eliminato"); go("#/gym/history"); } catch (e) { fail("Non eliminato", e); } };
     return html`<${PageHead} title=${s.name} sub="${cap(F.full.format(dateOf(s.local_start)))} alle ${s.local_start.slice(11, 16)} · ${hmS(s.duration_s)}${s.status === "discarded" ? " · scartato" : ""}" />
       <${Kv} wide items=${[["Serie fatte", `${s.sets_done}/${s.sets_total}`], s.sets_skipped && ["Saltate", s.sets_skipped], ["Volume", `${n0(s.volume_kg)} kg`], ["Fatica", s.rpe ? `${n0(s.rpe)}/10` : "–"], s.records?.length && ["Record", s.records.map((x) => x.name).join(", ")]]} />
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
-        <button class="btn sm" onClick=${toNew}>Salva come nuovo programma</button>${s.template_id && html`<button class="btn sm" onClick=${toTpl}>Aggiorna il programma</button>`}
-        <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>
       ${s.notes && html`<${Panel} title="Note" pad><p style="margin:0">${s.notes}</p><//>`}
       <div class="grid2">${s.exercises.map((e) => { const rec = s.records?.find((x) => x.exercise_id === e.exercise_id); return html`<${Panel} title=${html`<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" style="text-decoration:none">${e.name}</a>`}
         right=${html`<span class="right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span>${rec && html`<span class="tag acc">record</span>`}`}>
         <table><thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="n">FC</th></tr></thead><tbody>${e.sets.map((x, i) => html`<tr class=${x.status === "skipped" ? "muted" : ""}>
           <td class="mono muted">${x.set_type === "warmup" ? "R" : i + 1}</td><td>${setTarget(x)}</td>
           <td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}${x.rest_taken_s != null && html`<br /><small class="muted">recupero ${dur(x.rest_taken_s)}</small>`}</td>
-          <td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td></tr>`)}</tbody></table><//>`; })}</div>`; }}<//>`;
+          <td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td></tr>`)}</tbody></table><//>`; })}</div>
+      <div class="actions" style="justify-content:flex-start">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
+        <button class="btn sm" onClick=${toNew}>Salva come nuovo programma</button>${s.template_id && html`<button class="btn sm" onClick=${toTpl}>Aggiorna il programma</button>`}
+        <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>`; }}<//>`;
 }
 
 // ---------- Misure e foto ----------

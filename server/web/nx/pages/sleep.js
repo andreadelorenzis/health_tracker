@@ -1,6 +1,6 @@
 // Sonno: notte selezionata (ipnogramma), fasi e orari per notte, medie, recupero notturno, elenco.
 import { html, signal, useState, useEffect, useWidth, ls, todayKey, addDays, dateOf, cap, n0, n1, short, F, hmin, clock, useApi, getJson,
-  PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage } from "../lib.js";
+  PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage, SvgTip } from "../lib.js";
 
 const STAGES = [
   { k: "awake", label: "Sveglio", color: "var(--s-awake)", range: [0, 10] },
@@ -18,6 +18,7 @@ const selected = signal(null);
 const range = signal(Number(ls.get("sleepRange", 30)));
 
 function Hypnogram({ d }) {
+  const [hov, setHov] = useState(null);
   if (!d.stages?.length) return html`<div class="empty">Per questo sonno non ci sono le fasi: solo inizio, fine e durata.</div>`;
   const W = 640, row = 26, H = row * 4 + 26, total = d.in_bed_min || d.duration_min || 1, x = (m) => 74 + (m / total) * (W - 82);
   const start = minOf(clock(d.local_start)), ticks = [];
@@ -25,8 +26,10 @@ function Hypnogram({ d }) {
   return html`<div class="scroll"><svg class="hypno" viewBox="0 0 ${W} ${H}" style="min-width:520px" role="img" aria-label="Fasi del sonno">
     ${STAGES.map((st, r) => html`<text x="0" y=${r * row + row / 2 + 4} class="lab">${st.label}</text><line x1="74" x2=${W - 8} y1=${r * row + row - 0.5} y2=${r * row + row - 0.5} stroke="var(--rule-soft)" />`)}
     ${ticks.map((t) => html`<line x1=${x(t - start)} x2=${x(t - start)} y1="0" y2=${row * 4} stroke="var(--rule-soft)" /><text x=${x(t - start)} y=${H - 8} text-anchor="middle">${hhmm(t).slice(0, 2)}</text>`)}
-    ${d.stages.map((g) => { const r = STAGES.findIndex((st) => st.k === g.stage); if (r < 0) return null; return html`<rect x=${x(g.start_min)} y=${r * row + 4} width=${Math.max(1.2, x(g.end_min) - x(g.start_min))} height=${row - 8} rx="2" fill=${STAGES[r].color}><title>${STAGES[r].label} · ${hhmm(start + g.start_min)}–${hhmm(start + g.end_min)} · ${Math.round(g.end_min - g.start_min)} min</title></rect>`; })}
-    <text x="74" y=${H - 8} class="edge">${clock(d.local_start)}</text><text x=${W - 8} y=${H - 8} text-anchor="end" class="edge">${clock(d.local_end)}</text></svg></div>`;
+    ${d.stages.map((g) => { const r = STAGES.findIndex((st) => st.k === g.stage); if (r < 0) return null; return html`<rect x=${x(g.start_min)} y=${r * row + 4} width=${Math.max(1.2, x(g.end_min) - x(g.start_min))} height=${row - 8} rx="2" fill=${STAGES[r].color} style="cursor:default"
+      onMouseEnter=${() => setHov({ x: (x(g.start_min) + x(g.end_min)) / 2, y: r * row + 4, lines: [STAGES[r].label, `${hhmm(start + g.start_min)}–${hhmm(start + g.end_min)} · ${Math.round(g.end_min - g.start_min)} min`] })} onMouseLeave=${() => setHov(null)} />`; })}
+    <text x="74" y=${H - 8} class="edge">${clock(d.local_start)}</text><text x=${W - 8} y=${H - 8} text-anchor="end" class="edge">${clock(d.local_end)}</text>
+    ${hov && html`<${SvgTip} x=${hov.x} y=${hov.y + 4} W=${W} lines=${hov.lines} />`}</svg></div>`;
 }
 const nightTitle = (s) => s.is_nap ? `Pisolino di ${F.wd.format(dateOf(s.night))}` : `Notte tra ${F.wd.format(dateOf(addDays(s.night, -1))).split(" ")[0]} e ${F.wd.format(dateOf(s.night))}`;
 
@@ -73,6 +76,7 @@ function StagesPanel({ nights }) {
 // finestra di sonno per notte: barra da quando ti addormenti a quando ti svegli, sull'asse delle ore
 function WindowPanel({ nights, avg }) {
   const [ref, W] = useWidth(600);
+  const [hov, setHov] = useState(null);
   const n = range.value, list = nights.slice(-n);
   const has = list.filter((x) => x.bedtime && x.wake_time);
   if (!has.length) return null;
@@ -86,10 +90,11 @@ function WindowPanel({ nights, avg }) {
       ${hours.map((t) => html`<line x1=${L} x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="0" y=${y(t) + 3}>${hhmm(t)}</text>`)}
       ${avg?.bedtime && html`<line x1=${L} x2=${W} y1=${y(axisMin(avg.bedtime))} y2=${y(axisMin(avg.bedtime))} stroke="var(--accent)" stroke-dasharray="3 4" opacity=".7" />`}
       ${avg?.wake_time && html`<line x1=${L} x2=${W} y1=${y(axisMin(avg.wake_time))} y2=${y(axisMin(avg.wake_time))} stroke="var(--accent)" stroke-dasharray="3 4" opacity=".7" />`}
-      ${list.map((x, i) => { const cx = L + i * w, on = x.session_ids?.includes(selected.value); return html`<g class="hit" onClick=${() => x.session_ids?.length && (selected.value = x.session_ids[0])}>
+      ${list.map((x, i) => { const cx = L + i * w, on = x.session_ids?.includes(selected.value); return html`<g class="hit" onClick=${() => x.session_ids?.length && (selected.value = x.session_ids[0])} onMouseEnter=${() => setHov(i)} onMouseLeave=${() => setHov((h) => (h === i ? null : h))}>
         <rect x=${cx} y=${top} width=${w} height=${base - top} fill=${on ? "var(--accent-soft)" : "transparent"} rx="3" />
-        ${x.bedtime && x.wake_time && html`<rect x=${cx + w * 0.22} y=${y(axisMin(x.bedtime))} width=${w * 0.56} height=${Math.max(2, y(axisMin(x.wake_time)) - y(axisMin(x.bedtime)))} rx="3" fill=${on ? "var(--accent)" : "color-mix(in srgb, var(--accent) 55%, var(--rule))"}><title>${short(x.date)}: ${x.bedtime} → ${x.wake_time}</title></rect>`}
+        ${x.bedtime && x.wake_time && html`<rect x=${cx + w * 0.22} y=${y(axisMin(x.bedtime))} width=${w * 0.56} height=${Math.max(2, y(axisMin(x.wake_time)) - y(axisMin(x.bedtime)))} rx="3" fill=${on ? "var(--accent)" : "color-mix(in srgb, var(--accent) 55%, var(--rule))"} />`}
         ${i % every === 0 && html`<text x=${cx + w / 2} y=${H - 4} text-anchor="middle">${short(x.date)}</text>`}</g>`; })}
+      ${hov != null && list[hov]?.bedtime && html`<${SvgTip} x=${L + hov * w + w / 2} y=${y(axisMin(list[hov].bedtime))} W=${W} lines=${[short(list[hov].date), `${list[hov].bedtime} → ${list[hov].wake_time}`, hmin(list[hov].duration_min)]} />`}
     </svg></div><div class="legend"><span>Tratteggio: orari medi. Barre più allineate = sonno più regolare.</span></div></div><//>`;
 }
 

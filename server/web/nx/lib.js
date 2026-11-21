@@ -69,6 +69,8 @@ export function syncState(state, text) {
 }
 export const notify = (text, bad = false) => { toast.value = { text, bad, key: Date.now() }; };
 export const fail = (what, e) => notify(`${what}: ${e?.message || e}`, true);
+// dettaglio di un errore dell'API: testo, oppure l'elenco di FastAPI con i campi non validi
+const detailOf = (d, fallback) => (typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => `${(x.loc || []).slice(1).join(".")}: ${x.msg}`).join("; ") : d ? JSON.stringify(d) : fallback);
 
 // Eliminazione annullabile: toglie subito dalla pagina, manda la richiesta dopo 5 secondi; «annulla» la ferma.
 const pending = new Set();
@@ -101,7 +103,7 @@ export function getJson(path) {
   if (inflight.has(path)) return inflight.get(path);
   const p = (async () => {
     const r = await fetch(path);
-    if (!r.ok) { let d = `${r.status}`; try { d = (await r.json()).detail || d; } catch (_) {} throw new Error(d); }
+    if (!r.ok) { let d = `${r.status}`; try { d = detailOf((await r.json()).detail, d); } catch (_) {} throw new Error(d); }
     return r.json();
   })().finally(() => setTimeout(() => inflight.delete(path), 300));
   inflight.set(path, p);
@@ -135,7 +137,7 @@ export async function authFetch(path, opts = {}, retry = true) {
     tokenForced = true;
     if (retry) return authFetch(path, opts, false);
   }
-  if (!r.ok) { let d = `${r.status}`; try { d = (await r.json()).detail || d; } catch (_) {} throw new Error(d); }
+  if (!r.ok) { let d = `${r.status}`; try { d = detailOf((await r.json()).detail, d); } catch (_) {} throw new Error(d); }
   return r;
 }
 export const authJson = async (path) => (await authFetch(path)).json();
@@ -257,6 +259,14 @@ export const Meter = ({ label, value, max, text, color = "var(--accent)", cols }
   <span class="lab">${label}</span><span class="track"><span style="width:${max ? Math.max(0, Math.min(100, ((value || 0) / max) * 100)) : 0}%;background:${color}"></span></span>
   <span class="v">${text}</span></div>`;
 
+// riquadro del tooltip dentro un grafico SVG: righe di testo, tenuto dentro i bordi
+export function SvgTip({ x, y, lines, W }) {
+  const w = Math.max(...lines.map((l) => l.length)) * 6.2 + 16, h = lines.length * 14 + 8;
+  const tx = Math.min(W - w - 2, Math.max(2, x - w / 2)), ty = Math.max(2, y - h - 8);
+  return html`<g class="svgtip" transform="translate(${tx},${ty})" pointer-events="none"><rect width=${w} height=${h} rx="4" fill="var(--ink)" />
+    ${lines.map((l, i) => html`<text x="8" y=${15 + i * 14} class=${i === 0 ? "tip tip-h" : "tip"}>${l}</text>`)}</g>`;
+}
+
 // larghezza vera del contenitore: i grafici disegnano in pixel reali, senza deformarsi e riempiendo il pannello
 export function useWidth(def) {
   const ref = useRef(), [w, setW] = useState(def);
@@ -272,6 +282,7 @@ export function useWidth(def) {
 // area + linea; data = [{ key, v, label }]
 export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, unit = "", min0 = true }) {
   const [ref, W] = useWidth(300);
+  const [hov, setHov] = useState(null);
   if (!data.length) return html`<div class="empty">Nessun dato.</div>`;
   const H = height, base = H - 14;
   const vals = data.map((d) => d.v).filter((v) => v != null);
@@ -287,13 +298,17 @@ export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, un
     <polygon points="${firstI * step},${base} ${pts} ${lastI * step},${base}" fill="var(--accent-soft)" />
     <polyline points=${pts} fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round" />
     ${si >= 0 && data[si].v != null && html`<line x1=${si * step} x2=${si * step} y1="4" y2=${base} stroke="var(--rule)" /><circle cx=${si * step} cy=${y(data[si].v)} r="3.5" fill="var(--accent)" />`}
-    ${data.map((d, i) => html`<rect class=${onPick ? "hit" : ""} x=${i * step - step / 2} y="0" width=${step} height=${base} fill="transparent" onClick=${onPick ? () => onPick(d.key) : null}><title>${d.label}: ${d.v == null ? "–" : fmt(d.v)}${unit}</title></rect>`)}
-    <text x="0" y=${H - 2}>${data[0]?.label}</text><text x=${W} y=${H - 2} text-anchor="end">${data[data.length - 1]?.label}</text></svg></div>`;
+    ${hov != null && data[hov].v != null && html`<line x1=${hov * step} x2=${hov * step} y1="4" y2=${base} stroke="var(--muted)" stroke-width=".6" /><circle cx=${hov * step} cy=${y(data[hov].v)} r="3" fill="var(--accent)" />`}
+    ${data.map((d, i) => html`<rect class=${onPick ? "hit" : ""} x=${i * step - step / 2} y="0" width=${step} height=${base} fill="transparent" onClick=${onPick ? () => onPick(d.key) : null}
+      onMouseEnter=${() => setHov(i)} onMouseLeave=${() => setHov((h) => (h === i ? null : h))} />`)}
+    <text x="0" y=${H - 2}>${data[0]?.label}</text><text x=${W} y=${H - 2} text-anchor="end">${data[data.length - 1]?.label}</text>
+    ${hov != null && html`<${SvgTip} x=${hov * step} y=${data[hov].v == null ? base : y(data[hov].v)} W=${W} lines=${[data[hov].label, `${data[hov].v == null ? "–" : fmt(data[hov].v)}${unit}`]} />`}</svg></div>`;
 }
 
 // barre verticali, anche impilate; series = [{ label, color, values }]
 export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", every = 1, highlightLast = false, onPick, selected, tickFmt, colors }) {
   const [ref, W] = useWidth(600);
+  const [hov, setHov] = useState(null);
   const H = height, base = H - 18, top = 10;
   const totals = labels.map((_, i) => series.reduce((s, se) => s + (se.values[i] || 0), 0));
   const hi = Math.max(...totals, goal || 0) * 1.08 || 1;
@@ -304,12 +319,14 @@ export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", 
     ${H >= 100 && ticks.map((t) => html`<line x1="0" x2=${W} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x="2" y=${y(t) - 3}>${(tickFmt || fmt)(t)}</text>`)}
     ${goal && html`<line x1="0" x2=${W} y1=${y(goal)} y2=${y(goal)} stroke="var(--muted)" stroke-dasharray="3 4" />`}
     ${selected != null && selected >= 0 && html`<rect x=${selected * bw + 1} y=${top - 6} width=${bw - 2} height=${base - top + 6} rx="3" fill="var(--accent-soft)" />`}
-    ${labels.map((l, i) => { let acc = 0; return html`<g class=${onPick ? "hit" : ""} onClick=${onPick ? () => onPick(i) : null}>
-      ${onPick && html`<rect x=${i * bw} y="0" width=${bw} height=${base} fill="transparent" />`}
+    ${labels.map((l, i) => { let acc = 0; return html`<g class=${onPick ? "hit" : ""} onClick=${onPick ? () => onPick(i) : null} onMouseEnter=${() => setHov(i)} onMouseLeave=${() => setHov((h) => (h === i ? null : h))}>
+      <rect x=${i * bw} y="0" width=${bw} height=${base} fill=${hov === i ? "color-mix(in srgb, var(--ink) 6%, transparent)" : "transparent"} />
       ${series.map((se, si) => { const v = se.values[i] || 0; const y1 = y(acc + v), hh = y(acc) - y1; acc += v;
         const fill = colors ? colors[i] : highlightLast && series.length === 1 ? (i === labels.length - 1 ? se.color : `color-mix(in srgb, ${se.color} 50%, var(--rule))`) : se.color;
-        return hh > 0 && html`<rect x=${i * bw + bw * 0.18} y=${y1} width=${bw * 0.64} height=${hh} rx=${si === series.length - 1 ? 3 : 0} fill=${fill}><title>${l} · ${se.label}: ${fmt(v)}${unit}</title></rect>`; })}
-      ${i % every === 0 && html`<text x=${i === 0 && bw < 40 ? 0 : i * bw + bw / 2} y=${H - 4} text-anchor=${i === 0 && bw < 40 ? "start" : "middle"}>${l}</text>`}</g>`; })}</svg></div>`;
+        return hh > 0 && html`<rect x=${i * bw + bw * 0.18} y=${y1} width=${bw * 0.64} height=${hh} rx=${si === series.length - 1 ? 3 : 0} fill=${fill} />`; })}
+      ${i % every === 0 && html`<text x=${i === 0 && bw < 40 ? 0 : i * bw + bw / 2} y=${H - 4} text-anchor=${i === 0 && bw < 40 ? "start" : "middle"}>${l}</text>`}</g>`; })}
+    ${hov != null && html`<${SvgTip} x=${hov * bw + bw / 2} y=${y(totals[hov])} W=${W} lines=${[labels[hov] || "", ...(series.length === 1 ? [`${fmt(series[0].values[hov] || 0)}${unit}`]
+      : [...series.filter((se) => se.values[hov]).map((se) => `${se.label}: ${fmt(se.values[hov])}${unit}`), `totale ${fmt(totals[hov])}${unit}`])]} />`}</svg></div>`;
 }
 
 // linea su asse numerico, con bande colorate, area e lettura al passaggio del mouse; series = [{ points: [[x, y]], color }]
@@ -338,7 +355,7 @@ export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", re
     ${bands.map((b) => { const ya = y(Math.max(lo, Math.min(hi, b.from))), yb = y(Math.max(lo, Math.min(hi, b.to))); return html`<rect x=${L} y=${Math.min(ya, yb)} width=${W - L - R} height=${Math.abs(yb - ya)} fill=${b.color} opacity=".13" />`; })}
     ${yt.map((t) => html`<line x1=${L} x2=${W - R} y1=${y(t)} y2=${y(t)} stroke="var(--rule-soft)" /><text x=${L - 4} y=${y(t) + 3} text-anchor="end">${yFmt(t)}</text>`)}
     ${xt.map((t, i) => html`<text x=${x(t)} y=${H - 4} text-anchor=${i === 0 ? "start" : i === 4 ? "end" : "middle"}>${xFmt(t)}</text>`)}
-    ${series.map((s) => { const pts = s.points.filter((p) => p[1] != null); return pts.length > 1 && html`${area && html`<path d="${path(pts)}L${x(pts[pts.length - 1][0])},${base}L${x(pts[0][0])},${base}Z" fill=${s.color} opacity=".12" />`}
+    ${series.map((s) => { const pts = s.points.filter((p) => p[1] != null); if (s.dots) return pts.map((p) => html`<circle cx=${x(p[0])} cy=${y(p[1])} r="2.6" fill=${s.color} />`); return pts.length > 1 && html`${area && html`<path d="${path(pts)}L${x(pts[pts.length - 1][0])},${base}L${x(pts[0][0])},${base}Z" fill=${s.color} opacity=".12" />`}
       <path d=${path(pts)} fill="none" stroke=${s.color} stroke-width="1.5" stroke-linejoin="round" />`; })}
     ${hover && html`<line x1=${x(hover[0])} x2=${x(hover[0])} y1=${top} y2=${base} stroke="var(--muted)" stroke-width=".8" />
       <circle cx=${x(hover[0])} cy=${y(hover[1])} r="3.5" fill=${series[0].color} />

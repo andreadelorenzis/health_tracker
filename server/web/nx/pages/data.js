@@ -23,7 +23,7 @@ function Overview() {
     <${Wait} r=${r}>${([{ metrics }, { datasets }]) => {
       if (!metrics.length && !datasets.length) return html`<div class="panel empty-big">Ancora nessun dato. Reimporta l'export di Samsung Health.</div>`;
       const cats = [...new Set(metrics.map((m) => m.category))];
-      return html`<div class="grid2">${cats.map((c) => { const list = metrics.filter((m) => m.category === c); return html`<${Panel} title=${c} right=${html`<span class="right">${list.length} metriche</span>`}>
+      return html`<div class="masonry">${cats.map((c) => { const list = metrics.filter((m) => m.category === c); return html`<${Panel} title=${c} right=${html`<span class="right">${list.length} metriche</span>`}>
         <table><thead><tr><th>Metrica</th><th class="n">Ultimo</th><th>30 giorni</th></tr></thead><tbody>
           ${list.map((m) => html`<tr class="hov link" onClick=${() => go(`#/data/${encodeURIComponent(m.metric)}`)}>
             <td class="name">${m.label}<span class="sub">${dayLabel(m.last)} · ${m.count.toLocaleString("it-IT")} valori</span></td>

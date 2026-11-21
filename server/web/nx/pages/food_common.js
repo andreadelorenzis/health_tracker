@@ -260,11 +260,12 @@ export function ItemSheet() {
   const setAmt = (a) => { a = Math.max(0, Math.round(a * 10) / 10); patchItemLocal(it.id, (x) => setAmount(x, a)); clearTimeout(ItemSheet.t); ItemSheet.t = setTimeout(() => saveItem(it, { amount: a }), 500); };
   const saveName = () => { const n = name.trim(); if (n && n !== it.name) { patchItemLocal(it.id, (x) => ({ ...x, name: n })); saveItem(it, { name: n }); } };
   const savePer = () => { const body = Object.fromEntries(MACROS.map((k) => [`base_${k}_100g`, Number(per[k]) || 0])); patchItemLocal(it.id, (x) => ({ ...x, ...body })); saveItem(it, body); notify("Valori per 100 g aggiornati"); };
-  const logAgain = async () => { const where = await logDialog({ title: `Registra ${it.name}`, amount: it.amount, unit: it.unit }); if (where) { try { await logAndReport(`/api/meals/items/${it.id}/log`, where, it.name); } catch (e) { fail("Registrazione non riuscita", e); } } };
+  // il form di registrazione prende il posto del pannello
+  const logAgain = async () => { const x = it; close(); const where = await logDialog({ title: `Registra ${x.name}`, amount: x.amount, unit: x.unit }); if (where) { try { await logAndReport(`/api/meals/items/${x.id}/log`, where, x.name); } catch (e) { fail("Registrazione non riuscita", e); } } };
+  // salva nel catalogo con il nome che ha; il pannello resta aperto e il pulsante diventa evidenziato
   const toCatalog = async () => {
     const where = it.kind === "supplement" ? "integratori" : "alimenti";
-    const n = await ask({ title: `Aggiungi ai miei ${where}`, input: true, value: it.name, ok: "Aggiungi", text: `Lo ritrovi in I miei pasti, con i valori per 100 g e la porzione di questa voce (${qtyLabel(it)}). L'IA dei pasti lo cerca per primo.` });
-    if (n) { try { await send("POST", `/api/meals/items/${it.id}/to-catalog`, { name: n }); notify(`${n} tra i miei ${where}`); } catch (e) { fail("Non aggiunto", e); } }
+    try { await send("POST", `/api/meals/items/${it.id}/to-catalog`, { name: it.name }); notify(`${it.name} tra i miei ${where}`); } catch (e) { fail("Non aggiunto", e); }
   };
   return html`<div class="sheet-bg" onClick=${close}></div>
     <div class="sheet" role="dialog" aria-label="Modifica ${it.name}">
@@ -280,7 +281,8 @@ export function ItemSheet() {
           <div class="actions"><button class="btn sm" onClick=${savePer}>Salva i valori</button></div>`}`}
       <div class="sheet-acts">
         <button class="btn sm" onClick=${logAgain}><${Icon} name="log" size=${14} /> Registra di nuovo</button>
-        ${!inCatalog(it) && html`<button class="btn sm" onClick=${toCatalog}><${Icon} name="star" size=${14} /> Ai miei ${it.kind === "supplement" ? "integratori" : "alimenti"}</button>`}
+        ${inCatalog(it) ? html`<button class="btn sm on" disabled title="È già nei miei ${it.kind === "supplement" ? "integratori" : "alimenti"}"><${Icon} name="star" size=${14} /> Nei miei ${it.kind === "supplement" ? "integratori" : "alimenti"}</button>`
+          : html`<button class="btn sm" onClick=${toCatalog}><${Icon} name="star" size=${14} /> Ai miei ${it.kind === "supplement" ? "integratori" : "alimenti"}</button>`}
         <span style="flex:1"></span>
         <button class="btn sm" style="color:var(--danger)" onClick=${() => { removeItem(it); close(); }}>Rimuovi</button>
         <button class="btn sm primary" onClick=${close}>Fatto</button></div>

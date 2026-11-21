@@ -5,6 +5,7 @@ import { html, signal, useState, useEffect, useRef, todayKey, addDays, dateOf, w
 import { actType, DIST_LABEL } from "../acts.js";
 import { MACROS, LABEL, sumVals, meals, catalog, goals, goalsData, supplements, loadFood, logCatalog, mealDay, FoodOverlays } from "./food_common.js";
 import { Report } from "../report.js";
+import Sortable from "sortablejs";
 
 const MOD = { runs: ["Corse", "var(--a-runs)"], activities: ["Attività", "var(--a-act)"], gym: ["Palestra", "var(--a-gym)"], sleep: ["Sonno", "var(--a-sleep)"], food: ["Pasti", "var(--a-food)"],
   home: ["Recupero", "var(--a-neutral)"], data: ["Altri dati", "var(--a-data)"], ai: ["Assistente", "var(--a-neutral)"] };
@@ -53,9 +54,8 @@ const CARDS = {
     return html`<div class="card-ring"><${Ring} value=${t.calories} max=${g.calories} size=${84} stroke=${8} label=${n0(t.calories)} sub="kcal" color="var(--a-food)" />
       <div class="meters" style="padding:0;flex:1">${["protein", "carbs", "fat"].map((k) => html`<${Meter} label=${{ protein: "Prot.", carbs: "Carb.", fat: "Grassi" }[k]} value=${t[k]} max=${g[k]} color="var(--m-${k})" cols="46px 1fr auto" text=${html`<b>${n0(t[k])}</b>/${n0(g[k])}`} />`)}</div></div>
       <div class="muted small">${ms.length} ${ms.length === 1 ? "pasto" : "pasti"}${g.allDef ? " · obiettivi predefiniti" : ""}</div>`; } },
-  nutrition_goals: { mod: "food", title: "Obiettivi nutrizionali", link: "#/food", body() { if (!meals.value) return null; const { t } = todayFood(), g = goals.value, alerts = goalsData.value?.alerts || [];
-    return html`<div class="meters" style="padding:0">${MACROS.map((k) => html`<${Meter} label=${LABEL[k]} value=${t[k]} max=${g[k]} color=${k === "calories" ? "var(--a-food)" : `var(--m-${k})`} cols="80px 1fr auto" text=${html`<b>${n0(t[k])}</b>/${n0(g[k])}`} />`)}</div>
-      ${alerts.length > 0 && html`<div class="small" style="color:var(--warn);margin-top:6px">⚠ ${alerts[alerts.length - 1]}</div>`}`; } },
+  nutrition_goals: { mod: "food", title: "Obiettivi nutrizionali", link: "#/food", body() { if (!meals.value) return null; const { t } = todayFood(), g = goals.value;
+    return html`<div class="meters" style="padding:0">${MACROS.map((k) => html`<${Meter} label=${LABEL[k]} value=${t[k]} max=${g[k]} color=${k === "calories" ? "var(--a-food)" : `var(--m-${k})`} cols="80px 1fr auto" text=${html`<b>${n0(t[k])}</b>/${n0(g[k])}`} />`)}</div>`; } },
   protein_week: { mod: "food", title: "Proteine, media 7 giorni", link: "#/food/stats", body() { const r = useApi("/api/food/stats/summary?period=week"); if (!r.data) return null;
     const p = r.data.rows.find((x) => x.key === "protein"), k = r.data.rows.find((x) => x.key === "calories");
     if (!r.data.logged_days) return html`<${Empty} text="Nessun pasto negli ultimi 7 giorni" />`;
@@ -66,7 +66,7 @@ const CARDS = {
   readiness: { mod: "home", title: "Prontezza e carico", link: "#/load", body() { const r = useApi("/api/load?days=28"); if (!r.data) return null; const x = r.data.last_readiness, t = r.data.today, z = ZONE[t.zone];
     return html`<a class="plain" href="#/load"><div class="card-ring">${x && html`<${Ring} value=${x.readiness} max=${100} size=${84} stroke=${8} label=${x.readiness} sub="/100" color=${readyColor(x.readiness)} />`}
       <div>${t.ratio != null ? html`<div class="mono" style="font-size:1.1rem">rapporto ${n1(t.ratio)}</div>` : ""}${z ? html`<div class="small" style="color:${z[1]}">${z[0]}</div>` : html`<div class="muted small">carico: servono 4 settimane</div>`}
-        <div class="muted small">carico 7 gg ${n0(t.acute)}${r.data.alerts.length ? " · ⚠" : ""}</div></div></div></a>`; } },
+        <div class="muted small">carico 7 gg ${n0(t.acute)}</div></div></div></a>`; } },
   metric: { mod: "data", title: "Metrica a scelta", configurable: true, titleFor: (it, ms) => ms?.find((m) => m.metric === (it.opts.metric || "steps"))?.label, body(it) {
     const metric = it.opts.metric || "steps", days = Number(it.opts.days) || 14;
     const r = useApi(`/api/metrics/${encodeURIComponent(metric)}?start=${addDays(today(), -(days - 1))}&end=${today()}&aggregate=day`); if (!r.data) return null;
@@ -93,10 +93,11 @@ const defaultLayout = () => normalize(DEFAULT.map(([id, type, opts]) => ({ id, t
 const layout = signal(null), editMode = signal(false), metricsList = signal(null);
 let saveTimer;
 const persist = (l) => { layout.value = l; clearTimeout(saveTimer); saveTimer = setTimeout(() => send("PUT", "/api/dashboard", { layout: l }, { refresh: false }).catch((e) => fail("Dashboard non salvata", e)), 400); };
-const dragFrom = signal(null), dragOver = signal(null);
-
+// ridimensionamento: la card segue subito il puntatore; quando la sua larghezza raggiunge un'altra colonna cambia misura
+// (stretta, media, larga) e le altre card si riposizionano. Il trascinamento lo fa SortableJS (vedi Dashboard).
+const GAP = 14;
 function Card({ item, i }) {
-  const def = CARDS[item.type], [label, color] = MOD[def.mod], ed = editMode.value, over = dragOver.value;
+  const def = CARDS[item.type], [label, color] = MOD[def.mod], ed = editMode.value;
   const [preview, setPreview] = useState(null), ref = useRef();
   const change = (fn) => { const l = [...layout.value]; fn(l); persist(l); };
   const size = preview || item.size;
@@ -104,24 +105,30 @@ function Card({ item, i }) {
   const resize = (ev) => {
     ev.preventDefault(); ev.stopPropagation();
     const el = ref.current, grid = el.parentElement, cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-    const colW = (grid.clientWidth - 14 * (cols - 1)) / cols, left = el.getBoundingClientRect().left;
-    const toSize = (x) => { const s = Math.max(1, Math.min(cols, Math.round((x - left + 7) / (colW + 14)))); return s >= Math.min(3, cols) && cols > 2 ? "full" : s >= 2 ? "wide" : "normal"; };
+    const colW = (grid.clientWidth - GAP * (cols - 1)) / cols, startX = ev.clientX, startW = el.getBoundingClientRect().width;
+    const sizeOf = (w) => { const span = Math.max(1, Math.min(cols, Math.round((w + GAP) / (colW + GAP)))); return span >= Math.min(3, cols) && cols > 2 ? "full" : span >= 2 ? "wide" : "normal"; };
     let cur = item.size;
-    const move = (e) => { cur = toSize(e.clientX); setPreview(cur); };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); setPreview(null); if (cur !== item.size) change((l) => { l[i] = { ...item, size: cur }; }); };
+    el.classList.add("resizing");
+    const move = (e) => {
+      const w = Math.max(colW * 0.75, Math.min(grid.clientWidth, startW + e.clientX - startX));
+      el.style.width = `${w}px`;
+      const next = sizeOf(w);
+      if (next !== cur) { cur = next; setPreview(next); }
+    };
+    const up = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up);
+      el.style.width = ""; el.classList.remove("resizing"); setPreview(null);
+      if (cur !== item.size) change((l) => { l[i] = { ...item, size: cur }; });
+    };
     addEventListener("pointermove", move); addEventListener("pointerup", up);
   };
   const rename = async () => { const t = await ask({ title: "Rinomina la card", input: true, value: item.title || "", placeholder: def.title, ok: "Salva", text: "Lascia vuoto per tornare al titolo originale." }); if (t != null) change((l) => { l[i] = { ...item, title: t || null }; }); };
-  return html`<section ref=${ref} class="panel dcard size-${size} ${ed ? "editing" : ""} ${over === i && dragFrom.value !== i ? "drop" : ""}" draggable=${ed}
-      onDragStart=${(e) => { dragFrom.value = i; e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", String(i)); } catch (_) {} }}
-      onDragOver=${(e) => { if (dragFrom.value == null) return; e.preventDefault(); dragOver.value = i; }}
-      onDragEnd=${() => { dragFrom.value = null; dragOver.value = null; }}
-      onDrop=${(e) => { e.preventDefault(); const f = dragFrom.value; dragFrom.value = null; dragOver.value = null; if (f != null && f !== i) change((l) => l.splice(i, 0, l.splice(f, 1)[0])); }}>
+  return html`<section ref=${ref} data-id=${item.id} class="panel dcard size-${size} ${ed ? "editing" : ""} ${def.own ? "own" : ""}">
     ${(!def.own || ed) && html`<div class="dcard-h"><i class="dot" style="background:${color}"></i><span class="mod">${label}</span><b>${title}</b>
       ${ed ? html`<span class="tools"><${IconBtn} icon="edit" tip="Rinomina" onClick=${rename} />${def.configurable && html`<${IconBtn} icon="gear" tip="Impostazioni della card" onClick=${() => (configItem.value = { item, i })} />`}<${IconBtn} icon="x" kind="danger" tip="Togli" onClick=${() => change((l) => l.splice(i, 1))} /></span>`
         : def.link && html`<a class="open" href=${def.link}>Apri →</a>`}</div>`}
     <div class=${def.own && !ed ? "" : "dcard-b"}>${def.own && ed ? html`<${Empty} text="Il report si vede fuori dalla modifica." />` : html`<${CardBody} def=${def} item=${item} />`}</div>
-    ${ed && html`<span class="resize" title="Trascina per cambiare la larghezza" onPointerDown=${resize} onDragStart=${(e) => e.preventDefault()}></span>`}</section>`;
+    ${ed && html`<span class="resize" title="Trascina per cambiare la larghezza" onPointerDown=${resize}></span>`}</section>`;
 }
 const CardBody = ({ def, item }) => def.body(item) || html`<div class="muted small">Caricamento…</div>`;
 
@@ -150,7 +157,7 @@ function AddDialog({ onClose }) {
 }
 
 export function Dashboard() {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(false), gridRef = useRef();
   useEffect(() => {
     loadFood().catch(() => {});
     getJson("/api/metrics").then((d) => (metricsList.value = d.metrics)).catch(() => {});
@@ -161,11 +168,27 @@ export function Dashboard() {
   const reset = async () => { if (!(await ask({ title: "Ripristinare la dashboard predefinita?", text: "Le card aggiunte, tolte o rinominate tornano come all'inizio.", ok: "Ripristina" }))) return;
     try { await authFetch("/api/dashboard", { method: "DELETE" }); layout.value = defaultLayout(); notify("Dashboard predefinita ripristinata"); } catch (e) { fail("Non ripristinata", e); } };
   const shown = (l || []).filter((c) => modOn(CARDS[c.type].mod));
+  // in modifica le card si trascinano: le altre si spostano mentre trascini, così si vede subito dove va a finire
+  useEffect(() => {
+    if (!ed || !gridRef.current) return;
+    const sortable = Sortable.create(gridRef.current, { animation: 180, draggable: ".dcard", forceFallback: true, fallbackTolerance: 4,
+      filter: ".resize, button, a, input, select, textarea", preventOnFilter: false, ghostClass: "dcard-ghost", chosenClass: "dcard-chosen", dragClass: "dcard-drag",
+      onEnd(e) {
+        const { item, from, oldIndex, newIndex } = e;
+        if (oldIndex === newIndex) return;
+        // il DOM lo riordina Preact: si rimette la card dov'era e si cambia l'ordine nei dati
+        from.removeChild(item); from.insertBefore(item, from.children[oldIndex] || null);
+        const cur = layout.value, ids = cur.filter((c) => modOn(CARDS[c.type].mod)).map((c) => c.id);
+        const [moved] = ids.splice(oldIndex, 1); ids.splice(newIndex, 0, moved);
+        persist([...ids.map((id) => cur.find((c) => c.id === id)), ...cur.filter((c) => !ids.includes(c.id))]);
+      } });
+    return () => sortable.destroy();
+  }, [ed, !!l]);
   return html`<div class="page-head"><h1>Dashboard</h1><span class="muted">${cap(F.long.format(new Date()))}</span><span class="sync ${s.state}">${s.text}</span>
       ${ed && html`<button class="btn sm" onClick=${() => setAdding(true)}>+ Aggiungi card</button><button class="btn sm" onClick=${reset}>Ripristina predefinita</button>`}
       <button class="btn sm ${ed ? "primary" : ""}" onClick=${() => (editMode.value = !ed)}>${ed ? "Fine" : "Modifica"}</button></div>
     ${ed && html`<p class="page-sub">Trascina una card per spostarla, tira la maniglia in basso a destra per allargarla o stringerla. Le modifiche si salvano subito e valgono su tutti i dispositivi.</p>`}
-    ${!l ? html`<${Loading} />` : html`<div class="dgrid">${shown.map((item) => html`<${Card} item=${item} key=${item.id} i=${l.indexOf(item)} />`)}
+    ${!l ? html`<${Loading} />` : html`<div class="dgrid" ref=${gridRef}>${shown.map((item) => html`<${Card} item=${item} key=${item.id} i=${l.indexOf(item)} />`)}
       ${!shown.length && html`<div class="panel empty">Nessuna card. Premi Modifica e poi Aggiungi card.</div>`}</div>`}
     ${adding && html`<${AddDialog} onClose=${() => setAdding(false)} />`}<${ConfigDialog} /><${FoodOverlays} />`;
 }
@@ -178,8 +201,7 @@ export function Load() {
     <${PageHead} title="Carico e recupero" sub="Carico = minuti × intensità di ogni allenamento. Prontezza = HRV e FC nel sonno rispetto alla tua media, più il sonno della notte. Stime, non dati medici." />
     <div><${Seg} value=${n} onChange=${setN} label="Periodo" options=${[[30, "30 giorni"], [60, "60 giorni"], [90, "90 giorni"]]} /></div>
     <${Wait} r=${r}>${(d) => { const t = d.today, x = d.last_readiness, s = d.series, z = ZONE[t.zone];
-      return html`${d.alerts.map((a) => html`<div class="notice">⚠ ${a}</div>`)}
-        <${Kv} wide items=${[["Prontezza", x ? html`<span style="color:${readyColor(x.readiness)}">${x.readiness}</span><small class="muted">/100</small>` : "–"],
+      return html`<${Kv} wide items=${[["Prontezza", x ? html`<span style="color:${readyColor(x.readiness)}">${x.readiness}</span><small class="muted">/100</small>` : "–"],
           ["Rapporto acuto/cronico", t.ratio != null ? html`${n1(t.ratio)} ${z ? html`<small style="color:${z[1]}">${z[0]}</small>` : ""}` : "servono 4 settimane"], ["Carico 7 giorni", n0(t.acute)], ["Media 4 settimane", n0(t.chronic)],
           x?.hrv && ["HRV", `${n0(x.hrv)} ms`], x?.resting_hr && ["FC a riposo", `${n0(x.resting_hr)} bpm`]]} />
         <${Panel} title="Carico giornaliero"><div class="chart-pad"><${Bars} labels=${s.map((y) => short(y.date))} series=${[{ label: "carico", color: "var(--accent)", values: s.map((y) => y.load) }]} height=${180} every=${Math.ceil(n / 8)} /></div><//>
