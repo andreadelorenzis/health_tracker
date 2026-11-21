@@ -7,6 +7,7 @@ import { html, render, signal, computed, useEffect, ls, isOn, enabled, debugOn, 
 export const ROUTES = [
   { key: "food", label: "Pasti", section: "food", re: /^\/food$/, load: () => import("./pages/food.js"), comp: "Registro" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/saved(?:\/(meals|foods|supplements))?$/, load: () => import("./pages/food_saved.js"), comp: "Saved" },
+  { key: "sleep", label: "Sonno", section: "sleep", re: /^\/sleep$/, load: () => import("./pages/sleep.js"), comp: "Sleep" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/stats$/, load: () => import("./pages/food_stats.js"), comp: "Stats" },
 ];
 
