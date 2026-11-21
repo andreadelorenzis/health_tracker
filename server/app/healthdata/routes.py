@@ -10,7 +10,7 @@ from ..deps import require_token
 from ..timeutil import iso
 from . import service
 from .models import Metric, SleepSession
-from .service import MetricPoint, SleepIn
+from .service import ManualSleepIn, MetricPoint, SleepIn
 
 router = APIRouter()
 
@@ -26,6 +26,20 @@ def list_sleep(start: date | None = None, end: date | None = None, naps: bool = 
 @router.get("/api/sleep/summary")
 def sleep_summary(days: int = Query(30, ge=1, le=366), session: Session = Depends(get_session)):
     return service.sleep_summary(session, days)
+
+
+@router.post("/api/sleep", dependencies=[Depends(require_token)])
+def add_sleep(payload: ManualSleepIn, session: Session = Depends(get_session)):
+    row = service.add_manual_sleep(session, payload)
+    session.commit()
+    return row
+
+
+@router.delete("/api/sleep/{sleep_id}", dependencies=[Depends(require_token)])
+def delete_sleep(sleep_id: int, session: Session = Depends(get_session)):
+    out = service.delete_manual_sleep(session, sleep_id)
+    session.commit()
+    return out
 
 
 @router.get("/api/sleep/{sleep_id}")

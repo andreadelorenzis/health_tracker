@@ -213,3 +213,25 @@ def test_daily_metric_keeps_local_day(client, monkeypatch):
     out = client.get("/api/metrics/steps?start=2026-07-01&end=2026-07-01").json()
     assert out["points"] == [{"t": "2026-07-01", "v": 5000, "min": 5000, "max": 5000, "n": 1}]
     assert str(config.LOCAL_TZ) == "Europe/Rome"
+
+
+def test_manual_sleep(client):
+    body = {"start": "2026-01-10T23:30", "end": "2026-01-11T07:00", "awake_min": 30}
+    s = client.post("/api/sleep", json=body).json()
+    assert s["source"] == "manual" and s["duration_min"] == 420 and s["in_bed_min"] == 450 and not s["is_nap"]
+    assert s["local_start"].startswith("2026-01-10T23:30") and s["night"] == "2026-01-11"
+    assert client.post("/api/sleep", json={"start": "2026-01-11T06:00", "end": "2026-01-11T08:00"}).status_code == 400
+    assert client.post("/api/sleep", json={"start": "2026-01-12T08:00", "end": "2026-01-12T07:00"}).status_code == 400
+    assert client.post("/api/sleep", json={"start": "2099-01-12T01:00", "end": "2099-01-12T07:00"}).status_code == 400
+    nap = client.post("/api/sleep", json={"start": "2026-01-11T14:00", "end": "2026-01-11T14:40"}).json()
+    assert nap["is_nap"] and nap["duration_min"] == 40
+    assert client.post("/api/sleep", json=body, headers={"Authorization": ""}).status_code == 401
+    assert client.delete(f"/api/sleep/{s['id']}").json() == {"deleted": s["id"]}
+    assert client.get(f"/api/sleep/{s['id']}").status_code == 404
+
+
+def test_only_manual_sleep_can_be_deleted(client, export):
+    root, _ = export
+    do_import(root)
+    sid = client.get("/api/sleep").json()["sleep"][0]["id"]
+    assert client.delete(f"/api/sleep/{sid}").status_code == 400

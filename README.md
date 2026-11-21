@@ -317,6 +317,7 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | GET/DELETE | `/api/agent/conversations[/{id}]` | Conversazioni salvate (token) |
 | GET/POST | `/api/agent/actions`, `/api/agent/actions/{id}/undo` | Registro delle modifiche e annullamento (token) |
 | GET | `/api/sleep`, `/api/sleep/summary`, `/api/sleep/{id}` | Sonni, riepilogo per notte con le medie, dettaglio con le fasi |
+| POST, DELETE | `/api/sleep`, `/api/sleep/{id}` | Sonno inserito a mano (orari locali, minuti svegli); si cancellano solo quelli manuali |
 | GET | `/api/metrics`, `/api/metrics/{metrica}?start=&end=&aggregate=&fn=` | Metriche disponibili e serie di una metrica |
 | GET | `/api/raw`, `/api/raw/{dataset}` | Dataset grezzi di Samsung Health e loro righe |
 | POST | `/api/ingest/sleep`, `/api/ingest/metrics` | Sonno e metriche dall'app (token) |

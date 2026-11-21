@@ -1,6 +1,7 @@
 """Logica di sonno, metriche e dati grezzi: usata da route, importer, sincronizzazione e tool dell'assistente."""
 import json
 import statistics
+import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Literal
@@ -97,6 +98,48 @@ def upsert_sleep(session: Session, s: SleepIn) -> tuple[SleepSession, str]:
         row.is_nap = s.is_nap if s.is_nap is not None else looks_like_nap(row.start_time, row.end_time)
     session.add(row)
     return row, status
+
+
+class ManualSleepIn(BaseModel):
+    """Sonno scritto a mano: orari locali, niente fasi."""
+    start: datetime
+    end: datetime
+    is_nap: bool | None = None
+    awake_min: float = Field(0, ge=0, le=12 * 60)      # minuti svegli a letto
+
+
+def add_manual_sleep(session: Session, s: ManualSleepIn) -> dict:
+    start, end = to_utc_naive(s.start), to_utc_naive(s.end)
+    if end <= start:
+        raise ServiceError("Il sonno deve finire dopo l'inizio")
+    if end - start > timedelta(hours=20):
+        raise ServiceError("Un sonno non può durare più di 20 ore")
+    if end > to_utc_naive(datetime.now(config.LOCAL_TZ)) + timedelta(minutes=5):
+        raise ServiceError("Il sonno non può finire nel futuro")
+    clash = session.exec(select(SleepSession).where(SleepSession.start_time < end, SleepSession.end_time > start)).first()
+    if clash:
+        raise ServiceError(f"Si sovrappone a un sonno già registrato ({local(clash.start_time):%d/%m %H:%M}–{local(clash.end_time):%H:%M})")
+    bed = (end - start).total_seconds() / 60
+    if s.awake_min >= bed:
+        raise ServiceError("I minuti svegli superano il tempo a letto")
+    row = SleepSession(start_time=start, end_time=end, source="manual", external_id=f"manual:{uuid.uuid4().hex}",
+                       duration_min=round(bed - s.awake_min, 1), awake_min=s.awake_min,
+                       efficiency=round((bed - s.awake_min) / bed * 100, 1) if s.awake_min else None,
+                       is_nap=s.is_nap if s.is_nap is not None else looks_like_nap(start, end))
+    session.add(row)
+    session.flush()
+    return sleep_dict(row)
+
+
+def delete_manual_sleep(session: Session, sleep_id: int) -> dict:
+    """Solo i sonni scritti a mano: quelli dell'orologio tornerebbero alla prossima sincronizzazione."""
+    s = session.get(SleepSession, sleep_id)
+    if not s:
+        raise NotFound(f"Sonno {sleep_id} non trovato")
+    if s.source != "manual":
+        raise ServiceError("Si possono cancellare solo i sonni inseriti a mano")
+    session.delete(s)
+    return {"deleted": sleep_id}
 
 
 def sleep_dict(s: SleepSession) -> dict:

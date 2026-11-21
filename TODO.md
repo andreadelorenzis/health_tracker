@@ -11,7 +11,11 @@
 - [ ] **Togliere il frontend vecchio** quando il nuovo ha girato abbastanza: `server/web/*.js` e `style.css`, il ponte in `nx/main.js` e la sezione Sviluppo delle Impostazioni.
 - [ ] **Preparare il repo pubblico su GitHub.** `.env` e `data/` non sono mai stati committati.
   - Controllare che `NIGHT_REPORT.md`, `scripts/seed_demo.py` e gli altri file non contengano dati personali, e decidere che email lasciare negli autori dei commit.
+  - Pulizia per non esporre dati sensibili: cercare in tutta la cronologia git (non solo nei file attuali) chiavi API, token, email, nomi, coordinate GPS, export di salute e db. Se esce qualcosa, pubblicare da un repo nuovo con cronologia pulita invece di riscriverla.
+  - Togliere ciò che è cablato per me (fuso orario, nomi, integratori, obiettivi) o spostarlo nel `.env`/impostazioni.
   - README per altri: cosa fa, come la uso io, come l'ho costruita con l'IA e come adattarla. Dire chiaramente cosa è su misura: dati da Samsung Health (export e app Android con SDK Samsung), database alimenti su TiDB caricato col notebook, solo italiano, un solo utente.
+  - README con screenshot e GIF di tutte le sezioni a grafici pieni, presi da un'istanza con dati fittizi realistici (`scripts/seed_demo.py` da estendere a tutti i moduli), più installazione in un comando (`docker compose up`) e licenza.
+- [ ] **Da valutare: altri dispositivi oltre a Samsung.** Importazione da Garmin, Amazfit/Zepp e altri smartwatch, direttamente o tramite Health Connect, Strava o file FIT/GPX. Fare quelli fattibili e per gli altri preparare un'interfaccia di importazione documentata, così possono contribuire gli utenti.
 
 ## Fatto
 

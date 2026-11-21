@@ -1,6 +1,6 @@
 // Sonno: notte selezionata (ipnogramma), fasi e orari per notte, medie, recupero notturno, elenco.
 import { html, signal, useState, useEffect, useWidth, ls, todayKey, addDays, dateOf, cap, n0, n1, short, F, hmin, clock, useApi, getJson,
-  PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage, SvgTip } from "../lib.js";
+  PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage, SvgTip, Dialog, send, fail, ask, notify } from "../lib.js";
 
 const STAGES = [
   { k: "awake", label: "Sveglio", color: "var(--s-awake)", range: [0, 10] },
@@ -15,6 +15,31 @@ const axisMin = (hhmm) => { const v = minOf(hhmm); return v < 12 * 60 ? v + 24 *
 const hhmm = (min) => { const m = ((Math.round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 
 const selected = signal(null);
+const manual = signal(null);   // finestra per inserire un sonno a mano
+
+// sonno che l'orologio non ha registrato: orari locali, minuti svegli facoltativi
+function ManualDialog() {
+  const d = manual.value;
+  if (!d) return null;
+  const set = (k) => (e) => (manual.value = { ...d, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const bed = d.start && d.end ? (new Date(d.end) - new Date(d.start)) / 60000 : 0;
+  const save = async () => {
+    try {
+      const s = await send("POST", "/api/sleep", { start: d.start, end: d.end, awake_min: Number(d.awake) || 0, ...(d.nap ? { is_nap: true } : {}) });
+      manual.value = null; selected.value = s.id; notify("Sonno aggiunto");
+    } catch (e) { fail("Non salvato", e); }
+  };
+  return html`<${Dialog} title="Sonno inserito a mano" onClose=${() => (manual.value = null)} onSubmit=${save}>
+    <p class="muted small" style="margin:0">Per le notti senza orologio. Senza fasi: conta solo per durata e orari.</p>
+    <label>Addormentato <input class="field" type="datetime-local" required value=${d.start} onInput=${set("start")} /></label>
+    <label>Sveglio <input class="field" type="datetime-local" required value=${d.end} onInput=${set("end")} /></label>
+    <label>Minuti svegli a letto (facoltativo) <input class="field" type="number" min="0" step="5" value=${d.awake} onInput=${set("awake")} placeholder="0" /></label>
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" checked=${d.nap} onChange=${set("nap")} /> È un pisolino</label>
+    ${bed > 0 && html`<div class="muted small">A letto ${hmin(bed)}${Number(d.awake) > 0 ? `, dormito ${hmin(bed - Number(d.awake))}` : ""}</div>`}
+    <div class="actions"><button type="button" class="btn" onClick=${() => (manual.value = null)}>Annulla</button><button class="btn primary">Aggiungi</button></div><//>`;
+}
+const openManual = () => { const t = todayKey(); manual.value = { start: `${addDays(t, -1)}T23:30`, end: `${t}T07:00`, awake: "", nap: false }; };
+const ManualLink = () => html`<button type="button" class="linkbtn" style="font-weight:500;color:var(--muted);padding:0" onClick=${openManual}>inserisci un sonno a mano</button>`;
 const range = signal(Number(ls.get("sleepRange", 30)));
 
 function Hypnogram({ d }) {
@@ -38,7 +63,11 @@ function NightPanel({ id, metrics }) {
   if (!r.data) return html`<${Panel} title="Notte"><div class="empty">${r.error ? r.error.message : "Caricamento…"}</div><//>`;
   const d = r.data, tot = d.in_bed_min || d.duration_min || 1;
   const m = (k, unit, dec = 0) => { const p = metrics?.[k]?.points.find((x) => x.t === d.night); return p ? `${dec ? n1(p.v) : n0(p.v)} ${unit}` : "–"; };
-  return html`<${Panel} title=${nightTitle(d)} right=${html`<span class="right mono">${clock(d.local_start)} → ${clock(d.local_end)}</span>`}>
+  const del = async () => {
+    if (!(await ask({ title: "Eliminare questo sonno inserito a mano?", ok: "Elimina", danger: true }))) return;
+    try { await send("DELETE", `/api/sleep/${d.id}`); selected.value = null; } catch (e) { fail("Non eliminato", e); }
+  };
+  return html`<${Panel} title=${nightTitle(d)} right=${html`${d.source === "manual" && html`<span class="tag">a mano</span><button type="button" class="linkbtn" style="color:var(--muted);font-weight:500;padding:0" onClick=${del}>elimina</button>`}<span class="right mono">${clock(d.local_start)} → ${clock(d.local_end)}</span>`}>
     <div class="pad" style="display:grid;gap:12px">
       <${Hypnogram} d=${d} />
       ${d.stages?.length > 0 && html`<div class="stage-legend">${STAGES.map((st) => html`<span><i style="background:${st.color}"></i>${st.label} <b class="mono">${hmin(d[`${st.k}_min`])}</b> <span class="muted mono">${n0(((d[`${st.k}_min`] || 0) / tot) * 100)}%</span></span>`)}</div>`}
@@ -127,9 +156,10 @@ function ListPanel({ list }) {
     <div class="scroll"><table class="wide">
       <thead><tr><th>Risveglio</th><th>Orari</th><th class="n">Dormito</th><th class="n">Profondo</th><th class="n">REM</th><th class="n">Efficienza</th><th class="n">Punteggio</th></tr></thead>
       <tbody>${part.map((s) => html`<tr class="hov link ${s.id === selected.value ? "sel" : ""}" key=${s.id} onClick=${() => { selected.value = s.id; scrollTo({ top: 0, behavior: "smooth" }); }}>
-        <td>${cap(F.wd.format(dateOf(s.night)))}${s.is_nap && html`<span class="tag acc">pisolino</span>`}</td><td class="mono">${clock(s.local_start)} → ${clock(s.local_end)}</td>
+        <td>${cap(F.wd.format(dateOf(s.night)))}${s.is_nap && html`<span class="tag acc">pisolino</span>`}${s.source === "manual" && html`<span class="tag">a mano</span>`}</td><td class="mono">${clock(s.local_start)} → ${clock(s.local_end)}</td>
         <td class="n">${hmin(s.duration_min)}</td><td class="n">${s.deep_min ? hmin(s.deep_min) : "–"}</td><td class="n">${s.rem_min ? hmin(s.rem_min) : "–"}</td>
-        <td class="n">${s.efficiency ? `${n0(s.efficiency)}%` : "–"}</td><td class="n" style="color:${scoreColor(s.score)}">${s.score ? n0(s.score) : "–"}</td></tr>`)}</tbody></table></div>${pager}<//>`;
+        <td class="n">${s.efficiency ? `${n0(s.efficiency)}%` : "–"}</td><td class="n" style="color:${scoreColor(s.score)}">${s.score ? n0(s.score) : "–"}</td></tr>`)}</tbody></table></div>${pager}
+    <div class="hintline">Una notte senza orologio? Puoi <${ManualLink} />.</div><//>`;
 }
 
 export function Sleep() {
@@ -140,9 +170,9 @@ export function Sleep() {
   const recent = metrics ? Object.fromEntries(Object.entries(metrics).map(([k, m]) => [k, { ...m, points: m.points.filter((p) => p.t > addDays(t, -30)) }])) : null;
   if (!r.data) return html`<${PageHead} title="Sonno" />${r.error ? html`<${ErrorBox} error=${r.error} />` : html`<${Loading} />`}`;
   const [s, l] = r.data, list = l.sleep;
-  if (!list.length) return html`<${PageHead} title="Sonno" /><div class="panel empty-big">Nessun dato sul sonno. Reimporta l'export di Samsung Health oppure sincronizza l'app HealthSync.</div>`;
+  if (!list.length) return html`<${PageHead} title="Sonno" /><div class="panel empty-big">Nessun dato sul sonno. Reimporta l'export di Samsung Health oppure sincronizza l'app HealthSync.<br /><span class="small">Oppure <${ManualLink} />.</span></div><${ManualDialog} />`;
   if (!selected.value || !list.some((x) => x.id === selected.value)) selected.value = (list.find((x) => !x.is_nap) || list[0]).id;
   return html`<${PageHead} title="Sonno" sub="Dati dall'orologio tramite Samsung Health. Il giorno di una notte è quello del risveglio." />
     <div class="cols"><div class="stack"><${NightPanel} id=${selected.value} metrics=${metrics} /><${StagesPanel} nights=${s.nights} /><${WindowPanel} nights=${s.nights} avg=${s.avg_30} /><${ListPanel} list=${list} /></div>
-      <aside class="side first"><${NightCard} list=${list} avg30=${s.avg_30} /><${AvgPanel} s=${s} metrics=${recent} /><${RecoveryPanel} metrics=${recent} list=${list} /></aside></div>`;
+      <aside class="side first"><${NightCard} list=${list} avg30=${s.avg_30} /><${AvgPanel} s=${s} metrics=${recent} /><${RecoveryPanel} metrics=${recent} list=${list} /></aside></div><${ManualDialog} />`;
 }
