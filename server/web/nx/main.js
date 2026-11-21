@@ -2,6 +2,7 @@
 // Per ogni indirizzo: se la sezione è già migrata (ROUTES) e non è forzata alla versione vecchia dal debug,
 // la disegna Preact in #nx-app; altrimenti si accende il frontend vecchio (style.css, topbar e #view) e decide route().
 import { html, render, signal, computed, useEffect, ls, isOn, enabled, debugOn, forcedOld, setForcedOld, Icon, Toast, TokenDialog, AskDialog } from "./lib.js";
+import { Assistant } from "./assistant.js";
 
 // sezioni migrate: key = nome del toggle di debug, section = colore, load = modulo della pagina
 export const ROUTES = [
@@ -31,7 +32,7 @@ export const ROUTES = [
 const NAV = [["#/", "home", "Dashboard"], ["#/activities", "activities", "Attività"], ["#/runs", "runs", "Corse"], ["#/gym", "gym", "Palestra"], ["#/sleep", "sleep", "Sonno"], ["#/food", "food", "Pasti"]];
 const page = signal(null);          // { Comp, params, query, path, section, key }
 const debugCtx = signal(null);      // { key, label, isNew } della pagina aperta, se ha una versione nuova
-const globals = signal([]);         // componenti globali (es. assistente) aggiunti dai moduli
+const globals = signal([Assistant]);   // componenti globali: l'assistente è in ogni pagina nuova
 export const addGlobal = (C) => { globals.value = [...globals.value, C]; };
 
 const $ = (id) => document.getElementById(id);
