@@ -1,9 +1,8 @@
 // Dettaglio di una corsa o di un'altra attività: dati principali, mappa, grafici, split, zone, tecnica, metriche.
-import { html, signal, useState, useEffect, useRef, ls, ss, dateOf, cap, n0, n1, F, dur, pace, km, useApi, appConfig, go, send, notify, fail, ask,
+import { html, signal, useState, useEffect, useRef, ls, ss, hrMaxPref, dateOf, cap, n0, n1, F, dur, pace, km, useApi, appConfig, go, send, notify, fail, ask,
   PageHead, Panel, Line, Meter, Kv, Wait, IconBtn } from "../lib.js";
 import { actType, isRun, DIST_LABEL, ZONES, zoneTimes, SCORE, DYNAMICS, RANK } from "../acts.js";
 
-const hrMaxSaved = signal(Number(ls.get("hrMax", 0)) || 0);
 const EXTRA = [["vo2_max", "VO2max", "ml/kg/min", n1], ["sweat_loss_ml", "Sudore perso", "ml", n0], ["max_cadence", "Cadenza max", "spm", n0],
   ["max_speed_mps", "Passo più veloce", "/km", (v) => pace(1000 / v)], ["min_hr", "FC minima", "bpm", n0], ["resting_hr_bpm", "FC a riposo", "bpm", n0],
   ["aerobic_threshold_bpm", "Soglia aerobica", "bpm", n0], ["anaerobic_threshold_bpm", "Soglia anaerobica", "bpm", n0], ["altitude_loss_m", "Dislivello negativo", "m", n0],
@@ -34,7 +33,7 @@ export function Run({ params }) {
   useEffect(() => { appConfig().then(setCfg); }, []);
   return html`<${Wait} r=${r}>${([d, list]) => {
     const ids = (list.runs || list.activities).map((x) => x.id), i = ids.indexOf(d.id), newer = ids[i - 1], older = ids[i + 1];
-    const max = hrMaxSaved.value || cfg?.hr_max || 190;
+    const max = hrMaxPref.value || cfg?.hr_max || 190;
     const t = actType(d.exercise_type), run = isRun(d.exercise_type);
     const title = d.title || (d.exercise_type === "treadmill" ? "Corsa su tapis roulant" : t.label);
     const zt = d.hr.length ? zoneTimes(d.hr, max) : null, ztTot = zt ? zt.reduce((a, b) => a + b, 0) || 1 : 1;
@@ -75,7 +74,7 @@ export function Run({ params }) {
             ${x.samples?.length > 1 && html`<${Line} series=${[{ points: x.samples.map(([a, v]) => [a, def.value(v)]), color: sc?.color || "var(--muted)" }]} height=${80} xFmt=${dur} yFmt=${(v) => def.fmt(v)} unit=" ${def.unit}" />`}</div>`; })}</div><//>`}
       </div><aside class="side">
         ${zt && html`<${Panel} title="Tempo nelle zone" right=${html`<label class="right" style="display:flex;gap:6px;align-items:center">FC max <input class="field numin" type="number" min="120" max="230" value=${max} style="width:64px"
-            onChange=${(e) => { const v = Number(e.target.value) || 0; hrMaxSaved.value = v; ls.set("hrMax", v ? String(v) : null); }} /></label>`}>
+            onChange=${(e) => { hrMaxPref.value = Number(e.target.value) || 0; }} /></label>`}>
           <div class="meters">${ZONES.map((z, j) => html`<${Meter} label=${html`<b>${z.name}</b> <span class="muted">${z.label}</span>`} value=${zt[j]} max=${ztTot} color=${z.color} cols="110px 1fr auto" text=${html`<b>${dur(zt[j])}</b> ${n0((zt[j] / ztTot) * 100)}%`} />`)}</div>
           <div class="foot"><span>Z2 ${n0(max * 0.6)}–${n0(max * 0.7)} bpm · cambiando la FC max si ricalcolano zone e bande</span></div><//>`}
         ${d.best_efforts.length > 0 && html`<${Panel} title="Migliori tempi in questa corsa"><table><tbody>${d.best_efforts.map((e) => html`<tr><td>${DIST_LABEL[e.distance_m] || `${e.distance_m} m`}</td><td class="n"><b>${dur(e.time_s)}</b></td>

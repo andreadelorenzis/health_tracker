@@ -196,6 +196,9 @@ export const isOn = (id) => !MODULES.includes(id) || enabled.value.includes(id);
 export const theme = signal(ls.get("nxTheme", "system"));
 effect(() => { ls.set("nxTheme", theme.value); const r = document.documentElement; if (theme.value === "system") delete r.dataset.theme; else r.dataset.theme = theme.value; });
 export const go = (hash) => { location.hash = hash; };
+// FC massima scelta su questo dispositivo (0 = quella del server); la stessa chiave del frontend vecchio
+export const hrMaxPref = signal(Number(ls.get("hrMax", 0)) || 0);
+effect(() => ls.set("hrMax", hrMaxPref.value ? String(hrMaxPref.value) : null));
 
 // ---------- icone (tracciati in stile Lucide, ISC) ----------
 const ICONS = {

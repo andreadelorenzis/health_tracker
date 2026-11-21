@@ -5,6 +5,7 @@ import { html, render, signal, computed, useEffect, ls, isOn, enabled, debugOn, 
 
 // sezioni migrate: key = nome del toggle di debug, section = colore, load = modulo della pagina
 export const ROUTES = [
+  { key: "settings", label: "Impostazioni", section: "settings", re: /^\/settings$/, load: () => import("./pages/settings.js"), comp: "Settings" },
   { key: "home", label: "Dashboard", section: "home", re: /^\/(?:home)?$/, load: () => import("./pages/dashboard.js"), comp: "Dashboard" },
   { key: "home", label: "Dashboard", section: "home", re: /^\/load$/, load: () => import("./pages/dashboard.js"), comp: "Load" },
   { key: "gym", label: "Palestra", section: "gym", re: /^\/gym$/, load: () => import("./pages/gym.js"), comp: "Overview" },

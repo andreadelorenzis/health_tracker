@@ -1,0 +1,111 @@
+// Impostazioni: aspetto, moduli, profilo, assistente, accesso, backup, gruppi alimentari, dati, sviluppo (debug).
+import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
+  MODULES, enabled, theme, hrMaxPref, debugOn, forcedOld, setForcedOld, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
+
+const MOD_INFO = { activities: ["Attività", "var(--a-act)"], runs: ["Corse", "var(--a-runs)"], gym: ["Palestra", "var(--a-gym)"], sleep: ["Sonno", "var(--a-sleep)"], food: ["Pasti", "var(--a-food)"] };
+// sezioni con una versione nuova: si può tornare a quella vecchia per confrontarle
+const SECTIONS = [["home", "Dashboard e Carico"], ["activities", "Attività"], ["runs", "Corse"], ["run", "Dettaglio attività"], ["gym", "Palestra"], ["sleep", "Sonno"], ["food", "Pasti"], ["data", "Altri dati"], ["settings", "Impostazioni"]];
+const Toggle = ({ on, onChange, label }) => html`<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label} onClick=${() => onChange(!on)}><span></span></button>`;
+const Row = ({ title, hint, children }) => html`<div class="set-row"><span>${title}${hint && html`<small>${hint}</small>`}</span>${children}</div>`;
+
+function Look() {
+  return html`<${Panel} title="Aspetto"><div class="pad set-rows">
+    <${Row} title="Tema" hint="«Sistema» segue l'impostazione del dispositivo."><${Seg} value=${theme.value} onChange=${(v) => (theme.value = v)} label="Tema" options=${[["system", "Sistema"], ["light", "Chiaro"], ["dark", "Scuro"]]} /><//>
+  </div><//>`;
+}
+function Modules() {
+  const on = enabled.value;
+  const set = (k, v) => { enabled.value = v ? [...on, k] : on.filter((x) => x !== k); notify(`${MOD_INFO[k][0]} ${v ? "attivata" : "disattivata"}`); };
+  return html`<${Panel} title="Moduli"><div class="pad set-rows">
+    ${MODULES.map((k) => html`<${Row} title=${html`<span><i class="dot" style="background:${MOD_INFO[k][1]}"></i> ${MOD_INFO[k][0]}</span>`}><${Toggle} on=${on.includes(k)} label=${MOD_INFO[k][0]} onChange=${(v) => set(k, v)} /><//>`)}
+    <p class="note">Un modulo spento sparisce dal menu e dalla dashboard di questo dispositivo. I dati restano e la pagina si apre ancora dal suo indirizzo.</p>
+  </div><//>`;
+}
+function Profile() {
+  const [cfg, setCfg] = useState(null), g = useApi("/api/food/goals?days=1");
+  useEffect(() => { appConfig().then(setCfg); }, []);
+  const max = hrMaxPref.value || cfg?.hr_max || 190;
+  return html`<${Panel} title="Profilo"><div class="pad set-rows">
+    <${Row} title="FC massima" hint="Per zone cardiache e bande dei grafici, su questo dispositivo. Vuoto = valore del server (${cfg?.hr_max ?? "–"}). Z2 = ${n0(max * 0.6)}–${n0(max * 0.7)} bpm.">
+      <span class="qty"><input class="field numin" type="number" min="120" max="230" placeholder=${cfg?.hr_max ?? ""} value=${hrMaxPref.value || ""} onChange=${(e) => { hrMaxPref.value = Number(e.target.value) || 0; notify("FC massima aggiornata"); }} /> <span class="u">bpm</span></span><//>
+    <${Row} title="Peso" hint="Dall'ultima pesata, per le proteine in g/kg."><b class="mono">${g.data?.weight_kg ? `${n1(g.data.weight_kg)} kg` : "–"}</b><//>
+    <${Row} title="Obiettivi nutrizionali" hint="Calorie, proteine, carboidrati, grassi e fibre."><a class="btn sm" href="#/food">Apri nei Pasti</a><//>
+  </div><//>`;
+}
+function Assistant() {
+  const [models, setModels] = useState(null), [model, setModel] = useState(ls.get("nxAgentModel", ""));
+  useEffect(() => { if (getToken()) authJson("/api/agent/models").then(setModels).catch(() => {}); }, []);
+  return html`<${Panel} title="Assistente IA"><div class="pad set-rows">
+    <${Row} title="Modello predefinito" hint="Si può cambiare anche dal pannello dell'assistente.">
+      ${models ? html`<select class="field" value=${model || models.default} onChange=${(e) => { setModel(e.target.value); ls.set("nxAgentModel", e.target.value); notify("Modello aggiornato"); }}>
+        ${models.models.map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>` : html`<button class="btn sm" onClick=${() => authJson("/api/agent/models").then(setModels).catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`}<//>
+    <${Row} title="Proposte di modifica dall'MCP" hint="Le modifiche chieste da Claude Desktop o da altri client MCP arrivano come proposte da approvare nel pannello dell'assistente. Si attivano con MCP_PROPOSALS nel file .env."><span class="muted small">dal server</span><//>
+  </div><//>`;
+}
+function Access() {
+  const [dlg, setDlg] = useState(false), [tok, setTok] = useState(""), t = getToken();
+  return html`<${Panel} title="Accesso"><div class="pad set-rows">
+    <${Row} title="Token del server" hint="Serve per modificare i dati da questo browser. Resta salvato solo qui.">
+      <span style="display:flex;gap:8px;align-items:center"><span class="mono muted">${t ? `••••••••${t.slice(-4)}` : "non impostato"}</span><button class="btn sm" onClick=${() => setDlg(true)}>${t ? "Cambia" : "Imposta"}</button>
+        ${t && html`<button class="btn sm" onClick=${() => { setToken(""); notify("Token dimenticato su questo browser"); setTok(" "); setTok(""); }}>Dimentica</button>`}</span><//>
+  </div>
+  ${dlg && html`<${Dialog} title="Token del server" onClose=${() => setDlg(false)} onSubmit=${() => { setToken(tok.trim()); setDlg(false); setTok(""); notify("Token salvato in questo browser"); }}>
+    <label>Token <input class="field" type="password" value=${tok} onInput=${(e) => setTok(e.target.value)} required autocomplete="off" autoFocus /></label>
+    <p class="note">È il valore di <code>INGEST_TOKEN</code> nel file <code>.env</code> del server.</p>
+    <div class="actions"><button type="button" class="btn" onClick=${() => setDlg(false)}>Annulla</button><button class="btn primary">Salva</button></div><//>`}<//>`;
+}
+
+const RESTORE_WORD = "RIPRISTINA";
+function Backups() {
+  const r = useApi("/api/backups", { auth: true });
+  const [busy, setBusy] = useState(false), [restore, setRestore] = useState(null), [word, setWord] = useState(""), [fresh, setFresh] = useState(null), [working, setWorking] = useState(false);
+  const fmt = (iso) => `${F.shortY.format(new Date(iso))} ${F.time.format(new Date(iso))}`;
+  const when = (b) => (b.created ? fmt(b.created) : b.name);
+  const label = (b) => b.name.replace(/^health-\d{8}-\d{6}-?|\.db$/g, "").replace(/-/g, " ");
+  const now = async () => { setBusy(true); try { const made = await send("POST", "/api/backups", undefined); setFresh(made.name); notify(`Backup creato (${(made.size / 1048576).toFixed(1)} MB)`); } catch (e) { fail("Backup non riuscito", e); } finally { setBusy(false); } };
+  const doRestore = async () => {
+    const b = restore; setRestore(null); setWord(""); setWorking(true);
+    try { const out = await send("POST", `/api/backups/${encodeURIComponent(b.name)}/restore`, undefined); setFresh(out.safety_backup); setWorking(false);
+      await ask({ title: "Backup ripristinato", cancel: false, text: `I dati sono tornati com'erano il ${when(b)}. Lo stato di prima è salvato nel backup evidenziato («prima del ripristino»): se hai sbagliato, ripristina quello.` });
+    } catch (e) { setWorking(false); fail("Ripristino non riuscito, i dati non sono stati toccati", e); }
+  };
+  return html`<${Panel} title="Backup del database" right=${html`<button class="btn sm" style="margin-left:auto" disabled=${busy || !r.data} onClick=${now}>${busy ? "Backup in corso…" : "Backup adesso"}</button>`}>
+    ${r.error ? html`<div class="empty">${r.error.message}</div>` : !r.data ? html`<div class="empty">Caricamento…</div>` : html`
+      <p class="note" style="padding:10px 12px 0">Ogni giorno a mezzanotte, o appena il server si riaccende, una copia in <code>${r.data.dir}</code>: uno al giorno per 7 giorni, uno a settimana per 4 settimane e l'ultimo «prima del ripristino».</p>
+      ${r.data.warning && html`<p class="note" style="padding:6px 12px 0;color:var(--warn)">⚠ ${r.data.warning}</p>`}
+      ${r.data.backups.length ? html`<table><tbody>${r.data.backups.map((b) => html`<tr class="hov ${b.name === fresh ? "sel" : ""}"><td class="mono">${when(b)}</td>
+        <td class="muted small">${label(b)}${b.restore && html`<br />ripristino del ${fmt(b.restore.restored_at)}`}</td><td class="n mono">${(b.size / 1048576).toFixed(1)} MB</td>
+        <td class="acts"><${IconBtn} icon="restore" tip="Ripristina" onClick=${() => setRestore(b)} /></td></tr>`)}</tbody></table>` : html`<div class="empty">Ancora nessun backup.</div>`}`}
+    ${working && html`<div class="scrim"><div class="dialog"><b>Ripristino in corso… non chiudere la pagina</b></div></div>`}
+    ${restore && html`<${Dialog} title="Ripristinare questo backup?" onClose=${() => { setRestore(null); setWord(""); }} onSubmit=${() => word === RESTORE_WORD && doRestore()}>
+      <p class="note" style="font-size:.88rem">Tutti i dati tornano com'erano il <b>${when(restore)}</b>: quello registrato dopo sparisce dalla dashboard. Prima del ripristino il server salva una copia dello stato attuale, per poter tornare indietro.</p>
+      <label>Per confermare scrivi <code>${RESTORE_WORD}</code><input class="field" value=${word} onInput=${(e) => setWord(e.target.value.trim())} autocomplete="off" autoFocus /></label>
+      <p class="note">${word === RESTORE_WORD ? "✓ Pulsante sbloccato" : word && !RESTORE_WORD.startsWith(word.toUpperCase()) ? "Il testo non corrisponde" : word && word !== word.toUpperCase() ? "Scrivilo in maiuscolo" : ""}</p>
+      <div class="actions"><button type="button" class="btn" onClick=${() => { setRestore(null); setWord(""); }}>Annulla</button><button class="btn danger" disabled=${word !== RESTORE_WORD}>Ripristina</button></div><//>`}<//>`;
+}
+function Groups() {
+  const r = useApi("/api/food/groups");
+  const st = r.data?.status;
+  useEffect(() => { if (st?.running) { const t = setTimeout(invalidate, 3000); return () => clearTimeout(t); } }, [st?.running, st?.done]);
+  const run = async () => { try { const out = await send("POST", "/api/food/groups/backfill"); notify(out.started ? "Classificazione avviata" : "Già in corso"); } catch (e) { fail("Non avviata", e); } };
+  return html`<${Panel} title="Gruppi alimentari" right=${html`<button class="btn sm" style="margin-left:auto" disabled=${!r.data || st?.running} onClick=${run}>${st?.running ? `In corso… ${st.done}/${st.todo}` : "Classifica adesso"}</button>`}>
+    <div class="pad"><p class="note">Ogni alimento dei pasti ha un gruppo (frutta, verdura, cereali integrali, carne rossa…) per il punteggio e le analisi. L'IA lo assegna analizzando il pasto; quelli senza gruppo si classificano all'avvio del server o da qui.</p>
+      ${r.data && html`<p style="margin:8px 0 0">${r.data.missing ? html`<b>${r.data.missing}</b> alimenti senza gruppo.` : "✓ Tutti gli alimenti hanno un gruppo."}${st?.error && html` <span style="color:var(--danger)">Ultimo tentativo non riuscito: ${st.error}</span>`}</p>`}</div><//>`;
+}
+const DataLinks = () => html`<${Panel} title="Dati"><div class="pad set-rows">
+  <${Row} title="Altri dati" hint="Metriche di Samsung Health oltre ad allenamenti e sonno: cuore, passi, peso, composizione corporea…"><a class="btn sm" href="#/data">Apri</a><//>
+  <${Row} title="Dati grezzi" hint="I dataset originali con tutte le colonne."><a class="btn sm" href="#/data/raw">Apri</a><//></div><//>`;
+
+function Dev() {
+  const on = debugOn.value, old = forcedOld.value;
+  return html`<${Panel} title="Sviluppo"><div class="pad set-rows">
+    <${Row} title="Modalità debug" hint="Mostra in basso a sinistra un selettore per passare subito dalla versione nuova a quella vecchia della pagina aperta."><${Toggle} on=${on} label="Modalità debug" onChange=${(v) => (debugOn.value = v)} /><//>
+    ${on && SECTIONS.map(([k, l]) => html`<${Row} title=${l}><${Seg} tiny value=${old.includes(k) ? "old" : "new"} onChange=${(v) => setForcedOld(k, v === "old")} label=${l} options=${[["new", "nuova"], ["old", "vecchia"]]} /><//>`)}
+    ${on && html`<p class="note">La scelta vale solo in questo browser. Le due versioni usano gli stessi dati.</p>`}
+  </div><//>`;
+}
+
+export function Settings() {
+  return html`<${PageHead} title="Impostazioni" />
+    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /><${Dev} /></div><div class="stack"><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
+}
