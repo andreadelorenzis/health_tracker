@@ -13,6 +13,8 @@ from ...activities import ExerciseType, ManualActivityIn
 from ...food import day as meal_day
 from ...food import service as meals
 from ...food.service import CatalogIn, MealIn, MealItemIn
+from ...healthdata import service as health
+from ...healthdata.models import SleepSession
 from ...models import Meal
 from ...timeutil import local, to_utc_naive
 from .registry import Preview, ToolError, WriteResult, tool
@@ -437,6 +439,50 @@ def delete_activity(session: Session, a: ActivityIdIn, frozen: dict):
                        {"kind": "restore_activity", "snapshot": snap})
 
 
+# ---------- sonno ----------
+
+def _preview_add_sleep(session: Session, a: health.ManualSleepIn, emit) -> Preview:
+    bed = (to_utc_naive(a.end) - to_utc_naive(a.start)).total_seconds() / 60
+    lines = [f"Dalle {_dt(a.start)} alle {_dt(a.end)}", f"A letto {bed // 60:.0f} h {bed % 60:02.0f}"]
+    if a.awake_min:
+        lines.append(f"Svegli {a.awake_min:.0f} min, dormito {(bed - a.awake_min) / 60:.1f} h")
+    return Preview(title="Aggiungi un pisolino a mano" if a.is_nap else "Aggiungi un sonno a mano", details=lines)
+
+
+@tool("write", preview=_preview_add_sleep)
+def add_sleep(session: Session, a: health.ManualSleepIn, frozen: dict):
+    """Aggiunge a mano un sonno che l'orologio non ha registrato (start ed end in ora locale, awake_min =
+    minuti svegli a letto). Senza fasi. is_nap omesso = deciso dagli orari."""
+    s = health.add_manual_sleep(session, a)
+    return WriteResult(s, {"kind": "delete_sleep", "id": s["id"]})
+
+
+class SleepIdIn(BaseModel):
+    sleep_id: int
+
+
+def _preview_delete_sleep(session: Session, a: SleepIdIn, emit) -> Preview:
+    s = health.sleep_detail(session, a.sleep_id)
+    if s["source"] != "manual":
+        raise ToolError("Si possono eliminare solo i sonni inseriti a mano")
+    return Preview(title=f"Elimina il sonno inserito a mano del {s['night']}",
+                   details=[f"{s['local_start'][11:16]} → {s['local_end'][11:16]}, dormito {(s['duration_min'] or 0) / 60:.1f} h"])
+
+
+@tool("write", preview=_preview_delete_sleep)
+def delete_sleep(session: Session, a: SleepIdIn, frozen: dict):
+    """Elimina un sonno inserito a mano (source 'manual'); quelli dell'orologio non si possono eliminare."""
+    snap = session.get(SleepSession, a.sleep_id)
+    snap = snap.model_dump(mode="json") if snap else None
+    return WriteResult(health.delete_manual_sleep(session, a.sleep_id), {"kind": "restore_sleep", "snapshot": snap})
+
+
+def _undo_add_sleep(session, u):
+    if session.get(SleepSession, u["id"]):
+        health.delete_manual_sleep(session, u["id"])
+    return {"deleted": u["id"]}
+
+
 # ---------- annullamento ----------
 
 def _undo_delete_meal(session, u):
@@ -455,6 +501,8 @@ UNDO = {
     "delete_activity": lambda s, u: activities.delete_activity(s, u["id"]),
     "restore_activity": lambda s, u: activities.restore_activity(s, u["snapshot"]),
     "update_activity": lambda s, u: activities.update_activity(s, u["id"], u["title"], u["exercise_type"]),
+    "delete_sleep": _undo_add_sleep,
+    "restore_sleep": lambda s, u: health.restore_manual_sleep(s, u["snapshot"]),
 }
 
 

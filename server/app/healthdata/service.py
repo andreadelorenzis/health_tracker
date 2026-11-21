@@ -142,6 +142,17 @@ def delete_manual_sleep(session: Session, sleep_id: int) -> dict:
     return {"deleted": sleep_id}
 
 
+def restore_manual_sleep(session: Session, snap: dict) -> dict:
+    """Annulla la cancellazione di un sonno manuale (l'assistente)."""
+    data = dict(snap)
+    if session.get(SleepSession, data["id"]):
+        data.pop("id")
+    row = SleepSession.model_validate(data)
+    session.add(row)
+    session.flush()
+    return sleep_dict(row)
+
+
 def sleep_dict(s: SleepSession) -> dict:
     return {
         "id": s.id, "start_time": iso(s.start_time), "end_time": iso(s.end_time),

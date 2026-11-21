@@ -464,3 +464,27 @@ def test_gemini_adapter_roundtrip(monkeypatch):
     assert turn.text == ""                                                # il "pensiero" non è testo
     assert turn.tool_calls[0].name == "now" and turn.tool_calls[0].meta["thought_signature"] == "c2ln"
     assert turn.usage == {"input": 10, "output": 3}
+
+
+def test_agent_adds_and_deletes_manual_sleep_with_undo(client, agent):
+    p = agent(call("add_sleep", start="2026-01-10T23:30", end="2026-01-11T07:00", awake_min=20))
+    ev = chat(client, "ieri ho dormito dalle 23:30 alle 7")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    assert "sonno a mano" in pending["title"]
+    p.turns.append(Turn(text="Fatto."))
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    sleep = client.get("/api/sleep").json()["sleep"]
+    assert len(sleep) == 1 and sleep[0]["source"] == "manual" and sleep[0]["duration_min"] == 430
+    assert client.post(f"/api/agent/actions/{pending['id']}/undo").json()["status"] == "undone"
+    assert client.get("/api/sleep").json()["sleep"] == []
+
+    sid = client.post("/api/sleep", json={"start": "2026-01-11T23:00", "end": "2026-01-12T06:30"}).json()["id"]
+    p.turns.append(Turn(tool_calls=[ToolCall(id="d1", name="delete_sleep", args={"sleep_id": sid})]))
+    ev = chat(client, "cancella il sonno di stanotte")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    p.turns.append(Turn(text="Eliminato."))
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    assert client.get("/api/sleep").json()["sleep"] == []
+    client.post(f"/api/agent/actions/{pending['id']}/undo")
+    restored = client.get("/api/sleep").json()["sleep"]
+    assert len(restored) == 1 and restored[0]["local_start"].startswith("2026-01-11T23:00")
