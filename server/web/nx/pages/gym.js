@@ -56,6 +56,7 @@ export function Picker() {
 }
 
 // ---------- Riepilogo ----------
+const lastAgo = (s) => { if (!s) return "–"; const d = Math.round((dateOf(todayKey()) - dateOf(s.local_start.slice(0, 10))) / 864e5); return d === 0 ? "oggi" : d === 1 ? "ieri" : `${d} giorni fa`; };
 function SessionsTable({ list, records }) {
   const recIds = new Set(records || []);
   return html`<div class="scroll"><table class="wide">
@@ -77,16 +78,16 @@ export function Overview() {
         ${!a && html`<${Panel} title="Inizia un allenamento"><div class="start-grid">
           ${tp.templates.map((t) => html`<button class="start" onClick=${() => startWorkout(t.id)}><span class="go"><${Icon} name="play" size=${14} /></span><b>${t.name}</b><small>${t.exercise_count} esercizi · ${t.set_count} serie</small></button>`)}
           <button class="start" onClick=${() => startWorkout(null)}><span class="go"><${Icon} name="plus" size=${14} /></span><b>Allenamento libero</b><small>aggiungi gli esercizi strada facendo</small></button></div><//>`}
-        <${Panel} title="Volume per settimana" right=${html`<span class="right">kg sollevati, senza riscaldamento</span>`}><div class="chart-pad">
-          <${Bars} labels=${weeks.map((x) => short(x.s))} series=${[{ label: "volume", color: "var(--accent)", values: weeks.map((x) => x.w?.volume_kg || 0) }]} height=${180} highlightLast unit=" kg" every=${2} /></div><//>
+        <${Panel} title="Ultime sessioni" right=${html`<a class="right" href="#/gym/history" style="text-decoration:none">tutto lo storico →</a>`}>
+          ${ss.sessions.length ? html`<${SessionsTable} list=${ss.sessions} />` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//>
       </div><aside class="side">
-        <${Kv} items=${[["Sessioni (30 gg)", p.weekly.filter((x) => x.week >= addDays(todayKey(), -35)).reduce((s, x) => s + x.sessions, 0)], ["Volume settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? `${n0(lastWeek.volume_kg)} kg` : "0 kg"], ["Serie settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? lastWeek.sets : 0], ["Record (30 gg)", p.records.length]]} />
+        <${Kv} items=${[["Sessioni (30 gg)", p.weekly.filter((x) => x.week >= addDays(todayKey(), -35)).reduce((s, x) => s + x.sessions, 0)], ["Volume settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? `${n0(lastWeek.volume_kg)} kg` : "0 kg"], ["Serie settimana", lastWeek && lastWeek.week.slice(0, 10) === w0 ? lastWeek.sets : 0], ["Ultimo allenamento", lastAgo(ss.sessions.find((x) => x.status === "completed"))]]} />
+        <${Panel} title="Volume per settimana" right=${html`<span class="right">kg, senza riscaldamento</span>`}><div class="chart-pad">
+          <${Bars} labels=${weeks.map((x) => short(x.s))} series=${[{ label: "volume", color: "var(--accent)", values: weeks.map((x) => x.w?.volume_kg || 0) }]} height=${150} highlightLast unit=" kg" every=${3} /></div><//>
         <${Panel} title="Muscoli allenati" right=${html`<span class="right">serie, 7 giorni</span>`}>${p.muscles_7.length ? html`<div class="meters">${p.muscles_7.map((m) => html`<${Meter} label=${cap(m.muscle_it)} value=${m.sets} max=${mx} text=${html`<b>${m.sets}</b>`} cols="110px 1fr auto" />`)}</div>` : html`<div class="empty">Nessuna serie negli ultimi 7 giorni.</div>`}<//>
         <${Panel} title="Record recenti">${p.records.length ? html`<table><tbody>${p.records.map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/exercises/${encodeURIComponent(x.exercise_id)}`)}><td class="name">${x.name}<span class="sub">${x.set}</span></td><td class="n muted">${short(x.date)}</td></tr>`)}</tbody></table>`
           : html`<div class="empty">I record compaiono quando superi un tuo massimo (1RM stimato).</div>`}<//>
-      </aside></div>
-      <${Panel} title="Ultime sessioni" right=${html`<a class="right" href="#/gym/history" style="text-decoration:none">tutto lo storico →</a>`}>
-        ${ss.sessions.length ? html`<${SessionsTable} list=${ss.sessions} />` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//><${Picker} />`; }}<//>`;
+      </aside></div><${Picker} />`; }}<//>`;
 }
 
 // ---------- Programmi ----------
@@ -238,13 +239,16 @@ export function Session({ params }) {
     return html`<${PageHead} title=${s.name} sub="${cap(F.full.format(dateOf(s.local_start)))} alle ${s.local_start.slice(11, 16)} · ${hmS(s.duration_s)}${s.status === "discarded" ? " · scartato" : ""}" />
       <${Kv} wide items=${[["Serie fatte", `${s.sets_done}/${s.sets_total}`], s.sets_skipped && ["Saltate", s.sets_skipped], ["Volume", `${n0(s.volume_kg)} kg`], ["Fatica", s.rpe ? `${n0(s.rpe)}/10` : "–"], s.records?.length && ["Record", s.records.map((x) => x.name).join(", ")]]} />
       ${s.notes && html`<${Panel} title="Note" pad><p style="margin:0">${s.notes}</p><//>`}
-      <div class="grid2">${s.exercises.map((e) => { const rec = s.records?.find((x) => x.exercise_id === e.exercise_id); return html`<${Panel} title=${html`<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" style="text-decoration:none">${e.name}</a>`}
-        right=${html`<span class="right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span>${rec && html`<span class="tag acc">record</span>`}`}>
-        <table><thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="n">FC</th></tr></thead><tbody>${e.sets.map((x, i) => html`<tr class=${x.status === "skipped" ? "muted" : ""}>
-          <td class="mono muted">${x.set_type === "warmup" ? "R" : i + 1}</td><td>${setTarget(x)}</td>
-          <td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}${x.rest_taken_s != null && html`<br /><small class="muted">recupero ${dur(x.rest_taken_s)}</small>`}</td>
-          <td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td></tr>`)}</tbody></table><//>`; })}</div>
-      <div class="actions" style="justify-content:flex-start">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
+      <${Panel} title="Esercizi" right=${html`<span class="right">${s.exercises.length}</span>`}><div class="scroll"><table class="sess">
+        <thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="n">Recupero</th><th class="n">FC</th></tr></thead>
+        ${s.exercises.map((e) => { const rec = s.records?.find((x) => x.exercise_id === e.exercise_id); let n = 0; return html`<tbody>
+          <tr class="grp"><td colspan="5"><a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}<span class="muted mono" style="float:right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></td></tr>
+          ${e.sets.map((x) => html`<tr class=${x.status === "skipped" ? "muted" : ""}>
+            <td class="mono muted">${x.set_type === "warmup" ? "R" : ++n}</td><td>${setTarget(x)}</td>
+            <td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
+            <td class="n muted">${x.rest_taken_s != null ? dur(x.rest_taken_s) : ""}</td>
+            <td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td></tr>`)}</tbody>`; })}</table></div><//>
+      <div class="actions">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
         <button class="btn sm" onClick=${toNew}>Salva come nuovo programma</button>${s.template_id && html`<button class="btn sm" onClick=${toTpl}>Aggiorna il programma</button>`}
         <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>`; }}<//>`;
 }

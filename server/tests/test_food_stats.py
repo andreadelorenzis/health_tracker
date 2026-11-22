@@ -67,3 +67,11 @@ def test_supplement_adherence(client):
     assert len(rows) == 1
     r = rows[0]
     assert r["name"] == "Omega 3 Plus" and r["taken"] == 3 and r["adherence_pct"] == 75 and r["avg_amount"] == 2
+
+
+def test_supplement_with_different_units_is_one_row(client):
+    for d, unit in ((0, "capsula"), (1, "capsula"), (2, "pillola")):
+        client.post("/api/meals", json={"meal_type": "colazione", "eaten_at": at(d), "items": [fake_item(
+            name="L-teanina", kind="supplement", unit=unit, amount=1, amount_g=0)]})
+    rows = client.get("/api/food/stats/supplements?days=28").json()["rows"]
+    assert len(rows) == 1 and rows[0]["taken"] == 3 and rows[0]["unit"] == "capsula"

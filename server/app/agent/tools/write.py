@@ -280,6 +280,28 @@ def delete_meal_item(session: Session, a: ItemIdIn, frozen: dict):
     return WriteResult(meals.delete_meal_item(session, a.item_id), {"kind": "restore_meal", "snapshot": snap})
 
 
+class MoveItemIn(BaseModel):
+    item_id: int = Field(description="Id della voce da spostare (da list_meals)")
+    meal_id: int = Field(description="Id del pasto di destinazione")
+
+
+def _preview_move_item(session: Session, a: MoveItemIn, emit) -> Preview:
+    item = meals.get_meal_item(session, a.item_id)
+    src, dst = meals.get_meal(session, item.meal_id), meals.get_meal(session, a.meal_id)
+    last = len(src["items"]) == 1
+    return Preview(title=f"Sposta «{item.name}» dal {_meal_title(src)} al {_meal_title(dst)}",
+                   details=[_item_line(item)] + (["Era l'unica voce: il pasto di partenza verrà eliminato"] if last else []))
+
+
+@tool("write", preview=_preview_move_item)
+def move_meal_item(session: Session, a: MoveItemIn, frozen: dict):
+    """Sposta una voce da un pasto a un altro (es. registrata a pranzo ma mangiata a cena)."""
+    item = meals.get_meal_item(session, a.item_id)
+    steps = [{"kind": "restore_meal", "snapshot": meals.meal_snapshot(session, item.meal_id)},
+             {"kind": "restore_meal", "snapshot": meals.meal_snapshot(session, a.meal_id)}]
+    return WriteResult(meals.move_meal_item(session, a.item_id, a.meal_id), {"kind": "many", "steps": steps})
+
+
 class MealIdIn(BaseModel):
     meal_id: int
 

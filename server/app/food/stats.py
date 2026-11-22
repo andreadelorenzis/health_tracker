@@ -163,12 +163,20 @@ def supplements(session: Session, days: int = 56) -> dict:
     from ..models import CatalogItem
     ids = {cid for (k, _u) in taken if (cid := catalog_id(k))}
     cat = {c.id: c.name for c in session.exec(select(CatalogItem).where(CatalogItem.id.in_(ids)))} if ids else {}
+    # stesso integratore scritto con unità diverse (capsula, pillola...): una riga sola, con l'unità più usata
+    groups: dict[str, list[tuple]] = defaultdict(list)
+    for key in taken:
+        name = cat.get(catalog_id(key[0]), names[key])
+        groups[" ".join(name.lower().split())].append((key, name))
     rows = []
-    for key, ds in taken.items():
+    for keys in groups.values():
+        ds = set().union(*(taken[k] for k, _ in keys))
+        main, name = max(keys, key=lambda kn: len(taken[kn[0]]))
         first = min(ds)
         span = (end - first).days + 1
-        rows.append({"name": cat.get(catalog_id(key[0]), names[key]), "unit": key[1], "catalog_id": catalog_id(key[0]),
+        rows.append({"name": name, "unit": main[1],
+                     "catalog_id": next((c for k, _ in keys if (c := catalog_id(k[0]))), None),
                      "days": sorted(d.isoformat() for d in ds), "taken": len(ds), "since": first.isoformat(),
-                     "adherence_pct": round(len(ds) / span * 100), "avg_amount": round(amounts[key] / len(ds), 2)})
+                     "adherence_pct": round(len(ds) / span * 100), "avg_amount": round(amounts[main] / len(taken[main]), 2)})
     rows.sort(key=lambda r: (-r["taken"], r["name"]))
     return {"from": start.isoformat(), "to": end.isoformat(), "days": days, "rows": rows}

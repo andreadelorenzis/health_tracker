@@ -90,6 +90,14 @@ const withTotals = (m) => ({ ...m, totals: sumVals(m.items) });
 export async function saveItem(it, body) {
   try { await send("PATCH", `/api/meal-items/${it.id}`, body); } catch (e) { fail("Modifica non salvata", e); invalidate(); }
 }
+// sposta una voce in un altro pasto: subito nella pagina, poi il server (se il pasto di partenza resta vuoto sparisce)
+export async function moveItem(itemId, mealId) {
+  const old = meals.value, it = old.flatMap((m) => m.items).find((i) => i.id === itemId);
+  if (!it) return;
+  meals.value = old.map((m) => (m.id === mealId ? withTotals({ ...m, items: [...m.items, it] }) : m.items.some((i) => i.id === itemId) ? withTotals({ ...m, items: m.items.filter((i) => i.id !== itemId) }) : m)).filter((m) => m.items.length);
+  try { await send("POST", `/api/meal-items/${itemId}/move`, { meal_id: mealId }); }
+  catch (e) { meals.value = old; fail("Non spostato", e); }
+}
 export function removeItem(it) {
   const old = meals.value;
   later(`${it.name} rimosso`, {

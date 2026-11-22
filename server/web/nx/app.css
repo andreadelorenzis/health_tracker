@@ -296,7 +296,7 @@ details.more[open] summary { border-bottom: 1px solid var(--rule-soft); }
 .cells i.on { background: var(--accent); }
 .cells i.pre { background: transparent; border: 1px dashed var(--rule-soft); }
 @media (max-width: 560px) { .cal-row { grid-template-columns: 1fr; } }
-.report { padding: 12px 14px; display: grid; gap: 10px; max-width: 80ch; }
+.report { padding: 12px 14px; display: grid; gap: 10px; }
 .report h4 { margin: 0; font-size: .9rem; }
 .report p { margin: 0; }
 .report ul { margin: 0; padding-left: 18px; }
@@ -574,3 +574,12 @@ svg .svgtip text.tip-h { font-weight: 600; font-family: var(--sans); }
 .switch { box-shadow: inset 0 0 0 1px var(--muted); }
 .switch.on { box-shadow: none; }
 .btn.on, .btn.on:disabled { opacity: 1; background: var(--accent-soft); color: var(--accent); border-color: var(--accent); cursor: default; }
+
+/* dettaglio sessione: una riga per esercizio sopra le sue serie */
+table.sess tr.grp td { background: var(--rule-soft); font-weight: 600; padding-top: 8px; padding-bottom: 8px; }
+table.sess tr.grp a { color: var(--ink); text-decoration: none; }
+table.sess tr.grp a:hover { color: var(--accent); }
+table.sess tr.grp .tag { margin-left: 8px; }
+/* Pasti: trascinare un alimento su un altro pasto */
+.item-ghost { opacity: .35; }
+.sortable-fallback.food, tr.sortable-fallback { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .25); border-radius: 6px; opacity: .95 !important; }

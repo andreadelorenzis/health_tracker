@@ -4,13 +4,13 @@ import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateO
   PageHead, Panel, Seg, Ring, Meter, Spark, Loading, IconBtn, Icon } from "../lib.js";
 import { MACROS, LABEL, MEAL_TYPES, fmtK, itemVal, itemVals, sumVals, qtyLabel, setAmount, cleanItem, draftItem, mealDay, mealTime,
   meals, daily, catalog, goalsData, goals, cfg, supplements, foods, loadFood, patchItemLocal, saveItem, removeItem, removeMeal,
-  logCatalog, goalsOpen, mealEdit, editingItem, Steps, ItemsTable, FoodOverlays } from "./food_common.js";
+  logCatalog, goalsOpen, mealEdit, editingItem, Steps, ItemsTable, FoodOverlays, moveItem } from "./food_common.js";
+import Sortable from "sortablejs";
 
 export const TABS = [["#/food", "Registro"], ["#/food/saved", "I miei pasti"], ["#/food/stats", "Analisi"]];
 const MAX_CHIPS = 8;
-const day = signal(todayKey());
+export const day = signal(todayKey());
 const view = signal(ls.get("foodView", "timeline"));
-const period = signal(Number(ls.get("kcalPeriod", 14)));
 
 // ---------- analisi: gira sul server, qui si legge a intervalli e la si riprende al ricaricamento ----------
 const text = signal("");
@@ -196,27 +196,51 @@ const MealTools = ({ m }) => html`<span class="tools">
   <${IconBtn} icon="edit" tip="Modifica pasto" onClick=${() => (mealEdit.value = m)} />
   <${IconBtn} icon="trash" kind="danger" tip="Elimina pasto" onClick=${() => removeMeal(m)} /></span>`;
 
+// trascinare un alimento su un altro pasto lo sposta lì. Il DOM lo gestisce Preact: SortableJS fa solo il gesto,
+// poi la riga torna dov'era e cambiano i dati.
+function useMealDrag(ref, draggable, ms) {
+  const sig = ms.map((m) => `${m.id}:${m.items.length}`).join(",");
+  useEffect(() => {
+    if (!ref.current || ms.length < 2) return;
+    const list = [...ref.current.querySelectorAll("[data-meal]")].map((el) => Sortable.create(el, {
+      group: "meal-items", sort: false, draggable, animation: 150, forceFallback: true, fallbackOnBody: true, fallbackTolerance: 4, delay: 250, delayOnTouchOnly: true,
+      filter: "input, .x, .tools", preventOnFilter: false, ghostClass: "item-ghost", chosenClass: "item-chosen",
+      onStart(e) { e.item._home = [e.from, e.item.nextSibling]; },
+      onEnd(e) {
+        const [home, next] = e.item._home, to = Number(e.to.dataset.meal);
+        if (e.from === e.to) return;
+        home.insertBefore(e.item, next);
+        moveItem(Number(e.item.dataset.item), to);
+      } }));
+    return () => list.forEach((x) => x.destroy());
+  }, [sig]);
+}
+
 function TableView({ ms, totals, g }) {
-  return html`<div class="scroll"><table class="wide">
+  const ref = useRef();
+  useMealDrag(ref, "tr.item", ms);
+  return html`<div class="scroll" ref=${ref}><table class="wide">
     <thead><tr><th>Alimento</th><th class="n">Quantità</th><th class="n">kcal</th><th class="n">P</th><th class="n">C</th><th class="n">G</th><th class="n">F</th><th></th></tr></thead>
-    <tbody>${ms.map((m) => html`
-      <tr class="group" key=${"g" + m.id}><td><span class="t">${mealTime(m)}</span>${cap(m.meal_type || "pasto")}</td><td></td>${MACROS.map((k) => html`<td class="n">${fmtK(k, m.totals[k])}</td>`)}
+    ${ms.map((m) => html`<tbody data-meal=${m.id} key=${m.id}>
+      <tr class="group"><td><span class="t">${mealTime(m)}</span>${cap(m.meal_type || "pasto")}</td><td></td>${MACROS.map((k) => html`<td class="n">${fmtK(k, m.totals[k])}</td>`)}
         <td class="acts"><${MealTools} m=${m} /></td></tr>
-      ${m.items.map((it) => html`<tr class="item" key=${it.id}>
+      ${m.items.map((it) => html`<tr class="item" key=${it.id} data-item=${it.id}>
         <td class="name"><button class="plainbtn" onClick=${() => (editingItem.value = it.id)}>${it.name}</button>${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.brand ? html` <span class="muted">· ${it.brand}</span>` : ""}${it.estimated_amount ? html`<span class="tag est">stimato</span>` : ""}</td>
         <td class="n"><${QtyInput} it=${it} /></td>${MACROS.map((k) => html`<td class="n">${fmtK(k, itemVal(it, k))}</td>`)}
-        <td><span class="x"><${IconBtn} icon="x" kind="danger" tip="Rimuovi" onClick=${() => removeItem(it)} /></span></td></tr>`)}`)}
-      <tr class="total"><td>Totale</td><td></td>${MACROS.map((k) => html`<td class="n ${totals[k] > g[k] && k !== "fiber" && k !== "protein" ? "over" : ""}">${fmtK(k, totals[k])}</td>`)}<td></td></tr>
+        <td><span class="x"><${IconBtn} icon="x" kind="danger" tip="Rimuovi" onClick=${() => removeItem(it)} /></span></td></tr>`)}</tbody>`)}
+      <tbody><tr class="total"><td>Totale</td><td></td>${MACROS.map((k) => html`<td class="n ${totals[k] > g[k] && k !== "fiber" && k !== "protein" ? "over" : ""}">${fmtK(k, totals[k])}</td>`)}<td></td></tr>
       <tr class="goal"><td>Obiettivo${g.allDef ? " (predefinito)" : ""}</td><td></td>${MACROS.map((k) => html`<td class="n">${n0(g[k])}</td>`)}<td></td></tr>
     </tbody></table></div>
-    <div class="hintline">Clic su una quantità per cambiarla · <span class="key">↑</span> <span class="key">↓</span> a passi, con <span class="key">⇧</span> più grandi · clic sul nome per nome, valori e altre azioni · <span class="key">/</span> barra in alto</div>`;
+    <div class="hintline">Clic su una quantità per cambiarla · <span class="key">↑</span> <span class="key">↓</span> a passi, con <span class="key">⇧</span> più grandi · clic sul nome per nome, valori e altre azioni · trascina una riga su un altro pasto per spostarla · <span class="key">/</span> barra in alto</div>`;
 }
 function TimelineView({ ms }) {
-  return html`<div class="timeline">${ms.map((m) => { const t = m.totals, kc = t.protein * 4 + t.carbs * 4 + t.fat * 9 || 1; return html`
-    <div class="node" key=${m.id}><span class="time">${mealTime(m)}</span><div class="meal">
+  const ref = useRef();
+  useMealDrag(ref, ".food", ms);
+  return html`<div class="timeline" ref=${ref}>${ms.map((m) => { const t = m.totals, kc = t.protein * 4 + t.carbs * 4 + t.fat * 9 || 1; return html`
+    <div class="node" key=${m.id}><span class="time">${mealTime(m)}</span><div class="meal" data-meal=${m.id}>
       <div class="meal-head"><h3>${m.meal_type || "pasto"}</h3><span class="k"><b>${n0(t.calories)}</b> kcal</span><${MealTools} m=${m} /></div>
       ${m.raw_text && html`<div class="quote">«${m.raw_text}»</div>`}
-      ${m.items.map((it) => html`<button class="food" key=${it.id} onClick=${() => (editingItem.value = it.id)}>
+      ${m.items.map((it) => html`<button class="food" key=${it.id} data-item=${it.id} onClick=${() => (editingItem.value = it.id)}>
         <span>${it.name}${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.estimated_amount ? html`<span class="tag est">stimato</span>` : ""}</span><span class="q">${qtyLabel(it)}</span>
         <span class="k">${it.kind === "supplement" ? "" : `${n0(itemVal(it, "calories"))} kcal`}</span></button>`)}
       <div class="mini" aria-hidden="true"><span style="flex-grow:${(t.protein * 4) / kc};background:var(--m-protein)"></span>
@@ -248,14 +272,6 @@ function DayCard() {
     <div class="foot"><span>${g.allDef ? "Obiettivi predefiniti (adulto medio)" : MACROS.some((k) => g.isDef[k]) ? "Obiettivi personali, gli altri predefiniti" : "Obiettivi personali"}</span>
       <button class="btn sm" onClick=${() => (goalsOpen.value = true)}>Modifica obiettivi</button></div></section>`;
 }
-function KcalChart() {
-  const per = period.value, sel = day.value, g = goals.value, days = daily.value || [], today = todayKey();
-  const list = days.slice(-per).map((x) => ({ key: x.date, v: x.calories, label: x.date === today ? "oggi" : short(x.date) }));
-  const logged = list.filter((x) => x.v > 0), avg = logged.length ? logged.reduce((s, x) => s + x.v, 0) / logged.length : null;
-  return html`<${Panel} title="Calorie" right=${html`<span class="right">${avg != null ? `media ${n0(avg)}` : ""}</span><div style="width:100%"><${Seg} tiny value=${per} onChange=${(v) => { period.value = v; ls.set("kcalPeriod", String(v)); }} label="Periodo" options=${[[7, "7 gg"], [14, "14 gg"], [30, "30 gg"], [90, "90 gg"]]} /></div>`}>
-    <div class="chart-pad"><${Spark} data=${list} goal=${g.calories} selected=${sel} onPick=${(d) => (day.value = d)} unit=" kcal" />
-      <div class="muted" style="font-size:.75rem;margin-top:4px">Tratteggio: obiettivo. Media sui giorni registrati. Clic su un giorno per aprirlo.</div></div><//>`;
-}
 function Quick() {
   const supps = supplements.value, fds = foods.value, d = day.value;
   const taken = new Map();
@@ -273,5 +289,5 @@ export function Registro() {
   useEffect(() => { loadFood().catch((e) => fail("Pasti non caricati", e)); }, []);
   if (!meals.value) return html`<${PageHead} title="Pasti" tabs=${TABS} current="#/food" /><${Loading} />`;
   return html`<${PageHead} title="Pasti" tabs=${TABS} current="#/food" /><${Cmd} />
-    <div class="cols"><div class="stack"><${DayPanel} /></div><aside class="side first"><${DayCard} /><${KcalChart} /><${Quick} /></aside></div><${FoodOverlays} />`;
+    <div class="cols"><div class="stack"><${DayPanel} /></div><aside class="side first"><${DayCard} /><${Quick} /></aside></div><${FoodOverlays} />`;
 }

@@ -275,6 +275,24 @@ def delete_meal_item(session: Session, item_id: int) -> dict:
     return get_meal(session, meal_id)
 
 
+def move_meal_item(session: Session, item_id: int, meal_id: int) -> dict:
+    """Sposta una voce in un altro pasto; se il pasto di partenza resta vuoto lo elimina."""
+    item = get_meal_item(session, item_id)
+    if not session.get(Meal, meal_id):
+        raise NotFound(f"Pasto {meal_id} non trovato")
+    src = item.meal_id
+    if src == meal_id:
+        return {"moved": item_id, "meal": get_meal(session, meal_id), "deleted_meal": None}
+    item.meal_id = meal_id
+    session.add(item)
+    session.commit()
+    gone = None
+    if not _items(session, src):
+        delete_meal(session, src)
+        gone = src
+    return {"moved": item_id, "meal": get_meal(session, meal_id), "deleted_meal": gone}
+
+
 def meal_snapshot(session: Session, meal_id: int) -> dict:
     """Copia completa (pasto + voci) per poter annullare una modifica."""
     meal = session.get(Meal, meal_id)

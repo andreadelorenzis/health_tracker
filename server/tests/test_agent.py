@@ -488,3 +488,28 @@ def test_agent_adds_and_deletes_manual_sleep_with_undo(client, agent):
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     restored = client.get("/api/sleep").json()["sleep"]
     assert len(restored) == 1 and restored[0]["local_start"].startswith("2026-01-11T23:00")
+
+
+def test_move_meal_item_api_and_agent_undo(client, agent):
+    day = "2026-01-10"
+    lunch = client.post("/api/meals", json={"meal_type": "pranzo", "eaten_at": f"{day}T13:00",
+                                            "items": [fake_item(name="Pasta"), fake_item(name="Mela")]}).json()
+    dinner = client.post("/api/meals", json={"meal_type": "cena", "eaten_at": f"{day}T20:00",
+                                             "items": [fake_item(name="Pane")]}).json()
+    mela = next(i for i in lunch["items"] if i["name"] == "Mela")
+    out = client.post(f"/api/meal-items/{mela['id']}/move", json={"meal_id": dinner["id"]}).json()
+    assert out["deleted_meal"] is None and {i["name"] for i in out["meal"]["items"]} == {"Pane", "Mela"}
+    assert client.post(f"/api/meal-items/{mela['id']}/move", json={"meal_id": 9999}).status_code == 404
+
+    pasta = next(i for i in lunch["items"] if i["name"] == "Pasta")
+    p = agent(call("move_meal_item", item_id=pasta["id"], meal_id=dinner["id"]))
+    ev = chat(client, "la pasta l'ho mangiata a cena")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    assert "Sposta «Pasta»" in pending["title"] and "eliminato" in " ".join(pending["details"])
+    p.turns.append(Turn(text="Spostata."))
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    meals_now = client.get(f"/api/meals?start={day}&end={day}").json()["meals"]
+    assert len(meals_now) == 1 and len(meals_now[0]["items"]) == 3              # il pranzo vuoto è sparito
+    client.post(f"/api/agent/actions/{pending['id']}/undo")
+    meals_now = {m["meal_type"]: {i["name"] for i in m["items"]} for m in client.get(f"/api/meals?start={day}&end={day}").json()["meals"]}
+    assert meals_now == {"pranzo": {"Pasta"}, "cena": {"Pane", "Mela"}}

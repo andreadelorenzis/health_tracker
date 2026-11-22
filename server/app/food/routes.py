@@ -210,6 +210,15 @@ def update_meal_item(item_id: int, payload: ItemPatch, session: Session = Depend
                                     name=payload.name)
 
 
+class MoveIn(BaseModel):
+    meal_id: int
+
+
+@router.post("/api/meal-items/{item_id}/move", dependencies=[Depends(require_dashboard)])
+def move_meal_item(item_id: int, payload: MoveIn, session: Session = Depends(get_session)):
+    return service.move_meal_item(session, item_id, payload.meal_id)
+
+
 @router.delete("/api/meal-items/{item_id}", dependencies=[Depends(require_dashboard)])
 def delete_meal_item(item_id: int, session: Session = Depends(get_session)):
     return service.delete_meal_item(session, item_id)

@@ -1,7 +1,7 @@
 // Pasti → Analisi: punteggio, medie contro obiettivo, andamento, tipo di pasto, più frequenti, integratori, report IA.
-import { html, signal, useState, ls, n0, n1, short, addDays, todayKey, useApi, PageHead, Panel, Seg, Spark, Bars, HBars, Wait, Loading } from "../lib.js";
-import { MACROS, LABEL, UNIT, MEAL_TYPES, fmtK, qty } from "./food_common.js";
-import { TABS } from "./food.js";
+import { html, signal, useState, useEffect, ls, n0, n1, short, addDays, todayKey, useApi, go, fail, PageHead, Panel, Seg, Spark, Bars, HBars, Wait, Loading } from "../lib.js";
+import { MACROS, LABEL, UNIT, MEAL_TYPES, fmtK, qty, daily, goals, loadFood } from "./food_common.js";
+import { TABS, day } from "./food.js";
 import { Report } from "../report.js";
 
 const period = signal(ls.get("foodStatsPeriod", "week"));
@@ -79,11 +79,25 @@ function SuppCalendar() {
     <p class="note">Ogni quadratino è un giorno, oggi è a destra. La costanza conta i giorni dal primo in cui compare nel periodo.</p></div><//>`;
 }
 
+// calorie giorno per giorno; clic su un giorno = lo apre nel Registro
+const kcalPeriod = signal(Number(ls.get("kcalPeriod", 30)));
+function KcalChart() {
+  useEffect(() => { if (!daily.value) loadFood().catch((e) => fail("Pasti non caricati", e)); }, []);
+  const per = kcalPeriod.value, g = goals.value, days = daily.value, today = todayKey();
+  if (!days) return html`<${Panel} title="Calorie per giorno"><${Loading} /><//>`;
+  const list = days.slice(-per).map((x) => ({ key: x.date, v: x.calories, label: x.date === today ? "oggi" : short(x.date) }));
+  const logged = list.filter((x) => x.v > 0), avg = logged.length ? logged.reduce((s, x) => s + x.v, 0) / logged.length : null;
+  return html`<${Panel} title="Calorie per giorno" right=${html`<span class="right">${avg != null ? `media ${n0(avg)} kcal` : ""}</span><${Seg} tiny value=${per} onChange=${(v) => { kcalPeriod.value = v; ls.set("kcalPeriod", String(v)); }} label="Periodo" options=${[[14, "14 gg"], [30, "30 gg"], [90, "90 gg"]]} />`}>
+    <div class="chart-pad"><${Spark} data=${list} goal=${g.calories} height=${150} onPick=${(d) => { day.value = d; go("#/food"); }} unit=" kcal" />
+      <div class="muted" style="font-size:.75rem;margin-top:4px">Tratteggio: obiettivo. Media sui giorni registrati. Clic su un giorno per aprirlo nel Registro.</div></div><//>`;
+}
+
 export function Stats() {
   const per = period.value;
   const r = useApi([`/api/food/stats/trends?period=${per}&n=12`, `/api/food/stats/summary?period=${per}`], { keep: true });
   return html`<${PageHead} title="Pasti" tabs=${TABS} current="#/food/stats" sub="Come cambia la tua alimentazione nel tempo." />
     <${ScorePanel} />
+    <${KcalChart} />
     <div><${Seg} value=${per} onChange=${(v) => { period.value = v; ls.set("foodStatsPeriod", v); }} label="Periodo" options=${[["week", "Settimane"], ["month", "Mesi"]]} /></div>
     <${Wait} r=${r}>${([t, s]) => html`<div class="grid2"><${SummaryPanel} s=${s} /><${TrendPanel} t=${t} /></div>
       <div class="grid2"><${TypesPanel} t=${t} /><${TopPanel} /></div>`}<//>
