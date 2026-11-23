@@ -14,6 +14,7 @@ from sqlmodel import Session
 from .. import config
 from ..db import get_engine
 from .catalog import search_catalog
+from .lookup import remember
 from .search import search_foods
 from .groups import DESCRIPTION as FOOD_GROUP_DESCRIPTION
 from .groups import normalize as normalize_group
@@ -168,6 +169,7 @@ def _analyze_meal(text: str, emit: Emit) -> list[dict]:
             top_label = f"{top['name']}{' · ' + top['brand'] if top.get('brand') else ''}" if top else "nessuno"
             emit("📊", f"{len(rows)} risultati dal DB in {time.monotonic() - t0:.1f}s · migliore: {top_label}")
             cache[key] = results
+            remember(rows)
             seen.update({r["id"]: r for r in results})
             return results
         except Exception as e:
@@ -212,6 +214,9 @@ def _analyze_meal(text: str, emit: Emit) -> list[dict]:
     fixed = sum(_ground(f, seen) for f in foods)
     if fixed:
         emit("🔗", f"Corretti id o valori di {fixed} voci con i dati originali del DB", "warn")
+    guessed = [f["name"] for f in foods if f.get("source") == "ai"]
+    if guessed:
+        emit("✳️", f"Non trovati nel DB, valori stimati dal modello: {', '.join(guessed)}", "warn")
     _fill_fiber(foods)
     for f in foods:
         normalize_unit(f)
@@ -295,6 +300,7 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
     """Riallinea id, fonte e valori per 100 g alla riga davvero restituita dalla ricerca.
 
     Il modello a volte ricopia male i barcode o i numeri: ci fidiamo solo di quantità e scelta.
+    Una voce che non corrisponde a nessun risultato diventa una stima dell'IA (`source: "ai"`), segnalata nelle pagine.
     Restituisce True se ha dovuto correggere qualcosa.
     """
     row = seen.get(food.get("ref_id"))
@@ -303,7 +309,8 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
         candidates = [r for r in seen.values() if r["name"].casefold() == name]
         row = next((r for r in candidates if (r.get("brand") or "").casefold() == brand), None) or \
             (candidates[0] if candidates else None)
-    if row is None:
+    if row is None:                       # non viene dalla ricerca: valori scritti dal modello, cioè una stima
+        food.update(source="ai", ref_id=None)
         return False
     changed = food.get("ref_id") != row["id"]
     food.update(ref_id=row["id"], source=row["source"], name=row["name"], brand=row.get("brand") or "")

@@ -185,8 +185,8 @@ class FoodIn(BaseModel):
 @tool("read")
 def search_food(session: Session, args: FoodIn):
     """Cerca i valori nutrizionali per 100 g di un alimento: prima nel catalogo personale, poi nel database
-    alimenti (OpenFoodFacts + USDA). Per registrare o salvare pasti con i risultati scelti, senza analisi, passa ai
-    tool dei pasti `items` con l'id (ref_id) e il nome di ogni risultato e le quantità."""
+    alimenti (OpenFoodFacts + USDA). Per registrare o salvare pasti con i risultati scelti passa ai tool dei pasti
+    `items` con l'id (ref_id) e il nome di ogni risultato e le quantità."""
     from ...food.catalog import search_catalog
     from ...food.lookup import remember
     results = search_catalog(session, args.name)
@@ -200,3 +200,32 @@ def search_food(session: Session, args: FoodIn):
     elif not results:
         raise ToolError("Database alimenti non configurato: c'è solo il catalogo personale")
     return {"results": results}
+
+
+class AnalyzeIn(BaseModel):
+    text: str = Field(min_length=3, max_length=1000,
+                      description="UN pasto in linguaggio naturale con le quantità, es. '80 g di pasta e una mela'")
+
+
+@tool("read")
+def analyze_meal_text(session: Session, args: AnalyzeIn):
+    """Analizza la descrizione di un pasto con il motore dei pasti (Gemini cerca ogni alimento nel catalogo e nel
+    database, sceglie il risultato e stima i grammi). Non scrive niente: restituisce `items` da passare così come
+    sono a log_meal, add_to_meal, log_day_meals o save_meal_template. Per più pasti, una chiamata per pasto.
+    Le voci con ai_estimate=true non sono state trovate nel database: i loro valori sono stime del modello.
+    Se il motore non è disponibile, cerca gli alimenti con search_food e componi tu gli items."""
+    if not food.enabled():
+        raise ToolError("Motore dei pasti non configurato: cerca gli alimenti con search_food")
+    from ...food import lookup
+    from ...food.llm import ModelUnavailable, analyze_meal
+    try:
+        found = analyze_meal(args.text, lambda *a, **k: None)
+    except ModelUnavailable as e:
+        raise ToolError(f"{e} Nel frattempo puoi cercare gli alimenti con search_food e comporre tu gli items.") from e
+    except Exception as e:
+        raise ToolError(f"Analisi del pasto non riuscita: {e}") from e
+    if not found:
+        raise ToolError("Nessun alimento riconosciuto nel testo")
+    lookup.remember_foods(found)
+    items = lookup.as_refs(found)
+    return {"items": items, "kcal": sum(i["kcal"] for i in items)}

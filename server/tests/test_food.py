@@ -219,7 +219,10 @@ def test_ground_fixes_miscopied_barcode_and_values():
     assert f["ref_id"] == "8006862009290"
     assert f["base_calories_100g"] == 161.0 and f["final_calories"] == 322.0
     assert f["base_fiber_100g"] == 0.0
-    assert llm._ground(fake_item(ref_id="nessuno", name="Sconosciuto"), seen) is False
+    unknown = fake_item(ref_id="nessuno", name="Sconosciuto")
+    assert llm._ground(unknown, seen) is False
+    assert unknown["source"] == "ai" and unknown["ref_id"] is None        # non dal DB: stima del modello, segnalata
+    assert unknown["base_calories_100g"] == 89                           # i valori del modello restano
 
 
 def test_log_meal_compat_shape(client, food_on, monkeypatch):

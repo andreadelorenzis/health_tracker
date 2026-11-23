@@ -246,19 +246,25 @@ def test_preview_error_goes_to_model_without_pending(client, agent):
     assert "non trovato" in p.calls[1]["messages"][-1].result["error"]
 
 
-def test_log_meal_freezes_analyzed_items(client, agent, monkeypatch):
+BANANA = {"ref_id": "123", "name": "Banana", "amount": 1, "unit": "pz", "amount_g": 118, "estimated_amount": True}
+
+
+def test_analyze_then_log_meal(client, agent, monkeypatch):
+    """analyze_meal_text non scrive niente; log_meal riceve le sue voci e i valori li prende il server."""
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
     monkeypatch.setattr(config, "TIDB_HOST", "fake")
     calls = []
 
     def fake_analyze(text, emit):
         calls.append(text)
-        emit("🔎", "Cerco «banana»")
         return [fake_item()]
     monkeypatch.setattr(llm, "analyze_meal", fake_analyze)
 
-    agent(call("log_meal", text="una banana", meal_type="spuntino", eaten_at="2026-11-10T16:00"))
+    p = agent(call("analyze_meal_text", text="una banana"),
+              call("log_meal", items=[{**BANANA, "brand": "x", "kcal": 1}], meal_type="spuntino", eaten_at="2026-11-10T16:00"))
     ev = chat(client, "ho mangiato una banana alle 16")
+    analysis = p.calls[1]["messages"][-1].result
+    assert analysis["items"][0]["ref_id"] == "123" and analysis["kcal"] == 105 and not analysis["items"][0]["ai_estimate"]
     pending = next(e for e in ev if e["type"] == "pending")["action"]
     assert any("Banana" in d for d in pending["details"]) and "105 kcal" in pending["title"]
     assert client.get("/api/meals").json()["meals"] == []
@@ -266,7 +272,7 @@ def test_log_meal_freezes_analyzed_items(client, agent, monkeypatch):
     confirm(client, ev[0]["conversation_id"], pending["id"])
     assert calls == ["una banana"]                                           # niente seconda analisi
     meal = client.get("/api/meals").json()["meals"][0]
-    assert meal["meal_type"] == "spuntino" and meal["source"] == "assistant"
+    assert meal["meal_type"] == "spuntino" and meal["source"] == "assistant" and meal["raw_text"] == "Banana 1 pz"
     assert meal["local_time"].startswith("2026-11-10T16:00")
     assert meal["totals"]["calories"] == pytest.approx(105, abs=0.1)
 
@@ -275,7 +281,7 @@ def test_log_meal_freezes_analyzed_items(client, agent, monkeypatch):
 
 
 def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypatch):
-    """items: le voci scelte con search_food; i valori vengono dalla riga originale, non da quelli del modello."""
+    """items scelti con search_food; i valori vengono dalla riga originale, non da quelli del modello."""
     from app.food import lookup, search
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
     monkeypatch.setattr(config, "TIDB_HOST", "fake")
@@ -305,28 +311,44 @@ def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypa
     assert not any(e["type"] == "pending" for e in ev)
 
 
-def test_log_day_meals_one_preview_for_the_whole_day(client, agent, monkeypatch):
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
-    seen = []
+def test_ai_estimates_are_marked(client, agent, monkeypatch):
+    """Una voce non trovata nel DB: dall'analisi riceve un id «ai:», oppure l'assistente la dichiara con i valori."""
+    from app.food import lookup
+    foods = [fake_item(ref_id=None, name="Torta della nonna", base_calories_100g=380)]
+    lookup.remember_foods(foods)
+    ref = foods[0]["ref_id"]
+    assert ref.startswith("ai:") and foods[0]["source"] == "ai"
+    agent(call("log_meal", items=[{"ref_id": ref, "name": "Torta della nonna", "amount": 100, "amount_g": 100},
+                                  {"name": "Piadina della zia", "amount": 1, "unit": "pz", "amount_g": 120,
+                                   "estimated_amount": True, "calories_100g": 300, "protein_100g": 8,
+                                   "carbs_100g": 50, "fat_100g": 8, "fiber_100g": 2}]))
+    ev = chat(client, "torta e piadina")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    items = client.get("/api/meals").json()["meals"][0]["items"]
+    assert [(i["source"], i["ref_id"]) for i in items] == [("ai", None), ("ai", None)]
+    assert items[0]["calories"] == pytest.approx(380) and items[1]["calories"] == pytest.approx(360)
 
-    def fake_analyze(text, emit):
-        seen.append(text)
-        return [fake_item(name=text.capitalize())]
-    monkeypatch.setattr(llm, "analyze_meal", fake_analyze)
+    # senza ref_id servono i valori
+    agent(call("log_meal", items=[{"name": "Boh", "amount": 1, "amount_g": 50}]), Turn(text="ok"))
+    ev = chat(client, "registra")
+    assert not any(e["type"] == "pending" for e in ev)
 
+
+def test_log_day_meals_one_preview_for_the_whole_day(client, agent):
+    from app.food import lookup
+    lookup.remember_foods([fake_item()])
     agent(call("log_day_meals", day="2026-11-10", meals=[
-        {"meal_type": "colazione", "text": "una banana"},
-        {"meal_type": "pranzo", "text": "una mela", "time": "13:30"},
-        {"meal_type": "cena", "text": "una pera"}]))
-    ev = chat(client, "oggi: banana a colazione, mela a pranzo alle 13:30, pera a cena")
+        {"meal_type": "colazione", "items": [BANANA]},
+        {"meal_type": "pranzo", "items": [BANANA], "time": "13:30"},
+        {"meal_type": "cena", "items": [BANANA]}]))
+    ev = chat(client, "oggi: banana a colazione, a pranzo alle 13:30 e a cena")
     pending = [e["action"] for e in ev if e["type"] == "pending"]
     assert len(pending) == 1 and "3 pasti del 10/11/2026" in pending[0]["title"]
     assert any(d.startswith("Pranzo · 13:30") for d in pending[0]["details"])
     assert client.get("/api/meals").json()["meals"] == []
 
     confirm(client, ev[0]["conversation_id"], pending[0]["id"])
-    assert sorted(seen) == ["una banana", "una mela", "una pera"]           # analizzati una volta sola
     got = {m["meal_type"]: m["local_time"][:16] for m in client.get("/api/meals").json()["meals"]}
     assert got == {"colazione": "2026-11-10T08:00", "pranzo": "2026-11-10T13:30", "cena": "2026-11-10T21:00"}
 
@@ -334,21 +356,21 @@ def test_log_day_meals_one_preview_for_the_whole_day(client, agent, monkeypatch)
     assert client.get("/api/meals").json()["meals"] == []
 
 
-def test_log_day_meals_adds_to_existing_meal_and_undo_restores_it(client, agent, monkeypatch):
-    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
-    monkeypatch.setattr(llm, "analyze_meal", lambda text, emit: [fake_item(name=text.capitalize())])
+def test_log_day_meals_adds_to_existing_meal_and_undo_restores_it(client, agent):
+    from app.food import lookup
+    lookup.remember_foods([fake_item(ref_id="m1", name="Mela"), fake_item(ref_id="p1", name="Pera")])
     cena = client.post("/api/meals", json={"eaten_at": "2026-11-10T21:00", "meal_type": "cena", "raw_text": "pasta",
                                            "items": [fake_item(name="Pasta")]}).json()
 
     agent(call("log_day_meals", day="2026-11-10", meals=[
-        {"meal_type": "pranzo", "text": "una mela"}, {"meal_type": "cena", "text": "una pera"}]))
+        {"meal_type": "pranzo", "items": [{**BANANA, "ref_id": "m1", "name": "Mela"}]},
+        {"meal_type": "cena", "items": [{**BANANA, "ref_id": "p1", "name": "Pera"}]}]))
     ev = chat(client, "a pranzo una mela e a cena anche una pera")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
     confirm(client, ev[0]["conversation_id"], pending["id"])
     meals = {m["meal_type"]: m for m in client.get("/api/meals").json()["meals"]}
     assert len(meals) == 2 and meals["cena"]["id"] == cena["id"]
-    assert [i["name"] for i in meals["cena"]["items"]] == ["Pasta", "Una pera"]
+    assert [i["name"] for i in meals["cena"]["items"]] == ["Pasta", "Pera"]
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     left = client.get("/api/meals").json()["meals"]

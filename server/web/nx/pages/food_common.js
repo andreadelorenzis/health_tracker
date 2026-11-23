@@ -50,6 +50,8 @@ export function rowToItem(r) {
     amount, unit, amount_g: amount * gpu, estimated_amount: false, g_per_unit: gpu, food_group: r.food_group || "",
     ...Object.fromEntries(MACROS.map((m) => [`base_${m}_100g`, Number(r[`${m}_100g`]) || 0])) };
 }
+// voce non trovata nel database: calorie e macro stimati dall'IA
+export const aiTag = (it) => (it.source === "ai" ? html`<span class="tag est" title="Alimento non trovato nel database: calorie e macro stimati dall'IA">valori stimati</span>` : "");
 export const setAmount = (it, amount) => { const a = Math.max(0, amount); const g = gramsFor(it, a); return { ...it, amount: a, amount_g: g, estimated_amount: it.unit === "g" ? false : it.estimated_amount }; };
 export const cleanItem = ({ g_per_unit, id, calories, protein, carbs, fat, fiber, ...it }) => it;
 
@@ -219,7 +221,7 @@ export function ItemsTable({ items, onChange, macros = MACROS }) {
   return html`<div class="scroll"><table class="wide">
     <thead><tr><th>Alimento</th><th class="n">Quantità</th>${macros.map((k) => html`<th class="n">${k === "calories" ? "kcal" : LABEL[k][0]}</th>`)}<th></th></tr></thead>
     <tbody>${items.map((it, i) => html`<tr key=${i}>
-      <td class="name">${it.name}${it.brand ? html` <span class="muted">· ${it.brand}</span>` : ""}${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.source === "catalog" ? html`<span class="tag acc">i miei</span>` : ""}${it.estimated_amount ? html`<span class="tag est" title="${n0(it.amount_g)} g stimati">stimato</span>` : ""}</td>
+      <td class="name">${it.name}${it.brand ? html` <span class="muted">· ${it.brand}</span>` : ""}${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.source === "catalog" ? html`<span class="tag acc">i miei</span>` : ""}${aiTag(it)}${it.estimated_amount ? html`<span class="tag est" title="${n0(it.amount_g)} g stimati">stimato</span>` : ""}</td>
       <td class="n"><input class="field numin" type="number" min="0" step="any" value=${it.amount} onChange=${(e) => onChange(items.map((x, j) => (j === i ? setAmount(x, Number(e.target.value) || 0) : x)))} aria-label="Quantità di ${it.name}" />
         <span class="muted mono"> ${it.unit}</span>${it.unit !== "g" && it.kind !== "supplement" && it.amount_g ? html` <small class="muted">≈${n0(it.amount_g)} g</small>` : ""}</td>
       ${macros.map((k) => html`<td class="n">${fmtK(k, itemVal(it, k))}</td>`)}
