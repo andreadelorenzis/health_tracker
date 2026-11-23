@@ -67,7 +67,7 @@ function NightPanel({ id, metrics }) {
     if (!(await ask({ title: "Eliminare questo sonno inserito a mano?", ok: "Elimina", danger: true }))) return;
     try { await send("DELETE", `/api/sleep/${d.id}`); selected.value = null; } catch (e) { fail("Non eliminato", e); }
   };
-  return html`<${Panel} title=${nightTitle(d)} right=${html`${d.source === "manual" && html`<span class="tag">a mano</span><button type="button" class="linkbtn" style="color:var(--muted);font-weight:500;padding:0" onClick=${del}>elimina</button>`}<span class="right mono">${clock(d.local_start)} → ${clock(d.local_end)}</span>`}>
+  return html`<${Panel} title=${nightTitle(d)} right=${html`${d.source === "manual" && html`<span class="tag est" title="Inserito a mano: orari e durata, senza fasi">stimato</span><button type="button" class="linkbtn" style="color:var(--muted);font-weight:500;padding:0" onClick=${del}>elimina</button>`}<span class="right mono">${clock(d.local_start)} → ${clock(d.local_end)}</span>`}>
     <div class="pad" style="display:grid;gap:12px">
       <${Hypnogram} d=${d} />
       ${d.stages?.length > 0 && html`<div class="stage-legend">${STAGES.map((st) => html`<span><i style="background:${st.color}"></i>${st.label} <b class="mono">${hmin(d[`${st.k}_min`])}</b> <span class="muted mono">${n0(((d[`${st.k}_min`] || 0) / tot) * 100)}%</span></span>`)}</div>`}
@@ -156,7 +156,7 @@ function ListPanel({ list }) {
     <div class="scroll"><table class="wide">
       <thead><tr><th>Risveglio</th><th>Orari</th><th class="n">Dormito</th><th class="n">Profondo</th><th class="n">REM</th><th class="n">Efficienza</th><th class="n">Punteggio</th></tr></thead>
       <tbody>${part.map((s) => html`<tr class="hov link ${s.id === selected.value ? "sel" : ""}" key=${s.id} onClick=${() => { selected.value = s.id; scrollTo({ top: 0, behavior: "smooth" }); }}>
-        <td>${cap(F.wd.format(dateOf(s.night)))}${s.is_nap && html`<span class="tag acc">pisolino</span>`}${s.source === "manual" && html`<span class="tag">a mano</span>`}</td><td class="mono">${clock(s.local_start)} → ${clock(s.local_end)}</td>
+        <td>${cap(F.wd.format(dateOf(s.night)))}${s.is_nap && html`<span class="tag acc">pisolino</span>`}${s.source === "manual" && html`<span class="tag est" title="Inserito a mano: orari e durata, senza fasi">stimato</span>`}</td><td class="mono">${clock(s.local_start)} → ${clock(s.local_end)}</td>
         <td class="n">${hmin(s.duration_min)}</td><td class="n">${s.deep_min ? hmin(s.deep_min) : "–"}</td><td class="n">${s.rem_min ? hmin(s.rem_min) : "–"}</td>
         <td class="n">${s.efficiency ? `${n0(s.efficiency)}%` : "–"}</td><td class="n" style="color:${scoreColor(s.score)}">${s.score ? n0(s.score) : "–"}</td></tr>`)}</tbody></table></div>${pager}
     <div class="hintline">Una notte senza orologio? Puoi <${ManualLink} />.</div><//>`;
