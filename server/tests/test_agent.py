@@ -274,6 +274,37 @@ def test_log_meal_freezes_analyzed_items(client, agent, monkeypatch):
     assert client.get("/api/meals").json()["meals"] == []
 
 
+def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypatch):
+    """items: le voci scelte con search_food; i valori vengono dalla riga originale, non da quelli del modello."""
+    from app.food import lookup, search
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
+    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr(llm, "analyze_meal", lambda *a: pytest.fail("non deve analizzare"))
+    row = {"id": "8001234", "source": "db", "kind": "food", "name": "Yogurt greco proteico", "brand": "Marca",
+           "calories_100g": 60.0, "protein_100g": 10.0, "carbs_100g": 4.0, "fat_100g": 0.2, "fiber_100g": 0.0}
+    searched = []
+    monkeypatch.setattr(search, "search_foods", lambda q, top_k=5: (searched.append(q), ([row], []))[1])
+    lookup._rows.clear()
+    oil = client.get("/api/food/catalog").json()["items"][0]
+
+    items = [{"ref_id": "8001234", "name": "Yogurt greco proteico", "amount": 150, "amount_g": 150},
+             {"ref_id": f"catalog:{oil['id']}", "name": oil["name"], "amount": 10, "amount_g": 10}]
+    agent(call("save_meal_template", name="Post-allenamento", meal_type="colazione", items=items))
+    ev = chat(client, "salva la colazione")
+    pending = next(e for e in ev if e["type"] == "pending")["action"]
+    assert searched == ["Yogurt greco proteico"]                 # server ripartito: ricerca ripetuta per nome
+    confirm(client, ev[0]["conversation_id"], pending["id"])
+    saved_ = client.get("/api/food/saved").json()["meals"][0]
+    yog = next(i for i in saved_["items"] if i["ref_id"] == "8001234")
+    assert yog["brand"] == "Marca" and yog["base_protein_100g"] == 10.0 and yog["amount_g"] == 150
+    assert any(i["source"] == "catalog" for i in saved_["items"])
+
+    # id inventato: errore al modello, nessuna proposta
+    agent(call("log_meal", items=[{"ref_id": "999", "name": "Boh", "amount": 1, "amount_g": 50}]), Turn(text="ok"))
+    ev = chat(client, "registra")
+    assert not any(e["type"] == "pending" for e in ev)
+
+
 def test_log_day_meals_one_preview_for_the_whole_day(client, agent, monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
     monkeypatch.setattr(config, "TIDB_HOST", "fake")

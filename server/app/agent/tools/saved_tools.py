@@ -8,7 +8,7 @@ from ...food import saved
 from ...food import service as meals
 from ...food.service import MealItemIn
 from .registry import Preview, ToolError, WriteResult, tool
-from .write import UNDO, MealType, _analyze, _item_line
+from .write import ITEMS_DESC, UNDO, Items, MealType, _item_line, _items
 
 
 def _saved_lines(items) -> list[str]:
@@ -38,12 +38,13 @@ class SaveMealTemplateIn(BaseModel):
     meal_id: int | None = Field(None, description="Copia le voci di questo pasto dello storico (da list_meals)")
     text: str | None = Field(None, min_length=3, max_length=1000,
                              description="In alternativa a meal_id: le voci in linguaggio naturale, con le quantità")
+    items: Items = Field(None, min_length=1, max_length=30, description=ITEMS_DESC)
     meal_type: MealType | None = Field(None, description="Tipo proposto quando lo si registra")
 
     @model_validator(mode="after")
     def _source(self):
-        if (self.meal_id is None) == (self.text is None):
-            raise ValueError("indica meal_id oppure text (uno solo)")
+        if sum(x is not None for x in (self.meal_id, self.text, self.items)) != 1:
+            raise ValueError("indica meal_id, text oppure items (uno solo)")
         return self
 
 
@@ -52,14 +53,14 @@ def _preview_save_template(session: Session, a: SaveMealTemplateIn, emit) -> Pre
         m = meals.get_meal(session, a.meal_id)
         items = [MealItemIn.model_validate(i).model_dump() for i in m["items"]]
     else:
-        items = _analyze(a.text, emit)
+        items = _items(session, a.text, a.items, emit)
     return Preview(title=f"Salva «{a.name}» tra i miei pasti", details=_saved_lines(items), args={"items": items})
 
 
 @tool("write", preview=_preview_save_template)
 def save_meal_template(session: Session, a: SaveMealTemplateIn, frozen: dict):
     """Salva un pasto tra «I miei pasti», per registrarlo di nuovo in futuro senza analisi: da un pasto dello
-    storico (meal_id) o da una descrizione con le quantità (text)."""
+    storico (meal_id), da una descrizione con le quantità (text) o dalle voci scelte con search_food (items)."""
     sm = saved.create_saved(session, saved.SavedMealIn(name=a.name, meal_type=a.meal_type,
                                                        items=[MealItemIn(**i) for i in frozen["items"]]))
     return WriteResult(sm, {"kind": "delete_saved", "id": sm["id"]})
@@ -71,11 +72,15 @@ class UpdateSavedIn(BaseModel):
     meal_type: MealType | None = None
     text: str | None = Field(None, min_length=3, max_length=1000,
                              description="Se indicato, sostituisce TUTTE le voci con queste (linguaggio naturale)")
+    items: Items = Field(None, min_length=1, max_length=30,
+                         description="Come text, sostituisce TUTTE le voci, ma senza analisi: " + ITEMS_DESC)
 
     @model_validator(mode="after")
     def _something(self):
-        if self.name is None and self.meal_type is None and self.text is None:
-            raise ValueError("indica almeno name, meal_type o text")
+        if self.text is not None and self.items is not None:
+            raise ValueError("indica text oppure items, non entrambi")
+        if self.name is None and self.meal_type is None and self.text is None and self.items is None:
+            raise ValueError("indica almeno name, meal_type, text o items")
         return self
 
 
@@ -86,8 +91,8 @@ def _preview_update_saved(session: Session, a: UpdateSavedIn, emit) -> Preview:
         lines.append(f"Nome: {cur['name']} → {a.name}")
     if a.meal_type:
         lines.append(f"Tipo: {cur['meal_type'] or '—'} → {a.meal_type}")
-    if a.text:
-        items = _analyze(a.text, emit)
+    if a.text or a.items:
+        items = _items(session, a.text, a.items, emit)
         frozen["items"] = items
         lines.append({"label": "Voci prima", "items": _saved_lines(cur["items"])})
         lines.append({"label": "Voci dopo", "items": _saved_lines(items)})
@@ -96,7 +101,7 @@ def _preview_update_saved(session: Session, a: UpdateSavedIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_saved)
 def update_saved_meal(session: Session, a: UpdateSavedIn, frozen: dict):
-    """Modifica un pasto salvato: nome, tipo proposto e/o tutte le voci (da una nuova descrizione)."""
+    """Modifica un pasto salvato: nome, tipo proposto e/o tutte le voci (da una nuova descrizione o da voci scelte con search_food)."""
     snap = saved.snapshot_saved(session, a.saved_meal_id)
     changes = {k: v for k, v in {"name": a.name, "meal_type": a.meal_type}.items() if v is not None}
     if frozen.get("items"):

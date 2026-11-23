@@ -185,12 +185,15 @@ class FoodIn(BaseModel):
 @tool("read")
 def search_food(session: Session, args: FoodIn):
     """Cerca i valori nutrizionali per 100 g di un alimento: prima nel catalogo personale, poi nel database
-    alimenti (OpenFoodFacts + USDA). Solo consultazione: per registrare un pasto usa log_meal."""
+    alimenti (OpenFoodFacts + USDA). Per registrare o salvare pasti con i risultati scelti, senza analisi, passa ai
+    tool dei pasti `items` con l'id (ref_id) e il nome di ogni risultato e le quantità."""
     from ...food.catalog import search_catalog
+    from ...food.lookup import remember
     results = search_catalog(session, args.name)
     if food.enabled():
         from ...food.search import search_foods
         rows, errors = search_foods(args.name, top_k=5)
+        remember(rows)
         results += rows
         if errors and not rows:
             raise ToolError(f"Database alimenti non raggiungibile: {errors[0]}")

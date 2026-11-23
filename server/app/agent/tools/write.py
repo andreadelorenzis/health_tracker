@@ -11,7 +11,9 @@ from sqlmodel import Session
 from ... import activities, food
 from ...activities import ExerciseType, ManualActivityIn
 from ...food import day as meal_day
+from ...food import lookup
 from ...food import service as meals
+from ...food.lookup import ItemRef
 from ...food.service import CatalogIn, MealIn, MealItemIn
 from ...healthdata import service as health
 from ...healthdata.models import SleepSession
@@ -76,17 +78,43 @@ def _analyze(text: str, emit) -> list[dict]:
     return [MealItemIn.model_validate(f).model_dump() for f in found]
 
 
+ITEMS_DESC = ("In alternativa a text, senza analisi: le voci scelte tra i risultati di search_food (ref_id e nome del "
+              "risultato) con le quantità; i valori per 100 g li prende il server dal risultato")
+Items = list[ItemRef] | None
+
+
+def _items(session: Session, text: str | None, refs: list[ItemRef] | None, emit) -> list[dict]:
+    """Le voci: dall'analisi del testo oppure dai risultati di search_food indicati."""
+    if refs is None:
+        return _analyze(text, emit)
+    try:
+        return lookup.resolve(session, refs)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+
+
+def _one_source(m: BaseModel, required: bool = True):
+    if m.text is not None and m.items is not None:
+        raise ValueError("indica text oppure items, non entrambi")
+    if required and m.text is None and m.items is None:
+        raise ValueError("indica text oppure items")
+    return m
+
+
 # ---------- pasti ----------
 
 class LogMealIn(BaseModel):
-    text: str = Field(min_length=3, max_length=1000,
-                      description="Il pasto in linguaggio naturale con le quantità, es. '80 g di pasta e una mela'")
+    text: str | None = Field(None, min_length=3, max_length=1000,
+                             description="Il pasto in linguaggio naturale con le quantità, es. '80 g di pasta e una mela'")
+    items: Items = Field(None, min_length=1, max_length=30, description=ITEMS_DESC)
     eaten_at: datetime | None = Field(None, description="Quando, ora locale ISO (YYYY-MM-DDTHH:MM). Default adesso")
     meal_type: MealType | None = None
 
+    _check = model_validator(mode="after")(_one_source)
+
 
 def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
-    items = _analyze(a.text, emit)
+    items = _items(session, a.text, a.items, emit)
     kcal = sum((i["base_calories_100g"] or 0) * i["amount_g"] / 100 for i in items)
     return Preview(title=f"Registra {a.meal_type or 'un pasto'} ({_dt(a.eaten_at)}) · {kcal:.0f} kcal",
                    details=[_item_line(i) for i in items], args={"items": items})
@@ -94,18 +122,23 @@ def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_meal)
 def log_meal(session: Session, a: LogMealIn, frozen: dict):
-    """Registra un nuovo pasto a partire dalla descrizione in linguaggio naturale. Il motore dei pasti
-    trova gli alimenti e calcola i valori; l'utente vede l'anteprima e conferma."""
-    out = meals.log_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type, raw_text=a.text,
+    """Registra un nuovo pasto: dalla descrizione in linguaggio naturale (text, il motore dei pasti trova gli
+    alimenti e calcola i valori) oppure dalle voci scelte con search_food (items, senza analisi).
+    L'utente vede l'anteprima e conferma."""
+    out = meals.log_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type,
+                                         raw_text=a.text or lookup.describe(frozen["items"]),
                                          source="assistant", items=frozen["items"]))
     return WriteResult(out["meal"], out["undo"])
 
 
 class DayMealIn(BaseModel):
     meal_type: MealType
-    text: str = Field(min_length=3, max_length=1000, description="Cosa ha mangiato in quel pasto, con le quantità")
+    text: str | None = Field(None, min_length=3, max_length=1000, description="Cosa ha mangiato in quel pasto, con le quantità")
+    items: Items = Field(None, min_length=1, max_length=30, description=ITEMS_DESC)
     time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$",
                              description="Ora locale HH:MM, solo se l'utente la dice")
+
+    _check = model_validator(mode="after")(_one_source)
 
 
 class LogDayMealsIn(BaseModel):
@@ -118,16 +151,21 @@ def _day_meal_at(day: date | None, m: DayMealIn) -> datetime:
 
 
 def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
-    if not food.enabled():
-        raise ToolError("Il motore dei pasti non è configurato (GEMINI_API_KEY e TIDB_* nel .env)")
-    try:   # un'analisi per pasto, in parallelo
-        found = meal_day.analyze_parts([m.text for m in a.meals], lambda icon, msg, level="info": emit(icon, msg, level),
-                                       [m.meal_type for m in a.meals])
-    except Exception as e:
-        raise ToolError(f"Analisi dei pasti non riuscita: {e}") from e
-    if not all(found):
-        raise ToolError("Nessun alimento riconosciuto in uno dei pasti")
-    analyzed = [[MealItemIn.model_validate(f).model_dump() for f in items] for items in found]
+    to_analyze = [m for m in a.meals if m.items is None]
+    found = []
+    if to_analyze:
+        if not food.enabled():
+            raise ToolError("Il motore dei pasti non è configurato (GEMINI_API_KEY e TIDB_* nel .env)")
+        try:   # un'analisi per pasto, in parallelo
+            found = meal_day.analyze_parts([m.text for m in to_analyze],
+                                           lambda icon, msg, level="info": emit(icon, msg, level),
+                                           [m.meal_type for m in to_analyze])
+        except Exception as e:
+            raise ToolError(f"Analisi dei pasti non riuscita: {e}") from e
+        if not all(found):
+            raise ToolError("Nessun alimento riconosciuto in uno dei pasti")
+    analyzed_it = iter([[MealItemIn.model_validate(f).model_dump() for f in items] for items in found])
+    analyzed = [next(analyzed_it) if m.items is None else _items(session, None, m.items, emit) for m in a.meals]
     details, frozen, total = [], [], 0.0
     for m, items in zip(a.meals, analyzed):
         at = _day_meal_at(a.day, m)
@@ -135,7 +173,8 @@ def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
         total += kcal
         details.append(f"{m.meal_type.capitalize()} · {at:%H:%M} · {kcal:.0f} kcal")
         details += [f"   {_item_line(i)}" for i in items]
-        frozen.append({"meal_type": m.meal_type, "eaten_at": at.isoformat(), "text": m.text, "items": items})
+        frozen.append({"meal_type": m.meal_type, "eaten_at": at.isoformat(),
+                       "text": m.text or lookup.describe(items), "items": items})
     day = _day_meal_at(a.day, a.meals[0])
     return Preview(title=f"Registra {len(a.meals)} pasti del {day:%d/%m/%Y} · {total:.0f} kcal",
                    details=details, args={"meals": frozen})
@@ -155,19 +194,23 @@ def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
 
 class AddToMealIn(BaseModel):
     meal_id: int
-    text: str = Field(min_length=3, max_length=1000, description="Cosa aggiungere, es. '6 g di creatina'")
+    text: str | None = Field(None, min_length=3, max_length=1000, description="Cosa aggiungere, es. '6 g di creatina'")
+    items: Items = Field(None, min_length=1, max_length=30, description=ITEMS_DESC)
+
+    _check = model_validator(mode="after")(_one_source)
 
 
 def _preview_add_to_meal(session: Session, a: AddToMealIn, emit) -> Preview:
     m = meals.get_meal(session, a.meal_id)
-    items = _analyze(a.text, emit)
+    items = _items(session, a.text, a.items, emit)
     return Preview(title=f"Aggiungi {len(items)} voci al {_meal_title(m)}",
                    details=[f"+ {_item_line(i)}" for i in items], args={"items": items})
 
 
 @tool("write", preview=_preview_add_to_meal)
 def add_to_meal(session: Session, a: AddToMealIn, frozen: dict):
-    """Aggiunge alimenti o integratori a un pasto esistente (descritti in linguaggio naturale)."""
+    """Aggiunge alimenti o integratori a un pasto esistente: descritti in linguaggio naturale (text) oppure
+    scelti con search_food (items, senza analisi)."""
     snap = meals.meal_snapshot(session, a.meal_id)
     m = meals.add_meal_items(session, a.meal_id, [MealItemIn(**i) for i in frozen["items"]])
     return WriteResult(m, {"kind": "restore_meal", "snapshot": snap})
