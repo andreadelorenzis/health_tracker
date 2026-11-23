@@ -40,6 +40,27 @@ def get_client():
         return _client
 
 
+class ModelUnavailable(RuntimeError):
+    """Gemini non può servire la richiesta (sovraccarico, limite di richieste, errore del server), già dopo i tentativi
+    del client: l'analisi si ferma invece di proseguire con passi di ripiego."""
+
+
+def unavailable(e: Exception) -> ModelUnavailable | None:
+    """L'errore tradotto in ModelUnavailable se viene dal servizio (429 o 5xx), altrimenti None."""
+    from google.genai.errors import APIError
+    if isinstance(e, ModelUnavailable):
+        return e
+    if not isinstance(e, APIError) or not (e.code == 429 or e.code >= 500):
+        return None
+    if e.code == 503:
+        msg = "Gemini è sovraccarico in questo momento. Riprova tra qualche minuto."
+    elif e.code == 429:
+        msg = "Raggiunto il limite di richieste a Gemini. Riprova tra qualche minuto."
+    else:
+        msg = f"Gemini non risponde (errore {e.code}). Riprova più tardi."
+    return ModelUnavailable(msg)
+
+
 class FoodLog(BaseModel):
     ref_id: str = Field(description="The exact 'id' of the chosen search result (barcode, FDC id or 'catalog:<n>').")
     source: str = Field(description="The 'source' of the chosen result: 'catalog' or 'db'.")
@@ -100,7 +121,18 @@ SYSTEM_INSTRUCTION = (
 
 
 def analyze_meal(text: str, emit: Emit) -> list[dict]:
-    """Restituisce la lista di FoodLog (dict). Solleva RuntimeError se il modello non conclude."""
+    """Restituisce la lista di FoodLog (dict). Solleva RuntimeError se il modello non conclude,
+    ModelUnavailable se Gemini non può servire la richiesta."""
+    try:
+        return _analyze_meal(text, emit)
+    except Exception as e:
+        u = unavailable(e)
+        if u is None:
+            raise
+        raise u from e
+
+
+def _analyze_meal(text: str, emit: Emit) -> list[dict]:
     from google.genai import types
 
     seen: dict[str, dict] = {}        # id -> riga restituita al modello in questa richiesta

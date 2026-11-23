@@ -87,13 +87,18 @@ def _ask_split(text: str, now: datetime) -> list[dict]:
 
 
 def split_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict]:
-    """[{meal_type, eaten_at (datetime locale naive), text}]. Se la divisione non riesce, il testo resta un pasto solo."""
+    """[{meal_type, eaten_at (datetime locale naive), text}]. Se la divisione non riesce, il testo resta un pasto solo;
+    se Gemini non può servire la richiesta (sovraccarico, limiti) l'analisi si ferma con ModelUnavailable."""
+    from .llm import unavailable
     now = now or now_local()
     single = [{"meal_type": guess_meal_type(now), "eaten_at": now, "text": text}]
     emit("✂️", "Divido il testo nei singoli pasti")
     try:
         raw = _ask_split(text, now)
     except Exception as e:
+        if (u := unavailable(e)) is not None:
+            emit("⛔", str(u), "error")
+            raise u from e
         emit("⚠️", f"Divisione non riuscita ({e}): lo tratto come un pasto solo", "warn")
         return single
     out = []

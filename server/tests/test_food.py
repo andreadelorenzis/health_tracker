@@ -85,6 +85,20 @@ def test_split_falls_back_to_one_meal_now(monkeypatch):
     assert out == [{"meal_type": "pranzo", "eaten_at": now, "text": "pasta e mela"}]
 
 
+def test_split_stops_when_model_unavailable(monkeypatch):
+    from google.genai.errors import ServerError
+    from app.food import day, llm
+    def busy(text, now):
+        raise ServerError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+    monkeypatch.setattr(day, "_ask_split", busy)
+    called = []
+    monkeypatch.setattr(llm, "analyze_meal", lambda *a: called.append(a))
+    steps = []
+    with pytest.raises(llm.ModelUnavailable, match="sovraccarico"):
+        day.plan_meals("pasta e mela", lambda icon, msg, level="info": steps.append(level))
+    assert not called and steps[-1] == "error"           # nessuna analisi di ripiego
+
+
 def test_meal_datetime_rules():
     from app.food import day
     now = datetime(2026, 11, 16, 13, 20)
