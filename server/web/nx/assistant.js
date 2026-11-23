@@ -1,6 +1,6 @@
 // Assistente IA: pannello laterale disponibile in ogni pagina nuova. Chat in streaming con passi e azioni da confermare,
 // proposte di modifica arrivate dall'MCP, registro delle modifiche. Dopo una conferma o un annullamento le pagine si aggiornano da sole.
-import { html, signal, useState, useEffect, useRef, ls, F, authFetch, authJson, readNdjson, invalidate, notify, fail, ask, getToken, appConfig, Icon, IconBtn } from "./lib.js";
+import { html, signal, computed, batch, useState, useEffect, useRef, ls, F, authFetch, authJson, readNdjson, invalidate, notify, fail, ask, getToken, appConfig, Icon, IconBtn } from "./lib.js";
 import { Steps } from "./pages/food_common.js";
 import { Md } from "./report.js";
 
@@ -9,6 +9,8 @@ const items = signal([]);                       // turni della chat
 const convId = signal(ls.get("nxAgentConv", "") || "");
 const convs = signal([]), models = signal(null), model = signal(ls.get("nxAgentModel", ""));
 const proposals = signal([]), log = signal(null);
+const decided = signal({});                     // id proposta → esito, finché l'elenco non si ricarica
+const waiting = computed(() => proposals.value.filter((p) => !decided.value[p.id]).length);
 const STATUS = { pending: "in attesa", approved: "fatto", rejected: "rifiutato", failed: "non riuscito", undone: "annullato" };
 const EXAMPLES = ["Quanti km ho corso questo mese rispetto al mese scorso?", "Come sta andando il mio passo medio nelle ultime 8 settimane?", "Quante proteine ho mangiato in media negli ultimi 7 giorni?", "Aggiungi 6 g di creatina a colazione di oggi"];
 let ready = false;
@@ -19,7 +21,7 @@ async function loadLog() { try { log.value = (await authJson("/api/agent/actions
 export async function loadProposals() {
   const c = await appConfig();
   if (c.token_required !== false && !getToken()) return;           // non chiedere il token solo per aprire la pagina
-  try { proposals.value = (await authJson("/api/agent/proposals")).proposals; } catch (_) {}
+  try { const list = (await authJson("/api/agent/proposals")).proposals; batch(() => { proposals.value = list; decided.value = {}; }); } catch (_) {}
 }
 async function openConv(id) {
   setConv(id);
@@ -115,11 +117,10 @@ function Chat() {
 }
 
 function Proposals() {
-  const list = proposals.value;
-  const [out, setOut] = useState({});             // id → esito
+  const list = proposals.value, out = decided.value;
   const decideP = async (p, approve) => {
     try { const a = await (await authFetch(`/api/agent/proposals/${p.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approve }) })).json();
-      setOut({ ...out, [p.id]: a }); if (a.status === "approved") { invalidate(); notify("Proposta approvata"); } else if (a.status === "failed") fail("Non riuscita", a.error || "errore"); loadLog();
+      decided.value = { ...decided.value, [p.id]: a }; if (a.status === "approved") { invalidate(); notify("Proposta approvata"); } else if (a.status === "failed") fail("Non riuscita", a.error || "errore"); loadLog();
     } catch (e) { fail("Non riuscito", e); }
   };
   return html`<div class="ai-body">
@@ -138,7 +139,7 @@ function Log() {
 }
 
 export function Assistant() {
-  const o = open.value, t = tab.value, n = proposals.value.length;
+  const o = open.value, t = tab.value, n = waiting.value;
   const [hash, setHash] = useState(location.hash);
   useEffect(() => { const h = () => setHash(location.hash); addEventListener("hashchange", h); const k = (e) => e.key === "Escape" && (open.value = false); addEventListener("keydown", k);
     loadProposals(); return () => { removeEventListener("hashchange", h); removeEventListener("keydown", k); }; }, []);
