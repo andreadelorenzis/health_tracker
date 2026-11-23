@@ -192,8 +192,15 @@ export const setForcedOld = (key, old) => { forcedOld.value = old ? [...new Set(
 
 // ---------- sezioni, moduli, tema ----------
 export const MODULES = ["activities", "runs", "gym", "sleep", "food"];
+// la scelta è salvata sul server (vale per tutti i dispositivi, l'assistente e l'MCP); la copia locale serve solo
+// a disegnare subito il menu giusto prima che arrivi la risposta
 export const enabled = signal(ls.json("nxModules", MODULES));
 effect(() => ls.set("nxModules", JSON.stringify(enabled.value)));
+const takeModules = (list) => { if (Array.isArray(list) && list.join() !== enabled.peek().join()) enabled.value = list; };
+appConfig().then((c) => takeModules(c.modules));
+let modulesV = version.peek();   // dopo una scrittura (anche una proposta dell'assistente approvata) si rileggono
+effect(() => { const v = version.value; if (v !== modulesV) { modulesV = v; getJson("/api/modules").then((r) => takeModules(r.enabled)).catch(() => {}); } });
+export async function setModules(list) { const r = await send("PUT", "/api/modules", { enabled: list }); takeModules(r?.enabled); return r; }
 export const isOn = (id) => !MODULES.includes(id) || enabled.value.includes(id);
 export const theme = signal(ls.get("nxTheme", "system"));
 effect(() => { ls.set("nxTheme", theme.value); const r = document.documentElement; if (theme.value === "system") delete r.dataset.theme; else r.dataset.theme = theme.value; });

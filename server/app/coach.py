@@ -14,7 +14,7 @@ from typing import Callable
 from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session, select
 
-from . import config
+from . import config, modules
 from .agent import loop, registry
 from .agent.types import ProviderError
 from .db import get_engine, get_session
@@ -59,6 +59,7 @@ class ReportKind:
     data: tuple                                   # ((Modello, colonna data), ...): serve un dato nelle ultime 5 settimane
     auto: Callable[[], bool]                      # flag di config, letto ogni volta (i test lo cambiano)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    module: str | None = None                     # con il modulo spento (app/modules.py) non si genera da solo
 
 
 def monday(d: date) -> date:
@@ -159,7 +160,7 @@ def start_scheduler():
         time.sleep(60)                            # lascia partire il server
         while True:
             for kind in KINDS:
-                if not kind.auto():
+                if not kind.auto() or (kind.module and not modules.is_on(kind.module)):
                     continue
                 try:
                     if report := maybe_generate(kind=kind):

@@ -69,6 +69,10 @@ La home (`#/`) è una dashboard di card con i dati principali: km della settiman
 
 Con **Modifica** si aggiungono card dal catalogo, si tolgono, si riordinano (trascinandole o con le frecce), si rinominano, si cambia la larghezza e, per la card "Metrica a scelta", la metrica e il periodo. **Ripristina predefinita** torna al layout iniziale. Il layout è salvato sul server, quindi telefono e PC vedono la stessa dashboard. Le card di dati non ancora presenti (per esempio il sonno prima del primo import) non compaiono.
 
+### Moduli
+
+Attività, Corse, Palestra, Sonno e Pasti si accendono e si spengono da Impostazioni → Moduli, dall'assistente (`set_modules`, con conferma) o con `PUT /api/modules`. La scelta è salvata sul server e vale per tutti i dispositivi: un modulo spento sparisce dal menu e dalla dashboard, e i suoi tool non vengono più dati all'assistente, al coach e all'MCP (il report dell'alimentazione non si genera più da solo con i Pasti spenti). I dati restano, l'importazione continua e le API rispondono ancora, quindi riaccendendolo torna tutto com'era. Finché non si sceglie nulla valgono i moduli della variabile `MODULES` del `.env` (vuota = tutti).
+
 ## Carico e recupero
 
 La pagina `#/load` (dalla card "Prontezza e carico" della dashboard) stima ogni giorno:
@@ -297,6 +301,7 @@ Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa at
 | POST | `/api/ingest/runs` | Batch di corse (token richiesto) |
 | GET | `/api/ingest/last-sync` | Fine dell'ultima corsa ricevuta (token) |
 | POST | `/api/import/samsung-export` | Upload dello ZIP (token) |
+| GET, PUT | `/api/modules` | Moduli accesi (`{"enabled": ["runs", "food", ...]}`); PUT con token |
 | GET | `/api/runs`, `/api/runs/{id}` | Lista corse (solo corsa e tapis roulant) e dettaglio di qualsiasi attività (FC, velocità, GPS, splits, best effort) |
 | GET | `/api/activities?start=&end=&type=` | Tutte le attività, di ogni tipo |
 | GET | `/api/activities/types` | Tipi di attività presenti nei dati, con il conteggio |

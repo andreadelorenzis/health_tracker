@@ -1,6 +1,6 @@
 // Impostazioni: aspetto, moduli, profilo, assistente, accesso, backup, gruppi alimentari, dati, sviluppo (debug).
 import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
-  MODULES, enabled, theme, hrMaxPref, debugOn, forcedOld, setForcedOld, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
+  MODULES, enabled, setModules, theme, hrMaxPref, debugOn, forcedOld, setForcedOld, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
 
 const MOD_INFO = { activities: ["Attività", "var(--a-act)"], runs: ["Corse", "var(--a-runs)"], gym: ["Palestra", "var(--a-gym)"], sleep: ["Sonno", "var(--a-sleep)"], food: ["Pasti", "var(--a-food)"] };
 // sezioni con una versione nuova: si può tornare a quella vecchia per confrontarle
@@ -15,10 +15,13 @@ function Look() {
 }
 function Modules() {
   const on = enabled.value;
-  const set = (k, v) => { enabled.value = v ? [...on, k] : on.filter((x) => x !== k); notify(`${MOD_INFO[k][0]} ${v ? "attivata" : "disattivata"}`); };
+  const set = async (k, v) => {
+    try { await setModules(v ? MODULES.filter((x) => x === k || on.includes(x)) : on.filter((x) => x !== k)); notify(`${MOD_INFO[k][0]} ${v ? "attivata" : "disattivata"}`); }
+    catch (e) { fail("Moduli non salvati", e); }
+  };
   return html`<${Panel} title="Moduli"><div class="pad set-rows">
     ${MODULES.map((k) => html`<${Row} title=${html`<span><i class="dot" style="background:${MOD_INFO[k][1]}"></i> ${MOD_INFO[k][0]}</span>`}><${Toggle} on=${on.includes(k)} label=${MOD_INFO[k][0]} onChange=${(v) => set(k, v)} /><//>`)}
-    <p class="note">Un modulo spento sparisce dal menu e dalla dashboard di questo dispositivo. I dati restano e la pagina si apre ancora dal suo indirizzo.</p>
+    <p class="note">Un modulo spento sparisce dal menu e dalla dashboard su tutti i dispositivi, e i suoi strumenti non sono più disponibili per l'assistente, il coach e l'MCP. I dati restano, l'importazione continua e la pagina si apre ancora dal suo indirizzo. Si possono cambiare anche dall'assistente.</p>
   </div><//>`;
 }
 function Profile() {

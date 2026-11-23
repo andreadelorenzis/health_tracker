@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, backup, coach, config, dashboard, food, insights, mcp_server, nutrition_report
+from . import activities, backup, coach, config, dashboard, food, insights, mcp_server, modules, nutrition_report
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -101,9 +101,21 @@ def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
 # ---------- dashboard ----------
 
 @app.get("/api/config")
-def get_config(request: Request):
+def get_config(request: Request, session: Session = Depends(get_session)):
     return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled(),
-            "token_required": token_required(request), "min_activity_s": config.MIN_ACTIVITY_S}
+            "token_required": token_required(request), "min_activity_s": config.MIN_ACTIVITY_S,
+            "modules": modules.enabled(session)}
+
+
+@app.get("/api/modules")
+def get_modules(session: Session = Depends(get_session)):
+    return modules.state(session)
+
+
+@app.put("/api/modules", dependencies=[Depends(require_dashboard)])
+def put_modules(payload: modules.ModulesIn, session: Session = Depends(get_session)):
+    modules.save(session, payload.enabled)
+    return modules.state(session)
 
 
 @app.get("/api/runs")

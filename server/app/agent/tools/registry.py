@@ -79,8 +79,11 @@ def specs(tool_set: str = "full", allow_write: bool = True) -> list[ToolSpec]:
 
 
 def allowed(tool_set: str = "full", allow_write: bool = True) -> list[Tool]:
+    """I tool disponibili, senza quelli dei moduli spenti (app/modules.py)."""
+    from ... import modules
+    on = modules.enabled()
     return [t for t in TOOLS.values()
-            if (allow_write or t.kind == "read") and (tool_set == "full" or t.simple)]
+            if (allow_write or t.kind == "read") and (tool_set == "full" or t.simple) and modules.tool_on(t.name, on)]
 
 
 def clean_schema(schema: dict) -> dict:

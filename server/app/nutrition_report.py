@@ -35,7 +35,7 @@ Esattamente 3 consigli pratici e specifici (alimenti, quantità, momenti della g
 """
 
 NUTRITION = coach.ReportKind("nutrition", NutritionReport, SYSTEM, ((Meal, Meal.eaten_at),),
-                             lambda: config.NUTRITION_REPORT_AUTO)
+                             lambda: config.NUTRITION_REPORT_AUTO, module="food")
 coach.KINDS.append(NUTRITION)
 router = coach.make_router(NUTRITION, "/api/nutrition")
 
