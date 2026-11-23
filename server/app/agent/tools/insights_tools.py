@@ -40,7 +40,7 @@ def _preview_goals(session, a: insights.Goals, emit) -> Preview:
               "protein_g_per_kg": "Proteine (g/kg)", "carbs_g": "Carboidrati (g)", "fat_g": "Grassi (g)", "fiber_g": "Fibre (g)"}
     return Preview(title="Imposta gli obiettivi nutrizionali",
                    details=[f"Obiettivo: {insights.GOAL_TYPES[goal]}"] + [f"{labels[k]}: {v:g}" for k, v in data.items()]
-                   + ([] if _all_set(data) else ["Gli altri valori: quelli della dieta sana, scalati sulle calorie"]))
+                   + ([] if _all_set(data) else ["Gli altri macro si dividono le kcal che avanzano, nella proporzione della dieta sana"]))
 
 
 def _all_set(data: dict) -> bool:
@@ -51,7 +51,8 @@ def _all_set(data: dict) -> bool:
 def set_nutrition_goals(session: Session, a: insights.Goals, frozen: dict):
     """Imposta gli obiettivi nutrizionali giornalieri e l'obiettivo di peso (goal: healthy = dieta sana, il default;
     cut, maintain, bulk; con target_rate_pct facoltativo). I campi non indicati tornano ai valori della dieta sana
-    (2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g, scalati sulle calorie indicate).
+    (2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g); se indichi calorie o alcuni macro, quelli
+    non indicati si dividono le kcal che avanzano, così la somma dei macro torna alle calorie).
     Per le proteine puoi dare protein_g oppure protein_g_per_kg (calcolato sul peso più recente)."""
     before = insights.get_goals(session)["goals"]
     return WriteResult(insights.save_goals(session, a), {"kind": "restore_goals", "goals": before})

@@ -72,7 +72,7 @@ export async function loadFood() {
 let lastV = version.peek();
 effect(() => { const v = version.value; if (v !== lastV) { lastV = v; if (loaded) loadFood().catch(() => {}); } });
 
-// gli obiettivi arrivano completi dal server: i valori non impostati sono quelli della dieta sana, scalati sulle calorie
+// gli obiettivi arrivano completi dal server: i macro non impostati si dividono le kcal che avanzano (insights.fill_targets)
 export const GOAL_TYPES = { healthy: "Dieta sana (default)", cut: "Dimagrire", maintain: "Mantenere il peso", bulk: "Mettere su massa" };
 export const goals = computed(() => {
   const gd = goalsData.value, t = gd?.targets || {}, defs = gd?.defaults || {};
@@ -179,7 +179,7 @@ export function GoalsDialog() {
     <div class="f2">${num("protein_g_per_kg", `Proteine g/kg${w ? ` (peso ${n1(w)} kg)` : " (serve un peso)"}`, 0.1, "es. 1,8")}${num("protein_g", "…oppure g fissi", 5, `${g.protein}`)}</div>
     <div class="f2">${num("carbs_g", "Carboidrati (g)", 5, `${g.carbs}`)}${num("fat_g", "Grassi (g)", 5, `${g.fat}`)}</div>
     ${num("fiber_g", "Fibre (g)", 1, `${g.fiber}`)}
-    <p class="note">I campi vuoti usano i valori della dieta sana per un adulto medio (riferimenti UE: 2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g), scalati sulle tue calorie. Se indichi i g/kg, valgono quelli. Con «Dieta sana» il punteggio non conta le calorie predefinite, che non sono il tuo fabbisogno.</p>
+    <p class="note">Senza niente di impostato valgono i valori della dieta sana per un adulto medio (riferimenti UE: 2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g). Se imposti le calorie o alcuni macro, quelli lasciati vuoti si dividono le kcal che avanzano, così proteine, carboidrati e grassi sommano sempre alle calorie. Se indichi i g/kg, valgono quelli. Con «Dieta sana» il punteggio non conta le calorie predefinite, che non sono il tuo fabbisogno.</p>
     <div class="actions"><button type="button" class="btn" onClick=${() => setF({ goal: f.goal || "healthy" })}>Svuota i campi</button><span style="flex:1"></span>
       <button type="button" class="btn" onClick=${close}>Annulla</button><button class="btn primary">Salva</button></div><//>`;
 }

@@ -198,6 +198,30 @@ def latest_weight(session: Session) -> float | None:
     return best[1] if best else None
 
 
+KCAL_PER_G = {"protein": 4, "carbs": 4, "fat": 9}
+
+
+def fill_targets(own: dict) -> dict:
+    """Obiettivi completi dai valori impostati dall'utente (None = non impostato).
+
+    I macro impostati restano fissi; le kcal che avanzano si dividono tra proteine, carboidrati e grassi non impostati
+    nella proporzione della dieta sana (in kcal: proteine 200, carboidrati 1040, grassi 630), così la somma dei macro
+    torna sempre alle calorie. Le fibre si scalano sulle calorie. Senza niente di impostato valgono i riferimenti UE
+    così come sono (50/260/70 g, che sommati fanno 1870 kcal: il resto delle 2000 sono fibre e arrotondamenti).
+    """
+    if not any(own.get(k) for k in ("calories", *KCAL_PER_G)):
+        return {k: own.get(k) or v for k, v in DEFAULT_TARGETS.items()}
+    kcal = own.get("calories") or DEFAULT_TARGETS["calories"]
+    out = {"calories": kcal}
+    free = [k for k in KCAL_PER_G if not own.get(k)]
+    left = max(kcal - sum(own[k] * KCAL_PER_G[k] for k in KCAL_PER_G if own.get(k)), 0)
+    weight = sum(DEFAULT_TARGETS[k] * KCAL_PER_G[k] for k in free)
+    for k in KCAL_PER_G:
+        out[k] = own[k] if own.get(k) else round(left * DEFAULT_TARGETS[k] * KCAL_PER_G[k] / weight / KCAL_PER_G[k])
+    out["fiber"] = own.get("fiber") or round(DEFAULT_TARGETS["fiber"] * kcal / DEFAULT_TARGETS["calories"])
+    return out
+
+
 def get_goals(session: Session) -> dict:
     row = session.get(Setting, GOALS_KEY)
     goals = Goals.model_validate(json.loads(row.value)) if row else Goals()
@@ -206,11 +230,7 @@ def get_goals(session: Session) -> dict:
     if goals.protein_g_per_kg and weight:
         protein = round(goals.protein_g_per_kg * weight)
     own = {"calories": goals.calories, "protein": protein, "carbs": goals.carbs_g, "fat": goals.fat_g, "fiber": goals.fiber_g}
-    # i valori non impostati restano quelli della dieta sana, scalati sulle calorie scelte dall'utente
-    scale = (goals.calories or DEFAULT_TARGETS["calories"]) / DEFAULT_TARGETS["calories"]
-    targets = {k: v if v else (round(DEFAULT_TARGETS[k] * scale) if k != "calories" else DEFAULT_TARGETS[k])
-               for k, v in own.items()}
-    return {"goals": goals.model_dump(), "weight_kg": weight, "targets": targets,
+    return {"goals": goals.model_dump(), "weight_kg": weight, "targets": fill_targets(own),
             "defaults": {k: not v for k, v in own.items()}, "default_targets": DEFAULT_TARGETS}
 
 

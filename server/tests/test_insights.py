@@ -58,6 +58,16 @@ def test_readiness_from_hrv_resting_hr_and_sleep(client):
     assert client.get("/api/load?days=14").json()["today"]["readiness"] < 45
 
 
+def test_unset_macros_fill_the_calories_left():
+    from app.insights import fill_targets
+    t = fill_targets({"calories": 2150, "protein": 118, "carbs": None, "fat": None, "fiber": None})
+    assert (t["carbs"], t["fat"]) == (261, 70)
+    assert abs(t["protein"] * 4 + t["carbs"] * 4 + t["fat"] * 9 - 2150) < 10          # la somma torna alle calorie
+    t = fill_targets({"calories": 2150, "protein": 118, "carbs": None, "fat": 80, "fiber": 30})
+    assert t["carbs"] == 240 and t["fiber"] == 30                                      # (2150 − 472 − 720) / 4
+    assert fill_targets({k: None for k in ("calories", "protein", "carbs", "fat", "fiber")}) ==         {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
+
+
 def test_nutrition_goals_and_gym_day_alert(client):
     first = client.get("/api/food/goals").json()                # mai impostati: dieta sana, valori predefiniti
     assert first["goals"]["goal"] == "healthy" and all(first["defaults"].values())
@@ -65,8 +75,9 @@ def test_nutrition_goals_and_gym_day_alert(client):
     client.post("/api/gym/measurements", json={"kind": "weight", "value": 75})
     out = client.put("/api/food/goals", json={"goal": "maintain", "calories": 2500, "protein_g_per_kg": 2}).json()
     assert out["weight_kg"] == 75 and out["targets"]["protein"] == 150 and out["targets"]["calories"] == 2500
-    assert out["targets"]["carbs"] == 325 and out["defaults"] == {"calories": False, "protein": False, "carbs": True,
-                                                                   "fat": True, "fiber": True}   # 260 × 2500/2000
+    # le 1900 kcal dopo le proteine vanno a carboidrati e grassi nella proporzione della dieta sana
+    assert (out["targets"]["carbs"], out["targets"]["fat"]) == (296, 80)
+    assert out["defaults"] == {"calories": False, "protein": False, "carbs": True, "fat": True, "fiber": True}
 
     client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g di proteine
     sid = str(uuid.uuid4())
