@@ -72,12 +72,14 @@ export async function loadFood() {
 let lastV = version.peek();
 effect(() => { const v = version.value; if (v !== lastV) { lastV = v; if (loaded) loadFood().catch(() => {}); } });
 
+// gli obiettivi arrivano completi dal server: i valori non impostati sono quelli della dieta sana, scalati sulle calorie
+export const GOAL_TYPES = { healthy: "Dieta sana (default)", cut: "Dimagrire", maintain: "Mantenere il peso", bulk: "Mettere su massa" };
 export const goals = computed(() => {
-  const t = goalsData.value?.targets || {};
+  const gd = goalsData.value, t = gd?.targets || {}, defs = gd?.defaults || {};
   const kcal = t.calories || DEFAULT_GOALS.calories, r = kcal / DEFAULT_GOALS.calories;
   const out = {}, isDef = {};
-  for (const k of MACROS) { const v = t[k]; out[k] = v || (k === "calories" ? kcal : Math.round(DEFAULT_GOALS[k] * r)); isDef[k] = !v; }
-  return { ...out, isDef, allDef: MACROS.every((k) => isDef[k]) };
+  for (const k of MACROS) { out[k] = t[k] || (k === "calories" ? kcal : Math.round(DEFAULT_GOALS[k] * r)); isDef[k] = gd?.defaults ? !!defs[k] : !t[k]; }
+  return { ...out, isDef, allDef: MACROS.every((k) => isDef[k]), type: gd?.goals?.goal || "healthy" };
 });
 export const supplements = computed(() => (catalog.value?.items || []).filter((c) => c.kind === "supplement"));
 export const foods = computed(() => (catalog.value?.items || []).filter((c) => c.kind !== "supplement"));
@@ -158,27 +160,27 @@ export const goalsOpen = signal(false);
 export function GoalsDialog() {
   const open = goalsOpen.value;
   const [f, setF] = useState({});
-  useEffect(() => { if (open) setF({ goal: "maintain", ...(goalsData.value?.goals || {}) }); }, [open]);
+  useEffect(() => { if (open) setF({ goal: "healthy", ...(goalsData.value?.goals || {}) }); }, [open]);
   if (!open) return null;
   const g = goals.value, w = goalsData.value?.weight_kg;
   const close = () => (goalsOpen.value = false);
   const num = (k, label, step, ph) => html`<label>${label}<input class="field" id="g-${k}" type="number" step=${step} value=${f[k] ?? ""} placeholder=${ph}
     onInput=${(e) => setF({ ...f, [k]: e.target.value === "" ? null : Number(e.target.value) })} /></label>`;
   const save = async () => {
-    const body = { goal: f.goal || "maintain" };
+    const body = { goal: f.goal || "healthy" };
     for (const k of ["target_rate_pct", "calories", "protein_g_per_kg", "protein_g", "carbs_g", "fat_g", "fiber_g"]) if (f[k] != null && f[k] !== "") body[k] = Number(f[k]);
     try { await send("PUT", "/api/food/goals", body); close(); notify("Obiettivi aggiornati"); } catch (e) { fail("Obiettivi non salvati", e); }
   };
   return html`<${Dialog} title="Obiettivi nutrizionali" onClose=${close} onSubmit=${save}>
-    <label>Obiettivo <select class="field" id="g-goal" value=${f.goal || "maintain"} onChange=${(e) => setF({ ...f, goal: e.target.value })}>
-      <option value="cut">Dimagrire</option><option value="maintain">Mantenere il peso</option><option value="bulk">Mettere su massa</option></select></label>
+    <label>Obiettivo <select class="field" id="g-goal" value=${f.goal || "healthy"} onChange=${(e) => setF({ ...f, goal: e.target.value })}>
+      ${Object.entries(GOAL_TYPES).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></label>
     ${num("target_rate_pct", "Variazione di peso voluta, % del peso a settimana (vuoto = tipica)", 0.05, "es. −0,5")}
     ${num("calories", "Calorie al giorno (kcal)", 50, `predefinito ${DEFAULT_GOALS.calories}`)}
     <div class="f2">${num("protein_g_per_kg", `Proteine g/kg${w ? ` (peso ${n1(w)} kg)` : " (serve un peso)"}`, 0.1, "es. 1,8")}${num("protein_g", "…oppure g fissi", 5, `${g.protein}`)}</div>
     <div class="f2">${num("carbs_g", "Carboidrati (g)", 5, `${g.carbs}`)}${num("fat_g", "Grassi (g)", 5, `${g.fat}`)}</div>
     ${num("fiber_g", "Fibre (g)", 1, `${g.fiber}`)}
-    <p class="note">I campi vuoti usano i valori di riferimento per un adulto medio (2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g), scalati sulle tue calorie. Se indichi i g/kg, valgono quelli.</p>
-    <div class="actions"><button type="button" class="btn" onClick=${() => setF({ goal: f.goal || "maintain" })}>Svuota i campi</button><span style="flex:1"></span>
+    <p class="note">I campi vuoti usano i valori della dieta sana per un adulto medio (riferimenti UE: 2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g), scalati sulle tue calorie. Se indichi i g/kg, valgono quelli. Con «Dieta sana» il punteggio non conta le calorie predefinite, che non sono il tuo fabbisogno.</p>
+    <div class="actions"><button type="button" class="btn" onClick=${() => setF({ goal: f.goal || "healthy" })}>Svuota i campi</button><span style="flex:1"></span>
       <button type="button" class="btn" onClick=${close}>Annulla</button><button class="btn primary">Salva</button></div><//>`;
 }
 

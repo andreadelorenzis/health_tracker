@@ -2,7 +2,7 @@
 import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateOf, cap, n0, n1, short, dayName, F,
   authFetch, authJson, send, invalidate, appConfig, getToken, notify, fail, ask,
   PageHead, Panel, Seg, Ring, Meter, Spark, Loading, IconBtn, Icon } from "../lib.js";
-import { MACROS, LABEL, aiTag, MEAL_TYPES, fmtK, itemVal, itemVals, sumVals, qtyLabel, setAmount, cleanItem, draftItem, mealDay, mealTime,
+import { MACROS, LABEL, aiTag, GOAL_TYPES, MEAL_TYPES, fmtK, itemVal, itemVals, sumVals, qtyLabel, setAmount, cleanItem, draftItem, mealDay, mealTime,
   meals, daily, catalog, goalsData, goals, cfg, supplements, foods, loadFood, patchItemLocal, saveItem, removeItem, removeMeal,
   logCatalog, goalsOpen, mealEdit, editingItem, Steps, ItemsTable, FoodOverlays, moveItem } from "./food_common.js";
 import Sortable from "sortablejs";
@@ -269,7 +269,7 @@ function DayCard() {
     <div class="ring-box"><${Ring} value=${t.calories} max=${g.calories} label=${n0(t.calories)} sub="/ ${n0(g.calories)} kcal" color=${t.calories > g.calories * 1.1 ? "var(--warn)" : "var(--accent)"} />
       <div class="big-side">Calorie di ${word}<b>${left >= 0 ? `−${n0(left)}` : `+${n0(-left)}`} kcal</b><span class="muted small">${left >= 0 ? "per arrivare all'obiettivo" : "oltre l'obiettivo"}</span></div></div>
     <div class="meters">${["protein", "carbs", "fat", "fiber"].map((k) => html`<${Meter} label=${LABEL[k]} value=${t[k]} max=${g[k]} color="var(--m-${k})" text=${html`<b>${n0(t[k])}</b> / ${n0(g[k])} g`} />`)}</div>
-    <div class="foot"><span>${g.allDef ? "Obiettivi predefiniti (adulto medio)" : MACROS.some((k) => g.isDef[k]) ? "Obiettivi personali, gli altri predefiniti" : "Obiettivi personali"}</span>
+    <div class="foot"><span>${g.allDef ? `Obiettivi predefiniti · ${GOAL_TYPES[g.type] || g.type}` : `${GOAL_TYPES[g.type] || g.type} · ${MACROS.some((k) => g.isDef[k]) ? "obiettivi personali, gli altri della dieta sana" : "obiettivi personali"}`}</span>
       <button class="btn sm" onClick=${() => (goalsOpen.value = true)}>Modifica obiettivi</button></div></section>`;
 }
 function Quick() {

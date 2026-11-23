@@ -53,7 +53,7 @@ def nutrition_score(session: Session, a: ScoreIn):
     """Punteggio settimanale dell'alimentazione (0-100) = metà qualità della dieta (verdura, frutta, legumi e
     frutta secca, cereali integrali, fibre, pesce, carne rossa e lavorata, dolci e bevande zuccherate, alcol,
     distribuzione dei macro; per 1000 kcal come l'HEI) e metà obiettivo (calorie, proteine in g/kg, andamento
-    del peso, costanza; secondo dimagrire, mantenere o massa). Per ogni componente: valore, obiettivo e punti.
+    del peso, costanza; secondo dieta sana, dimagrire, mantenere o massa). Per ogni componente: valore, obiettivo e punti.
     Servono almeno 4 giorni registrati nella settimana."""
     from ...food import score
     return score.weekly(session, a.weeks)

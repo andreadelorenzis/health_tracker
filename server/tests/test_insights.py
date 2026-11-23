@@ -59,10 +59,14 @@ def test_readiness_from_hrv_resting_hr_and_sleep(client):
 
 
 def test_nutrition_goals_and_gym_day_alert(client):
-    assert client.get("/api/food/goals").json()["targets"]["protein"] is None
+    first = client.get("/api/food/goals").json()                # mai impostati: dieta sana, valori predefiniti
+    assert first["goals"]["goal"] == "healthy" and all(first["defaults"].values())
+    assert first["targets"] == {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
     client.post("/api/gym/measurements", json={"kind": "weight", "value": 75})
-    out = client.put("/api/food/goals", json={"calories": 2500, "protein_g_per_kg": 2}).json()
+    out = client.put("/api/food/goals", json={"goal": "maintain", "calories": 2500, "protein_g_per_kg": 2}).json()
     assert out["weight_kg"] == 75 and out["targets"]["protein"] == 150 and out["targets"]["calories"] == 2500
+    assert out["targets"]["carbs"] == 325 and out["defaults"] == {"calories": False, "protein": False, "carbs": True,
+                                                                   "fat": True, "fiber": True}   # 260 × 2500/2000
 
     client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g di proteine
     sid = str(uuid.uuid4())

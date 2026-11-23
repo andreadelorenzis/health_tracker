@@ -169,12 +169,17 @@ def load_api(days: int = Query(60, ge=14, le=365), session: Session = Depends(ge
 GOALS_KEY = "nutrition_goals"
 
 
-GOAL_TYPES = {"cut": "Dimagrire", "maintain": "Mantenere", "bulk": "Mettere su massa"}
+GOAL_TYPES = {"healthy": "Dieta sana (default)", "cut": "Dimagrire", "maintain": "Mantenere", "bulk": "Mettere su massa"}
+
+# Obiettivi della dieta sana per un adulto medio, usati per ogni valore che l'utente non imposta: assunzioni di
+# riferimento UE (Reg. 1169/2011, allegato XIII) per 2000 kcal, più le fibre raccomandate da EFSA (25 g).
+DEFAULT_TARGETS = {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
 
 
 class Goals(BaseModel):
-    goal: Literal["cut", "maintain", "bulk"] = Field("maintain", description="Obiettivo: cut (dimagrire), maintain "
-                                                                             "(mantenere) o bulk (mettere su massa)")
+    goal: Literal["healthy", "cut", "maintain", "bulk"] = Field(
+        "healthy", description="Obiettivo: healthy (dieta sana, il default), cut (dimagrire), maintain (mantenere il "
+                               "peso) o bulk (mettere su massa)")
     target_rate_pct: float | None = Field(None, ge=-1.5, le=1.0, description="Variazione di peso voluta in % del peso "
                                           "a settimana (es. -0.5 per dimagrire, 0.3 per la massa); vuoto = valore tipico")
     calories: float | None = Field(None, ge=500, le=8000)
@@ -200,9 +205,13 @@ def get_goals(session: Session) -> dict:
     protein = goals.protein_g
     if goals.protein_g_per_kg and weight:
         protein = round(goals.protein_g_per_kg * weight)
-    return {"goals": goals.model_dump(), "weight_kg": weight,
-            "targets": {"calories": goals.calories, "protein": protein, "carbs": goals.carbs_g, "fat": goals.fat_g,
-                        "fiber": goals.fiber_g}}
+    own = {"calories": goals.calories, "protein": protein, "carbs": goals.carbs_g, "fat": goals.fat_g, "fiber": goals.fiber_g}
+    # i valori non impostati restano quelli della dieta sana, scalati sulle calorie scelte dall'utente
+    scale = (goals.calories or DEFAULT_TARGETS["calories"]) / DEFAULT_TARGETS["calories"]
+    targets = {k: v if v else (round(DEFAULT_TARGETS[k] * scale) if k != "calories" else DEFAULT_TARGETS[k])
+               for k, v in own.items()}
+    return {"goals": goals.model_dump(), "weight_kg": weight, "targets": targets,
+            "defaults": {k: not v for k, v in own.items()}, "default_targets": DEFAULT_TARGETS}
 
 
 def save_goals(session: Session, goals: Goals) -> dict:

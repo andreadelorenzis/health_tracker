@@ -57,6 +57,20 @@ def test_weekly_score_from_food_groups(client):
     assert last["total"] == 88
 
 
+def test_default_healthy_goal_ignores_default_calories(client):
+    """Senza obiettivi: dieta sana; le 2000 kcal predefinite non contano, le proteine in g/kg sì (0,8-1,6)."""
+    client.post("/api/gym/measurements", json={"kind": "weight", "value": 70})
+    start = last_week_start()
+    for d in range(4):
+        client.post("/api/meals", json={"eaten_at": f"{start + timedelta(days=d)}T13:00", "meal_type": "pranzo", "items": DAY})
+    out = client.get("/api/food/score?weeks=2").json()
+    goal = out["weeks"][0]["goal"]
+    assert out["goal"] == "healthy" and goal["goal"] == "healthy"
+    comps = {c["key"]: c for c in goal["components"]}
+    assert set(comps) == {"proteine"} and comps["proteine"]["target"] == "0,8–1,6"
+    assert comps["proteine"]["score"] == 30                                     # 58 g / 70 kg = 0,83 g/kg
+
+
 def test_score_needs_four_days(client):
     start = last_week_start()
     for d in range(3):

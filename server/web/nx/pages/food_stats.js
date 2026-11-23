@@ -7,7 +7,7 @@ import { Report } from "../report.js";
 const period = signal(ls.get("foodStatsPeriod", "week"));
 const macro = signal(ls.get("foodStatsMacro", "calories"));
 const topBy = signal(ls.get("foodStatsTop", "food"));
-const GOAL_LABEL = { cut: "dimagrire", maintain: "mantenere il peso", bulk: "mettere su massa" };
+const GOAL_LABEL = { healthy: "dieta sana", cut: "dimagrire", maintain: "mantenere il peso", bulk: "mettere su massa" };
 const scoreColor = (v) => (v == null ? "var(--muted)" : v >= 75 ? "var(--ok)" : v >= 50 ? "var(--warn)" : "var(--danger)");
 const TYPE_COLOR = { colazione: "var(--t-colazione)", pranzo: "var(--t-pranzo)", spuntino: "var(--t-spuntino)", cena: "var(--t-cena)", altro: "var(--muted)" };
 

@@ -18,14 +18,15 @@ premia chi mangia di più; alcune componenti vengono dall'AHEI-2010 (Chiuve 2012
  10. distribuzione dei macro: proteine 10-35%, grassi 20-35%, carboidrati 45-65% delle kcal (AMDR, DQI-I);
      ogni macro perde punti fino a 10 punti percentuali fuori dall'intervallo.
 
-**Obiettivo (0-100)**, secondo il tipo (dimagrire, mantenere, massa):
-  - energia (40): kcal medie contro l'obiettivo; pieno entro ±5%, zero a ±25%;
+**Obiettivo (0-100)**, secondo il tipo (dieta sana, dimagrire, mantenere, massa):
+  - energia (40): kcal medie contro l'obiettivo scelto dall'utente (non i 2000 kcal predefiniti); pieno entro ±5%,
+    zero a ±25%;
   - proteine (30): g per kg nell'intervallo del tipo: dimagrire 1,8-2,7 (Helms 2014, ISSN 2017), massa 1,6-2,2
-    (Morton 2018), mantenere 1,2-2,0 (ISSN); zero a metà del minimo, nessuna penalità sopra il massimo (oltre
+    (Morton 2018), mantenere 1,2-2,0 (ISSN), dieta sana 0,8-1,6 (EFSA, PRI 0,83); zero a metà del minimo, nessuna penalità sopra il massimo (oltre
     non serve, ma non fa danni). Senza peso: contro l'obiettivo in grammi;
   - andamento del peso (20): pendenza della retta dei pesi degli ultimi 14 giorni, in % del peso a settimana,
     contro l'obiettivo o i valori tipici: dimagrire −1,0…−0,5 (Garthe 2011, Helms 2014), massa +0,25…+0,5
-    (Iraki 2019), mantenere ±0,25; zero a 0,5 punti fuori;
+    (Iraki 2019), mantenere e dieta sana ±0,25; zero a 0,5 punti fuori;
   - costanza (10): quota dei giorni registrati con kcal entro ±15% dell'obiettivo.
 Una componente senza dati (es. nessun peso o nessun obiettivo di kcal) non conta: i suoi punti si
 ridistribuiscono sulle altre.
@@ -43,8 +44,8 @@ from .service import load_meals
 from .stats import _label, _periods, today
 
 MIN_DAYS = 4
-PROTEIN_RANGES = {"cut": (1.8, 2.7), "maintain": (1.2, 2.0), "bulk": (1.6, 2.2)}
-RATE_RANGES = {"cut": (-1.0, -0.5), "maintain": (-0.25, 0.25), "bulk": (0.25, 0.5)}
+PROTEIN_RANGES = {"healthy": (0.8, 1.6), "cut": (1.8, 2.7), "maintain": (1.2, 2.0), "bulk": (1.6, 2.2)}
+RATE_RANGES = {"healthy": (-0.25, 0.25), "cut": (-1.0, -0.5), "maintain": (-0.25, 0.25), "bulk": (0.25, 0.5)}
 MACRO_RANGES = {"protein": (10, 35), "fat": (20, 35), "carbs": (45, 65)}
 GROUP_KEYS = ("verdura", "frutta", "legumi", "frutta_secca", "cereali_integrali", "cereali_raffinati", "pesce",
               "carne_rossa", "carne_lavorata")
@@ -155,13 +156,14 @@ def weight_rate(points: list[tuple[date, float]]) -> float | None:
 
 def _goal(session: Session, w: dict, goals: dict, week_end: date) -> dict:
     g, targets = goals["goals"], goals["targets"]
-    kind = g.get("goal") or "maintain"
+    kind = g.get("goal") or "healthy"
     days = w["days"]
     n = len(days)
     avg = {m: sum(d[m] for d in days.values()) / n for m in ("calories", "protein")}
     comps = []
 
-    kcal_t = targets.get("calories")
+    # le calorie contano solo se le ha scelte l'utente: i 2000 kcal predefiniti non sono il suo fabbisogno
+    kcal_t = targets.get("calories") if not goals.get("defaults", {}).get("calories") else None
     if kcal_t:
         diff = (avg["calories"] - kcal_t) / kcal_t * 100
         comps.append({"key": "energia", "label": "Calorie", "max": 40, "score": _band(diff, -5, 5, 20, 40),
@@ -177,7 +179,7 @@ def _goal(session: Session, w: dict, goals: dict, week_end: date) -> dict:
         gkg = avg["protein"] / weight
         comps.append({"key": "proteine", "label": "Proteine", "max": 30, "score": _band(gkg, lo, 99, lo / 2, 30),
                       "value": round(gkg, 2), "unit": "g per kg", "target": f"{lo:g}–{hi:g}".replace(".", ",")})
-    elif targets.get("protein"):
+    elif targets.get("protein") and not goals.get("defaults", {}).get("protein"):
         ratio = avg["protein"] / targets["protein"]
         comps.append({"key": "proteine", "label": "Proteine", "max": 30, "score": _lin(ratio, 0.5, 0.9, 30),
                       "value": round(avg["protein"]), "unit": "g al giorno", "target": f"≥ {targets['protein']:.0f}"})
@@ -211,4 +213,4 @@ def weekly(session: Session, weeks: int = 12) -> dict:
             g = row["goal"]["score"]
             row["total"] = round(0.5 * row["health"]["score"] + 0.5 * g) if g is not None else row["health"]["score"]
         out.append(row)
-    return {"min_days": MIN_DAYS, "goal": goals["goals"].get("goal") or "maintain", "weeks": out}
+    return {"min_days": MIN_DAYS, "goal": goals["goals"].get("goal") or "healthy", "weeks": out}
