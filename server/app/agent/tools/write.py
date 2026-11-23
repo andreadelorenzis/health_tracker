@@ -3,9 +3,9 @@
 Regole: un solo record per chiamata, niente operazioni in blocco, validazione Pydantic con limiti.
 """
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 from sqlmodel import Session
 
 from ... import activities, food
@@ -80,7 +80,7 @@ def _analyze(text: str, emit) -> list[dict]:
 
 ITEMS_DESC = ("In alternativa a text, senza analisi: le voci scelte tra i risultati di search_food (ref_id e nome del "
               "risultato) con le quantità; i valori per 100 g li prende il server dal risultato")
-Items = list[ItemRef] | None
+Items = Annotated[list[ItemRef] | None, BeforeValidator(lookup.parse_json_list)]
 
 
 def _items(session: Session, text: str | None, refs: list[ItemRef] | None, emit) -> list[dict]:

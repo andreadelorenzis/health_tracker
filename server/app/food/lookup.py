@@ -4,6 +4,7 @@ L'assistente indica solo la scelta (id del risultato) e le quantità; nome, marc
 dalla riga originale: dal catalogo personale per gli id «catalog:<n>», altrimenti dai risultati delle ricerche
 recenti (tenuti in memoria) o, se il server nel frattempo è ripartito, da una nuova ricerca per nome.
 """
+import json
 import threading
 from collections import OrderedDict
 
@@ -30,6 +31,16 @@ class ItemRef(BaseModel):
     amount_g: float = Field(ge=0, le=10000, description="Peso in grammi per i calcoli (stimato se l'unità non è g/ml)")
     estimated_amount: bool = Field(False, description="True se amount_g è stimato da pezzi o misure casalinghe")
     food_group: str = Field("", description="Solo per i risultati del database (non del catalogo). " + FOOD_GROUP_DESCRIPTION)
+
+
+def parse_json_list(v):
+    """Alcuni client MCP (con uno schema vecchio in cache) mandano la lista come stringa JSON."""
+    if isinstance(v, str) and v.lstrip().startswith("["):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
 
 
 def remember(rows: list[dict]) -> None:
