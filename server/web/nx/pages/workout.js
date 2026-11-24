@@ -100,7 +100,8 @@ function completeSet(e, x) {
   x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
   x.rest_taken_s = wo.lastDone ? restNow() : null;
   x.completed_at = now; wo.lastDone = now; wo.restAdj = 0; saveRest();
-  if (circ(e)) setCur(nextInCircuit(wo.s.exercises.indexOf(e)));
+  // circuito: tocca al prossimo esercizio, e la pagina scorre sulla sua serie da fare
+  if (circ(e)) { setCur(nextInCircuit(wo.s.exercises.indexOf(e))); setTimeout(() => document.querySelector(".wo-ex.current .wo-set.active")?.scrollIntoView({ block: "center", behavior: "smooth" }), 80); }
 }
 function addSet(e) {
   const b = e.sets[e.sets.length - 1] || {};
