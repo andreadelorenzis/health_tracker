@@ -4,7 +4,12 @@ import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateO
   PageHead, Panel, Seg, Bars, Line, Meter, Kv, Wait, Loading, Dialog, Icon, IconBtn, usePage } from "../lib.js";
 
 export const TABS = [["#/gym", "Riepilogo"], ["#/gym/templates", "Programmi"], ["#/gym/exercises", "Esercizi"], ["#/gym/history", "Storico"], ["#/gym/body", "Misure e foto"]];
-export const KINDS = { straight: "Serie classiche", superset: "Superserie", circuit: "Circuito", emom: "EMOM", amrap: "AMRAP", interval: "Intervalli" };
+export const KINDS = { straight: "Serie classiche", circuit: "Circuito", emom: "EMOM", amrap: "AMRAP", interval: "Intervalli" };
+// superserie e circuito sono la stessa cosa: esercizi alternati, una serie a testa (il giro N è la serie N di ognuno)
+export const kindLabel = (k) => (k === "superset" ? KINDS.circuit : KINDS[k] || k);
+const isCircuit = (k) => k === "superset" || k === "circuit";
+// i circuiti dei programmi vecchi avevano «giri» che ripetono le serie: diventano serie, un giro per serie
+const flatRounds = (b) => (isCircuit(b.kind) ? { ...b, kind: "circuit", exercises: b.exercises.map((e) => ({ ...e, sets: Array.from({ length: b.rounds || 1 }, () => e.sets).flat() })), rounds: 1 } : b);
 export const SET_TYPES = { warmup: "Riscaldamento", normal: "Normale", drop: "Drop set", failure: "A cedimento", amrap: "Max ripetizioni" };
 export const kg = (v) => (v == null ? "" : `${Number(v).toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`);
 export const exImg = (id, n = 0) => `/api/gym/exercises/${encodeURIComponent(id)}/image/${n}`;
@@ -121,14 +126,14 @@ export function TemplateEditor({ params }) {
   const id = params[1];
   const r = useApi(id === "new" ? null : `/api/gym/templates/${id}`);
   const [d, setD] = useState(null);
-  useEffect(() => { if (id === "new") setD({ name: "", notes: "", blocks: [] }); else if (r.data && !d) setD(structuredClone({ name: r.data.name, notes: r.data.notes, blocks: r.data.blocks })); }, [r.data]);
+  useEffect(() => { if (id === "new") setD({ name: "", notes: "", blocks: [] }); else if (r.data && !d) setD(structuredClone({ name: r.data.name, notes: r.data.notes, blocks: r.data.blocks.map(flatRounds) })); }, [r.data]);
   if (!d) return html`<a class="back" href="#/gym/templates">← Programmi</a>${r.error ? html`<div class="panel empty">${r.error.message}</div>` : html`<${Loading} />`}`;
   const ed = (fn) => { const x = structuredClone(d); fn(x); setD(x); };
   const num = (v) => (v === "" || v == null ? null : Number(v));
   const move = (arr, i, dir) => { const j = i + dir; if (j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]]; };
   const addEx = async (bi) => { const ex = await pickExercise(); if (!ex) return; ed((x) => x.blocks[bi].exercises.push({ exercise_id: ex.id, name: ex.name, rest_s: ex.category === "stretching" ? null : 90,
-    sets: [{ type: "normal", reps: 10, weight_kg: null }, { type: "normal", reps: 10 }, { type: "normal", reps: 10 }].slice(0, x.blocks[bi].kind === "straight" ? 3 : 1) })); };
-  const addBlock = async (kind) => { const ex = await pickExercise(); ed((x) => { x.blocks.push({ kind, rounds: kind === "straight" ? 1 : 3, name: "", exercises: ex ? [{ exercise_id: ex.id, name: ex.name, rest_s: 90, sets: kind === "straight" ? [{ type: "normal", reps: 10 }, { type: "normal", reps: 10 }, { type: "normal", reps: 10 }] : [{ type: "normal", reps: 10 }] }] : [] }); }); };
+    sets: [{ type: "normal", reps: 10, weight_kg: null }, { type: "normal", reps: 10 }, { type: "normal", reps: 10 }]})); };
+  const addBlock = async (kind) => { const ex = await pickExercise(); ed((x) => { x.blocks.push({ kind, rounds: 1, name: "", exercises: ex ? [{ exercise_id: ex.id, name: ex.name, rest_s: 90, sets: [{ type: "normal", reps: 10 }, { type: "normal", reps: 10 }, { type: "normal", reps: 10 }] }] : [] }); }); };
   const save = async () => {
     if (!d.name.trim()) { notify("Dai un nome al programma", true); return; }
     const blocks = d.blocks.filter((b) => b.exercises.length).map((b) => ({ ...b, exercises: b.exercises.map(({ name, ...e }) => e) }));
@@ -139,14 +144,15 @@ export function TemplateEditor({ params }) {
     <${PageHead} title=${id === "new" ? "Nuovo programma" : `Modifica ${r.data?.name || ""}`} />
     <${Panel} pad><div style="display:grid;gap:8px"><input class="field" placeholder="Nome (es. Spinta A, Gambe, Full body)" maxlength="120" value=${d.name} onInput=${(e) => ed((x) => (x.name = e.target.value))} />
       <input class="field" placeholder="Note (facoltative)" value=${d.notes} onInput=${(e) => ed((x) => (x.notes = e.target.value))} /></div><//>
-    ${d.blocks.map((b, bi) => html`<${Panel} key=${bi} title=${html`<select class="field" value=${b.kind} onChange=${(e) => ed((x) => (x.blocks[bi].kind = e.target.value))}>${Object.entries(KINDS).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select>`}
+    ${d.blocks.map((b, bi) => html`<${Panel} key=${bi} title=${html`<select class="field" value=${b.kind} onChange=${(e) => ed((x) => { x.blocks[bi] = flatRounds({ ...x.blocks[bi], kind: e.target.value }); })}>${Object.entries(KINDS).filter(([k]) => k === "straight" || k === "circuit" || k === b.kind).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select>`}
       right=${html`<input class="field" style="flex:1;min-width:140px" placeholder="Nome del blocco (es. Riscaldamento)" value=${b.name || ""} onInput=${(e) => ed((x) => (x.blocks[bi].name = e.target.value))} />
-        ${b.kind !== "straight" && html`<label class="small muted" style="display:flex;gap:4px;align-items:center">Giri <input class="field numin" style="width:52px" type="number" min="1" max="50" value=${b.rounds || 1} onChange=${(e) => ed((x) => (x.blocks[bi].rounds = num(e.target.value)))} /></label>`}
+        ${!["straight", "circuit"].includes(b.kind) && html`<label class="small muted" style="display:flex;gap:4px;align-items:center">Giri <input class="field numin" style="width:52px" type="number" min="1" max="50" value=${b.rounds || 1} onChange=${(e) => ed((x) => (x.blocks[bi].rounds = num(e.target.value)))} /></label>`}
         ${["emom", "amrap"].includes(b.kind) && html`<label class="small muted" style="display:flex;gap:4px;align-items:center">Minuti <input class="field numin" style="width:52px" type="number" min="1" value=${b.time_cap_s ? b.time_cap_s / 60 : ""} onChange=${(e) => ed((x) => (x.blocks[bi].time_cap_s = e.target.value ? Number(e.target.value) * 60 : null))} /></label>`}
         ${b.kind === "interval" && html`<label class="small muted" style="display:flex;gap:4px;align-items:center">Lavoro s <input class="field numin" style="width:52px" type="number" min="1" value=${b.work_s ?? ""} onChange=${(e) => ed((x) => (x.blocks[bi].work_s = num(e.target.value)))} /></label>
           <label class="small muted" style="display:flex;gap:4px;align-items:center">Recupero s <input class="field numin" style="width:52px" type="number" min="0" value=${b.rest_s ?? ""} onChange=${(e) => ed((x) => (x.blocks[bi].rest_s = num(e.target.value)))} /></label>`}
         <${IconBtn} icon="up" tip="Sposta su" onClick=${() => ed((x) => move(x.blocks, bi, -1))} /><${IconBtn} icon="down" tip="Sposta giù" onClick=${() => ed((x) => move(x.blocks, bi, 1))} />
         <${IconBtn} icon="trash" kind="danger" tip="Togli blocco" onClick=${() => ed((x) => x.blocks.splice(bi, 1))} />`}>
+      ${b.kind === "circuit" && html`<p class="note pad" style="margin:0">Circuito: gli esercizi si alternano, una serie a testa. Il giro 1 è la prima serie di ognuno, il giro 2 la seconda, e così via.</p>`}
       ${b.exercises.map((e, ei) => html`<div class="tpl-ex" key=${ei}>
         <div class="tpl-ex-h"><${Thumb} id=${e.exercise_id} images=${e.exercise_id && !e.exercise_id.startsWith("custom-") ? 1 : 0} size=${34} /><b>${e.name || e.exercise_id}</b>
           <label class="small muted" style="display:flex;gap:4px;align-items:center">Recupero <input class="field numin" style="width:60px" type="number" min="0" value=${e.rest_s ?? ""} onChange=${(ev) => ed((x) => (x.blocks[bi].exercises[ei].rest_s = num(ev.target.value)))} /> s</label>
@@ -160,7 +166,7 @@ export function TemplateEditor({ params }) {
             <td><${IconBtn} icon="up" tip="Sposta su" onClick=${() => ed((x) => move(x.blocks[bi].exercises[ei].sets, si, -1))} /><${IconBtn} icon="x" kind="danger" tip="Togli serie" disabled=${e.sets.length <= 1} onClick=${() => ed((x) => x.blocks[bi].exercises[ei].sets.splice(si, 1))} /></td></tr>`)}</tbody></table></div>
         <button class="linkbtn" onClick=${() => ed((x) => { const l = x.blocks[bi].exercises[ei].sets; l.push({ ...(l[l.length - 1] || { type: "normal" }) }); })}>+ Aggiungi serie</button></div>`)}
       <div class="pad"><button class="btn sm" onClick=${() => addEx(bi)}><${Icon} name="plus" size=${14} /> Aggiungi esercizio</button></div><//>`)}
-    <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onClick=${() => addBlock("straight")}>+ Blocco di serie</button><button class="btn" onClick=${() => addBlock("superset")}>+ Superserie / circuito</button></span>
+    <div class="actions" style="justify-content:space-between"><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onClick=${() => addBlock("straight")}>+ Blocco di serie</button><button class="btn" onClick=${() => addBlock("circuit")}>+ Circuito</button></span>
       <span style="display:flex;gap:8px"><a class="btn" href="#/gym/templates">Annulla</a><button class="btn primary" onClick=${save}>Salva programma</button></span></div><${Picker} />`;
 }
 
@@ -227,6 +233,29 @@ function HistoryList({ list }) {
   return html`<${Panel} title="Tutte le sessioni" right=${html`<span class="right">${list.length}</span>`}>${list.length ? html`<${SessionsTable} list=${part} />${pager}` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//>`;
 }
 
+// riepilogo: le serie raggruppate per blocco; nei circuiti nell'ordine in cui sono state fatte
+const sessionBlocks = (list) => { const out = []; for (const e of list) { const last = out[out.length - 1]; if (last && last.bi === e.block_index) last.ex.push(e); else out.push({ bi: e.block_index, kind: e.block_kind, ex: [e] }); } return out; };
+const SetCells = ({ x }) => html`<td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
+  <td class="n muted">${x.rest_taken_s != null ? dur(x.rest_taken_s) : ""}</td><td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td>`;
+function ExerciseRows({ e, records }) {
+  const rec = records?.find((x) => x.exercise_id === e.exercise_id); let n = 0;
+  return html`<tbody>
+    <tr class="grp"><td colspan="5"><a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}<span class="muted mono" style="float:right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></td></tr>
+    ${e.sets.map((x) => html`<tr class=${x.status === "skipped" ? "muted" : ""}><td class="mono muted">${x.set_type === "warmup" ? "R" : ++n}</td><td>${setTarget(x)}</td><${SetCells} x=${x} /></tr>`)}</tbody>`;
+}
+function CircuitRows({ b, records }) {
+  // prima le serie fatte, nell'ordine in cui sono state completate; poi le altre, giro per giro
+  const all = b.ex.flatMap((e) => e.sets.map((x, j) => ({ e, x, j })));
+  const done = all.filter((r) => r.x.status === "done" && r.x.completed_at).sort((a, c) => a.x.completed_at.localeCompare(c.x.completed_at));
+  const rest = all.filter((r) => !done.includes(r)).sort((a, c) => a.j - c.j);
+  const vol = b.ex.reduce((a, e) => a + (e.volume_kg || 0), 0);
+  return html`<tbody>
+    <tr class="grp"><td colspan="5"><span class="tag acc">Circuito</span> ${b.ex.map((e, k) => { const rec = records?.find((x) => x.exercise_id === e.exercise_id);
+      return html`${k ? " + " : ""}<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}`; })}
+      <span class="muted mono" style="float:right">${vol ? `${n0(vol)} kg` : ""}</span></td></tr>
+    ${[...done, ...rest].map((r, k) => html`<tr class=${r.x.status === "skipped" ? "muted" : ""}><td class="mono muted">${k + 1}</td><td><b>${r.e.name}</b> · ${setTarget(r.x)}</td><${SetCells} x=${r.x} /></tr>`)}</tbody>`;
+}
+
 export function Session({ params }) {
   const id = params[1];
   const r = useApi(`/api/gym/sessions/${id}`);
@@ -241,13 +270,7 @@ export function Session({ params }) {
       ${s.notes && html`<${Panel} title="Note" pad><p style="margin:0">${s.notes}</p><//>`}
       <${Panel} title="Esercizi" right=${html`<span class="right">${s.exercises.length}</span>`}><div class="scroll"><table class="sess">
         <thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="n">Recupero</th><th class="n">FC</th></tr></thead>
-        ${s.exercises.map((e) => { const rec = s.records?.find((x) => x.exercise_id === e.exercise_id); let n = 0; return html`<tbody>
-          <tr class="grp"><td colspan="5"><a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}<span class="muted mono" style="float:right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></td></tr>
-          ${e.sets.map((x) => html`<tr class=${x.status === "skipped" ? "muted" : ""}>
-            <td class="mono muted">${x.set_type === "warmup" ? "R" : ++n}</td><td>${setTarget(x)}</td>
-            <td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
-            <td class="n muted">${x.rest_taken_s != null ? dur(x.rest_taken_s) : ""}</td>
-            <td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td></tr>`)}</tbody>`; })}</table></div><//>
+        ${sessionBlocks(s.exercises).map((b) => (isCircuit(b.kind) ? html`<${CircuitRows} b=${b} records=${s.records} />` : b.ex.map((e) => html`<${ExerciseRows} e=${e} records=${s.records} />`)))}</table></div><//>
       <div class="actions">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
         <button class="btn sm" onClick=${toNew}>Salva come nuovo programma</button>${s.template_id && html`<button class="btn sm" onClick=${toTpl}>Aggiorna il programma</button>`}
         <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>`; }}<//>`;

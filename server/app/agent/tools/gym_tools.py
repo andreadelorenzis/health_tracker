@@ -125,8 +125,9 @@ class CreateTemplateIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     notes: str = ""
     blocks: list[TemplateBlock] = Field(min_length=1, max_length=30, description=(
-        "Blocchi: kind straight (serie classiche) | superset | circuit | emom | amrap | interval; per i blocchi a giri "
-        "rounds; exercises con exercise_id (da search_exercises) e sets (reps, weight_kg, duration_s, rest_s, type)."))
+        "Blocchi: kind straight (serie classiche) | circuit (esercizi alternati, una serie a testa: il giro N è la serie "
+        "N di ognuno, quindi metti in ogni esercizio una serie per giro e rounds 1) | emom | amrap | interval (questi "
+        "con rounds); exercises con exercise_id (da search_exercises) e sets (reps, weight_kg, duration_s, rest_s, type)."))
 
 
 def _preview_create_tpl(session, a: CreateTemplateIn, emit) -> Preview:

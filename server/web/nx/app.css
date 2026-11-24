@@ -515,6 +515,11 @@ table.sets td, table.sets th { padding: 3px 6px; }
 .wo-check.off { border: 0; background: none; text-align: center; color: var(--ok); }
 .wo-add-block { border: 1px dashed var(--rule); background: none; border-radius: 8px; padding: 12px; color: var(--muted); font-weight: 600; cursor: pointer; }
 .wo-add-block:hover { border-color: var(--accent); color: var(--accent); }
+.wo-add-between { display: block; margin: -4px auto; background: none; border: 0; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 10px; }
+.wo-add-between:hover { color: var(--accent); }
+.wo-kind { width: auto; padding: 3px 6px; font-size: 12px; height: auto; }
+.wo-pick { display: grid; gap: 6px; }
+.wo-pick-row { display: flex; align-items: center; gap: 8px; }
 .wo-foot { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; position: sticky; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; z-index: 5; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 

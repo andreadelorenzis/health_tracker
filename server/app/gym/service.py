@@ -470,11 +470,15 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
     for bi in sorted(by_block):
         exs = by_block[bi]
         kind = exs[0].block_kind
-        rounds = max((s.round for e in exs for s in e.sets), default=1) if kind != "straight" else 1
+        # circuito (anche «superset»): esercizi alternati, una serie a testa; ogni serie è un giro, quindi si tengono
+        # tutte e il programma ha un giro solo. Gli altri blocchi a giri tengono le serie del primo giro.
+        circuit = kind in ("superset", "circuit")
+        kind = "circuit" if circuit else kind
+        rounds = 1 if circuit or kind == "straight" else max((s.round for e in exs for s in e.sets), default=1)
         tex = []
         for e in exs:
             # tutte le serie del primo giro, anche quelle non fatte oggi: la struttura non dipende da cosa si è saltato
-            per_round = [s for s in e.sets if s.round == 1] or e.sets[:1]
+            per_round = e.sets if circuit else [s for s in e.sets if s.round == 1] or e.sets[:1]
             if not per_round:
                 continue
             tex.append({"exercise_id": e.exercise_id, "notes": e.notes, "rest_s": e.rest_s, "sets": [

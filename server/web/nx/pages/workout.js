@@ -2,7 +2,7 @@
 // con una copia nel browser finché il server non conferma. Si passa all'esercizio successivo solo con «Esercizio completato».
 // Le modifiche cambiano la sessione; il programma di partenza cambia solo con «Salva programma».
 import { html, signal, useState, useEffect, ls, cap, n0, dur, hmS, getJson, authFetch, send, notify, fail, ask, go, PageHead, Panel, Kv, Loading, Dialog, Icon, IconBtn } from "../lib.js";
-import { KINDS, SET_TYPES, kg, setTarget, uuid4, Thumb, Picker, pickExercise } from "./gym.js";
+import { kindLabel, SET_TYPES, kg, setTarget, uuid4, Thumb, Picker, pickExercise } from "./gym.js";
 
 const BACKUP = "workoutBackup";
 const wo = { s: null, cur: null, last: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve() };
@@ -38,11 +38,12 @@ function structure() {
   const out = []; let prev;
   for (const e of wo.s.exercises) {
     if (!out.length || e.block_index !== prev) { out.push({ kind: e.block_kind, name: e.block_name || "", ex: [] }); prev = e.block_index; }
-    out[out.length - 1].ex.push({ id: e.exercise_id, sets: e.sets.filter((x) => (x.round || 1) === 1).map((x) => [x.set_type || "normal", num(x.reps ?? x.target_reps), num(x.weight_kg ?? x.target_weight_kg), num(x.duration_s ?? x.target_duration_s)]) });
+    out[out.length - 1].ex.push({ id: e.exercise_id, sets: e.sets.filter((x) => e.block_kind !== "straight" || (x.round || 1) === 1).map((x) => [x.set_type || "normal", num(x.reps ?? x.target_reps), num(x.weight_kg ?? x.target_weight_kg), num(x.duration_s ?? x.target_duration_s)]) });
   }
   return JSON.stringify(out);
 }
-const tplStructure = (blocks) => JSON.stringify((blocks || []).map((b) => ({ kind: b.kind || "straight", name: b.name || "", ex: b.exercises.map((e) => ({ id: e.exercise_id, sets: e.sets.map((x) => [x.type || "normal", num(x.reps), num(x.weight_kg), num(x.duration_s)]) })) })));
+const tplSets = (b, e) => (b.kind && b.kind !== "straight" ? Array.from({ length: b.rounds || 1 }, () => e.sets).flat() : e.sets);
+const tplStructure = (blocks) => JSON.stringify((blocks || []).map((b) => ({ kind: b.kind || "straight", name: b.name || "", ex: b.exercises.map((e) => ({ id: e.exercise_id, sets: tplSets(b, e).map((x) => [x.type || "normal", num(x.reps), num(x.weight_kg), num(x.duration_s)]) })) })));
 const modified = () => (wo.s.template_id ? structure() !== tplStructure(wo.s.template_blocks) : wo.s.exercises.length > 0);
 
 // ----- esercizio corrente, giri, blocchi -----
@@ -52,14 +53,22 @@ function initCur() {
   const n = Number(ls.get(curKey(), "NaN"));
   wo.cur = n >= 0 && n < ex.length ? n : n === -1 && first < 0 ? null : first >= 0 ? first : null;
 }
-function queue() {
-  const q = [], ex = wo.s.exercises;
-  for (const b of [...new Set(ex.map((e) => e.block_index))]) {
-    const idx = ex.map((e, i) => i).filter((i) => ex[i].block_index === b);
-    const rounds = Math.max(1, ...idx.flatMap((i) => ex[i].sets.map((s) => s.round || 1)));
-    for (let r = 1; r <= rounds; r++) idx.forEach((i) => ex[i].sets.forEach((s, j) => { if ((s.round || 1) === r) q.push([i, j]); }));
-  }
-  return q;
+// circuito: gli esercizi del blocco si alternano, una serie a testa; il giro N è la serie N di ognuno
+const circ = (e) => !!e && e.block_kind !== "straight";
+const blockIdx = (bi) => wo.s.exercises.map((_, k) => k).filter((k) => wo.s.exercises[k].block_index === bi);
+const hasPlanned = (e) => e.sets.some((x) => x.status === "planned");
+// dopo una serie tocca al prossimo esercizio del blocco, in giro, che ha ancora serie da fare
+function nextInCircuit(from) {
+  const idx = blockIdx(wo.s.exercises[from].block_index), p = idx.indexOf(from);
+  for (let k = 1; k <= idx.length; k++) { const i = idx[(p + k) % idx.length]; if (hasPlanned(wo.s.exercises[i])) return i; }
+  return from;
+}
+// esercizi «vivi»: quello corrente e, in un circuito, tutti gli altri del suo blocco
+const live = (i) => wo.cur != null && (i === wo.cur || (circ(wo.s.exercises[wo.cur]) && wo.s.exercises[i].block_index === wo.s.exercises[wo.cur].block_index));
+function giro(idx) {
+  const ex = wo.s.exercises, total = Math.max(0, ...idx.map((i) => ex[i].sets.length));
+  const n = Math.min(...idx.map((i) => ex[i].sets.filter((x) => x.status !== "planned").length));
+  return { n: Math.min(total, n + 1), total };
 }
 function blocks() { const out = []; wo.s.exercises.forEach((e, i) => { if (!out.length || out[out.length - 1].bi !== e.block_index) out.push({ bi: e.block_index, kind: e.block_kind, idx: [] }); out[out.length - 1].idx.push(i); }); return out; }
 function renumber() { let n = -1, prev = NaN; for (const e of wo.s.exercises) { if (e.block_index !== prev) { n++; prev = e.block_index; } e.block_index = n; } }
@@ -91,13 +100,11 @@ function completeSet(e, x) {
   x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
   x.rest_taken_s = wo.lastDone ? restNow() : null;
   x.completed_at = now; wo.lastDone = now; wo.restAdj = 0; saveRest();
-  // blocchi a giri: dopo una serie si passa all'esercizio successivo del blocco
-  if (e.block_kind !== "straight") { const next = queue().find(([i, j]) => wo.s.exercises[i].block_index === e.block_index && wo.s.exercises[i].sets[j].status === "planned"); if (next) setCur(next[0]); }
+  if (circ(e)) setCur(nextInCircuit(wo.s.exercises.indexOf(e)));
 }
 function addSet(e) {
   const b = e.sets[e.sets.length - 1] || {};
-  const round = e.block_kind !== "straight" ? Math.max(0, ...e.sets.map((x) => x.round || 1)) + 1 : b.round || 1;
-  e.sets.push({ id: uuid4(), round, set_type: "normal", status: "planned", target_reps: b.target_reps ?? (b.target_duration_s != null ? null : 10), target_weight_kg: b.target_weight_kg ?? null, target_duration_s: b.target_duration_s ?? null, rest_s: b.rest_s ?? null });
+  e.sets.push({ id: uuid4(), round: 1, set_type: "normal", status: "planned", target_reps: b.target_reps ?? (b.target_duration_s != null ? null : 10), target_weight_kg: b.target_weight_kg ?? null, target_duration_s: b.target_duration_s ?? null, rest_s: b.rest_s ?? null });
 }
 function completeExercise() {
   const ex = wo.s.exercises, e = ex[wo.cur];
@@ -125,22 +132,26 @@ async function addExercise() {
   const p = await pickExercise(); if (!p) return;
   const list = wo.s.exercises, item = newExercise(p, 0, ""), cur = wo.cur != null ? list[wo.cur] : null;
   let at;
-  if (cur && cur.block_kind === "straight") { at = wo.cur + 1; item.block_index = cur.block_index; item.block_name = cur.block_name || ""; }
-  else if (cur) { at = Math.max(...list.map((x, i) => (x.block_index === cur.block_index ? i : -1))) + 1; item.block_index = Infinity; }
+  if (cur) { at = circ(cur) ? Math.max(...blockIdx(cur.block_index)) + 1 : wo.cur + 1; Object.assign(item, { block_index: cur.block_index, block_kind: cur.block_kind, block_name: cur.block_name || "" }); }
   else { at = list.length; const last = list[list.length - 1]; item.block_index = last && last.block_kind === "straight" ? last.block_index : Infinity; item.block_name = last && last.block_kind === "straight" ? last.block_name || "" : ""; }
   list.splice(at, 0, item); renumber(); open.value = new Set();
   if (wo.cur == null) setCur(at);
   save();
 }
-async function addBlock() { const p = await pickExercise(); if (!p) return; wo.s.exercises.push(newExercise(p, Infinity, "")); renumber(); if (wo.cur == null) setCur(wo.s.exercises.length - 1); save(); }
-// serie alternate (superserie): una serie di ogni esercizio del blocco a giro, la serie n di ognuno è il giro n
-function toggleAlternate(bi) {
-  const ex = wo.s.exercises, items = ex.filter((x) => x.block_index === bi), alt = items[0].block_kind === "straight";
-  items.forEach((x) => { x.block_kind = alt ? "superset" : "straight"; x.sets.forEach((st, j) => { st.round = alt ? j + 1 : 1; }); });
-  if (wo.cur != null && ex[wo.cur].block_index === bi) {
-    const next = alt ? queue().find(([i, j]) => ex[i].block_index === bi && ex[i].sets[j].status === "planned") : null;
-    if (next) setCur(next[0]);
-  }
+// tipo del blocco: serie classiche o circuito
+function setKind(bi, kind) {
+  const ex = wo.s.exercises;
+  blockIdx(bi).forEach((k) => { ex[k].block_kind = kind; ex[k].sets.forEach((st) => { st.round = 1; }); });
+  if (kind !== "straight" && wo.cur != null && ex[wo.cur].block_index === bi && !hasPlanned(ex[wo.cur])) setCur(nextInCircuit(wo.cur));
+  open.value = new Set(); save();
+}
+// nuovo blocco dopo il blocco `after` (−1 = in cima, null = in fondo)
+function insertBlock(picked, kind, after) {
+  const ex = wo.s.exercises, current = wo.cur != null ? ex[wo.cur] : null;
+  const at = after == null ? ex.length : after < 0 ? 0 : Math.max(...blockIdx(after)) + 1;
+  const items = picked.map((p) => Object.assign(newExercise(p, -0.5, ""), { block_kind: kind }));
+  ex.splice(at, 0, ...items); renumber(); open.value = new Set();
+  setCur(current ? ex.indexOf(current) : at);
   save();
 }
 async function renameBlock(bi) {
@@ -201,10 +212,10 @@ function Num({ value, onCommit, ...p }) {
     onBlur=${commit} onKeyDown=${(ev) => { if (ev.key === "Enter") ev.target.blur(); }} />`;
 }
 
-function SetsGrid({ i, mode }) {
+function SetsGrid({ i, mode, hl }) {
   const e = wo.s.exercises[i], cur = mode === "active", editable = mode !== "ro";
-  const active = cur ? e.sets.findIndex((x) => x.status === "planned") : -1;
-  const timed = e.sets.length > 0 && e.sets.every(isTimed), ref = e.sets[active] || e.sets[e.sets.length - 1] || {};
+  const first = cur ? e.sets.findIndex((x) => x.status === "planned") : -1, active = hl ? first : -1;
+  const timed = e.sets.length > 0 && e.sets.every(isTimed), ref = e.sets[first] || e.sets[e.sets.length - 1] || {};
   const k1 = timed ? "duration_s" : "reps";
   let n = 0;
   return html`<div class="wo-sets">
@@ -218,7 +229,7 @@ function SetsGrid({ i, mode }) {
         <span class="mono" title=${SET_TYPES[x.set_type] || ""}>${x.set_type === "warmup" ? "R" : ++n}</span>
         <${Num} inputmode="numeric" value=${val(x, k)} placeholder=${k === "duration_s" ? "sec" : "–"} disabled=${!editable} onCommit=${(v) => { put(x, k, v); save(); }} aria-label=${k === "duration_s" ? "Secondi" : "Ripetizioni"} />
         <${Num} inputmode="decimal" step="any" value=${val(x, "weight_kg")} placeholder="–" disabled=${!editable} onCommit=${(v) => { put(x, "weight_kg", v); save(); }} aria-label="Kg" />
-        ${cur ? html`<button class="wo-check" disabled=${st === "next" || st === "skipped"} aria-label=${st === "done" ? "Riapri la serie" : "Completa la serie"} onClick=${() => {
+        ${cur ? html`<button class="wo-check" disabled=${st === "skipped" || (x.status === "planned" && j !== first)} aria-label=${st === "done" ? "Riapri la serie" : "Completa la serie"} onClick=${() => {
             if (x.status === "done") { x.status = "planned"; x.completed_at = null; x.rest_taken_s = null; initRest(); } else completeSet(e, x); save(); }}><${Icon} name="check" size=${18} /></button>`
           : html`<span class="wo-check off">${st === "done" ? "✓" : st === "skipped" ? "–" : ""}</span>`}
         ${editable ? html`<${IconBtn} icon="x" kind="danger" tip="Elimina la serie" onClick=${() => { e.sets.splice(j, 1); save(); }} />` : html`<span></span>`}</div>`; })}
@@ -227,22 +238,38 @@ function SetsGrid({ i, mode }) {
 }
 
 function Exercise({ i }) {
-  const e = wo.s.exercises[i], cur = i === wo.cur, op = cur || open.value.has(i);
+  const e = wo.s.exercises[i], cur = i === wo.cur, lv = live(i), op = lv || open.value.has(i);
   const nd = e.sets.filter((x) => x.status === "done").length, finished = e.sets.length > 0 && e.sets.every((x) => x.status !== "planned");
   const ref = e.sets.find((x) => x.status === "planned") || e.sets[e.sets.length - 1];
-  const sub = cur ? `${nd} di ${e.sets.length} serie${wo.last[e.exercise_id] ? ` · l'ultima volta ${wo.last[e.exercise_id]}` : ""}` : finished ? `${nd} di ${e.sets.length} serie fatte` : e.sets.length ? `${e.sets.length} × ${setTarget(ref)}` : "nessuna serie";
+  const sub = lv ? `${nd} di ${e.sets.length} serie${wo.last[e.exercise_id] ? ` · l'ultima volta ${wo.last[e.exercise_id]}` : ""}` : finished ? `${nd} di ${e.sets.length} serie fatte` : e.sets.length ? `${e.sets.length} × ${setTarget(ref)}` : "nessuna serie";
   const toggle = () => { const o = new Set(open.value); o.has(i) ? o.delete(i) : o.add(i); open.value = o; };
   const swap = async () => { const p = await pickExercise(); if (p && p.id !== e.exercise_id) { Object.assign(e, { exercise_id: p.id, name: p.name, images: p.images }); save(); } };
   const rm = async () => { if (await ask({ title: "Rimuovere l'esercizio?", text: `${e.name} esce dall'allenamento di oggi.`, ok: "Rimuovi", danger: true })) removeExercises([i]); };
   return html`<div class="wo-ex ${cur ? "current" : finished ? "finished" : ""}">
-    <button class="wo-ex-h" disabled=${cur} onClick=${toggle} aria-expanded=${op}><${Thumb} id=${e.exercise_id} images=${e.images} size=${40} />
+    <button class="wo-ex-h" disabled=${lv} onClick=${toggle} aria-expanded=${op}><${Thumb} id=${e.exercise_id} images=${e.images} size=${40} />
       <span class="t"><b>${e.name}</b><small>${sub}</small></span><span class="state">${cur ? html`<span class="now">ora</span>` : finished ? "✓" : op ? "▴" : "▾"}</span></button>
-    ${op && html`<div class="wo-ex-b"><${SetsGrid} i=${i} mode=${cur ? "active" : finished ? "ro" : "edit"} />
-      ${!finished || cur ? html`<button class="linkbtn" onClick=${() => { addSet(e); save(); }}>+ Aggiungi serie</button>
+    ${op && html`<div class="wo-ex-b"><${SetsGrid} i=${i} hl=${cur} mode=${lv ? "active" : finished ? "ro" : "edit"} />
+      ${!finished || lv ? html`<button class="linkbtn" onClick=${() => { addSet(e); save(); }}>+ Aggiungi serie</button>
         <div class="actions" style="justify-content:flex-start"><a class="btn sm" href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" target="_blank">Come si esegue ↗</a>
           <button class="btn sm" onClick=${swap}><${Icon} name="swap" size=${13} /> Cambia</button><button class="btn sm" onClick=${rm}>Rimuovi</button><span style="flex:1"></span>
-          ${cur && html`<button class="btn primary" onClick=${completeExercise}><${Icon} name="check" size=${14} /> ${e.block_kind !== "straight" ? "Blocco completato" : "Esercizio completato"}</button>`}</div>` : ""}</div>`}
+          ${cur && html`<button class="btn primary" onClick=${completeExercise}><${Icon} name="check" size=${14} /> ${circ(e) ? "Circuito completato" : "Esercizio completato"}</button>`}</div>` : ""}</div>`}
   </div>`;
+}
+
+// nuovo blocco: si scelgono gli esercizi (quanti se ne vuole) e il tipo, serie classiche o circuito
+const blockAt = signal(null);
+function BlockDialog({ after, onClose }) {
+  const [items, setItems] = useState([]), [kind, setKind] = useState("straight");
+  const add = async () => { const p = await pickExercise(); if (p) setItems((l) => [...l, p]); };
+  const ok = () => { if (!items.length) return; insertBlock(items, kind, after); onClose(); };
+  return html`<${Dialog} title="Nuovo blocco" onClose=${onClose} onSubmit=${ok}>
+    <label>Tipo<select class="field" value=${kind} onChange=${(ev) => setKind(ev.target.value)}><option value="straight">Serie classiche</option><option value="circuit">Circuito</option></select></label>
+    <p class="note" style="margin:0">${kind === "circuit" ? "Gli esercizi si alternano, una serie a testa: il giro 1 è la prima serie di ognuno, e così via." : "Un esercizio alla volta: tutte le sue serie, poi il successivo."}</p>
+    <div class="wo-pick">${items.map((p, k) => html`<div class="wo-pick-row" key=${k}><${Thumb} id=${p.id} images=${p.images} size=${34} /><b>${p.name}</b><span style="flex:1"></span>
+      <${IconBtn} icon="x" kind="danger" tip="Togli" onClick=${() => setItems((l) => l.filter((_, j) => j !== k))} /></div>`)}
+      ${!items.length && html`<p class="note">Nessun esercizio: aggiungine uno o più.</p>`}</div>
+    <button type="button" class="btn" onClick=${add}><${Icon} name="plus" size=${14} /> Aggiungi esercizio</button>
+    <div class="actions"><button type="button" class="btn" onClick=${onClose}>Annulla</button><button class="btn primary" disabled=${!items.length}>Aggiungi il blocco</button></div><//>`;
 }
 
 function FinishDialog({ onClose }) {
@@ -294,15 +321,16 @@ export function Workout() {
         <div class="wo-progress"><span style="width:${pct}%"></span></div></div>
       ${!s.exercises.length && html`<div class="panel empty-big"><b>Allenamento libero</b><br />Aggiungi gli esercizi man mano che li fai.<br /><button class="btn primary" style="margin-top:10px" onClick=${addExercise}>+ Aggiungi esercizio</button></div>`}
       ${blocks().map((b, bn) => { const first = s.exercises[b.idx[0]], active = b.idx.includes(wo.cur), finished = b.idx.every((i) => s.exercises[i].sets.length && s.exercises[i].sets.every((x) => x.status !== "planned"));
-        const rounds = Math.max(1, ...b.idx.flatMap((i) => s.exercises[i].sets.map((x) => x.round || 1)));
+        const g = giro(b.idx), addAfter = active ? (circ(curEx) ? b.idx[b.idx.length - 1] : wo.cur) : -1;
         return html`<section class="panel wo-block ${active ? "current" : ""} ${finished && !active ? "finished" : ""}" key=${b.bi}>
-          <div class="panel-h"><span class="ttl">${first.block_name || `Blocco ${bn + 1}`}</span>${b.kind !== "straight" && html`<span class="tag acc">${KINDS[b.kind] || b.kind}${rounds > 1 ? ` · ${rounds} giri` : ""}</span>`}${finished && !active && html`<span class="tag">✓ fatto</span>`}
-            <span style="flex:1"></span>${b.idx.length > 1 && html`<button class="btn sm" onClick=${() => toggleAlternate(b.bi)} title=${b.kind === "straight" ? "Una serie per esercizio a giro: trazioni, piegamenti, trazioni…" : "Torna a finire un esercizio prima del successivo"}>${b.kind === "straight" ? "Alterna le serie" : "Serie in fila"}</button>`}<${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>
-          ${b.idx.map((i) => html`<${Exercise} i=${i} cur=${wo.cur} rev=${rev.value} key=${s.exercises[i].exercise_id + i} />${i === wo.cur && html`<button class="linkbtn pad" onClick=${addExercise}>+ Aggiungi esercizio</button>`}`)}</section>`; })}
+          <div class="panel-h"><span class="ttl">${first.block_name || `Blocco ${bn + 1}`}</span>${b.kind !== "straight" && html`<span class="tag acc">${kindLabel(b.kind)} · ${active ? `giro ${g.n} di ${g.total}` : `${g.total} giri`}</span>`}${finished && !active && html`<span class="tag">✓ fatto</span>`}
+            <span style="flex:1"></span><select class="field sm wo-kind" aria-label="Tipo di blocco" value=${b.kind === "straight" ? "straight" : "circuit"} onChange=${(ev) => setKind(b.bi, ev.target.value)}><option value="straight">Serie classiche</option><option value="circuit">Circuito</option></select><${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>
+          ${b.idx.map((i) => html`<${Exercise} i=${i} cur=${wo.cur} rev=${rev.value} key=${s.exercises[i].exercise_id + i} />${i === addAfter && html`<button class="linkbtn pad" onClick=${addExercise}>+ Aggiungi esercizio</button>`}`)}</section>
+        ${bn < blocks().length - 1 && html`<button class="wo-add-between" onClick=${() => { blockAt.value = { after: b.bi }; }}>+ Blocco</button>`}`; })}
       ${s.exercises.length > 0 && wo.cur == null && html`<div class="panel empty-big"><b>Esercizi completati</b><br />Aggiungi un altro esercizio o termina l'allenamento.<br /><button class="btn" style="margin-top:10px" onClick=${addExercise}>+ Aggiungi esercizio</button></div>`}
-      ${s.exercises.length > 0 && html`<button class="wo-add-block" onClick=${addBlock}>+ Aggiungi blocco</button>`}
+      ${s.exercises.length > 0 && html`<button class="wo-add-block" onClick=${() => { blockAt.value = { after: null }; }}>+ Aggiungi blocco</button>`}
       <div class="wo-foot"><button class="btn" disabled=${!modified()} onClick=${() => saveTemplate()}>${s.template_id ? "Salva programma" : "Salva come programma"}</button>
         <button class="btn primary" onClick=${() => setFin(true)}>Termina</button></div>
     </div>
-    ${fin && html`<${FinishDialog} onClose=${() => setFin(false)} />`}<${Picker} />`;
+    ${fin && html`<${FinishDialog} onClose=${() => setFin(false)} />`}${blockAt.value && html`<${BlockDialog} after=${blockAt.value.after} onClose=${() => { blockAt.value = null; }} />`}<${Picker} />`;
 }

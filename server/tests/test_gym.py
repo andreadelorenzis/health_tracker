@@ -211,7 +211,9 @@ def test_save_structure_from_active_session(client):
     out = client.post(f"/api/gym/sessions/{s['id']}/to-template", json={"template_id": t["id"]}).json()
     sets = out["blocks"][0]["exercises"][0]["sets"]
     assert [(x["reps"], x["weight_kg"]) for x in sets] == [(10, 40), (8, 70), (6, 75), (5, 80)]
-    assert out["blocks"][1]["rounds"] == 3 and out["name"] == "Spinta A"
+    # circuito: ogni serie è un giro, il programma tiene tutte le serie con un giro solo
+    assert out["blocks"][1]["kind"] == "circuit" and out["blocks"][1]["rounds"] == 1 and out["name"] == "Spinta A"
+    assert [len(e["sets"]) for e in out["blocks"][1]["exercises"]] == [3, 3]
     assert out["blocks"][0]["name"] == "Petto"
     active = client.get("/api/gym/sessions/active").json()["session"]
     assert active["status"] == "in_progress"
