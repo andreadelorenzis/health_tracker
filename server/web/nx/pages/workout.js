@@ -96,7 +96,8 @@ function completeSet(e, x) {
 }
 function addSet(e) {
   const b = e.sets[e.sets.length - 1] || {};
-  e.sets.push({ id: uuid4(), round: b.round || 1, set_type: "normal", status: "planned", target_reps: b.target_reps ?? (b.target_duration_s != null ? null : 10), target_weight_kg: b.target_weight_kg ?? null, target_duration_s: b.target_duration_s ?? null, rest_s: b.rest_s ?? null });
+  const round = e.block_kind !== "straight" ? Math.max(0, ...e.sets.map((x) => x.round || 1)) + 1 : b.round || 1;
+  e.sets.push({ id: uuid4(), round, set_type: "normal", status: "planned", target_reps: b.target_reps ?? (b.target_duration_s != null ? null : 10), target_weight_kg: b.target_weight_kg ?? null, target_duration_s: b.target_duration_s ?? null, rest_s: b.rest_s ?? null });
 }
 function completeExercise() {
   const ex = wo.s.exercises, e = ex[wo.cur];
@@ -132,6 +133,16 @@ async function addExercise() {
   save();
 }
 async function addBlock() { const p = await pickExercise(); if (!p) return; wo.s.exercises.push(newExercise(p, Infinity, "")); renumber(); if (wo.cur == null) setCur(wo.s.exercises.length - 1); save(); }
+// serie alternate (superserie): una serie di ogni esercizio del blocco a giro, la serie n di ognuno è il giro n
+function toggleAlternate(bi) {
+  const ex = wo.s.exercises, items = ex.filter((x) => x.block_index === bi), alt = items[0].block_kind === "straight";
+  items.forEach((x) => { x.block_kind = alt ? "superset" : "straight"; x.sets.forEach((st, j) => { st.round = alt ? j + 1 : 1; }); });
+  if (wo.cur != null && ex[wo.cur].block_index === bi) {
+    const next = alt ? queue().find(([i, j]) => ex[i].block_index === bi && ex[i].sets[j].status === "planned") : null;
+    if (next) setCur(next[0]);
+  }
+  save();
+}
 async function renameBlock(bi) {
   const items = wo.s.exercises.filter((x) => x.block_index === bi);
   const name = await ask({ title: "Nome del blocco", text: "Es. Riscaldamento, Petto, Stretching. Vuoto per il nome predefinito.", input: true, value: items[0]?.block_name || "", ok: "Salva" });
@@ -286,8 +297,8 @@ export function Workout() {
         const rounds = Math.max(1, ...b.idx.flatMap((i) => s.exercises[i].sets.map((x) => x.round || 1)));
         return html`<section class="panel wo-block ${active ? "current" : ""} ${finished && !active ? "finished" : ""}" key=${b.bi}>
           <div class="panel-h"><span class="ttl">${first.block_name || `Blocco ${bn + 1}`}</span>${b.kind !== "straight" && html`<span class="tag acc">${KINDS[b.kind] || b.kind}${rounds > 1 ? ` · ${rounds} giri` : ""}</span>`}${finished && !active && html`<span class="tag">✓ fatto</span>`}
-            <span style="flex:1"></span><${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>
-          ${b.idx.map((i) => html`<${Exercise} i=${i} key=${s.exercises[i].exercise_id + i} />${i === wo.cur && html`<button class="linkbtn pad" onClick=${addExercise}>+ Aggiungi esercizio</button>`}`)}</section>`; })}
+            <span style="flex:1"></span>${b.idx.length > 1 && html`<button class="btn sm" onClick=${() => toggleAlternate(b.bi)} title=${b.kind === "straight" ? "Una serie per esercizio a giro: trazioni, piegamenti, trazioni…" : "Torna a finire un esercizio prima del successivo"}>${b.kind === "straight" ? "Alterna le serie" : "Serie in fila"}</button>`}<${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>
+          ${b.idx.map((i) => html`<${Exercise} i=${i} cur=${wo.cur} rev=${rev.value} key=${s.exercises[i].exercise_id + i} />${i === wo.cur && html`<button class="linkbtn pad" onClick=${addExercise}>+ Aggiungi esercizio</button>`}`)}</section>`; })}
       ${s.exercises.length > 0 && wo.cur == null && html`<div class="panel empty-big"><b>Esercizi completati</b><br />Aggiungi un altro esercizio o termina l'allenamento.<br /><button class="btn" style="margin-top:10px" onClick=${addExercise}>+ Aggiungi esercizio</button></div>`}
       ${s.exercises.length > 0 && html`<button class="wo-add-block" onClick=${addBlock}>+ Aggiungi blocco</button>`}
       <div class="wo-foot"><button class="btn" disabled=${!modified()} onClick=${() => saveTemplate()}>${s.template_id ? "Salva programma" : "Salva come programma"}</button>
