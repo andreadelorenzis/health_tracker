@@ -585,6 +585,8 @@ table.sess tr.grp td { background: var(--rule-soft); font-weight: 600; padding-t
 table.sess tr.grp a { color: var(--ink); text-decoration: none; }
 table.sess tr.grp a:hover { color: var(--accent); }
 table.sess tr.grp .tag { margin-left: 8px; }
+table.sess tr.blk td { padding-top: 16px; padding-bottom: 6px; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); border-bottom: 1px solid var(--rule); }
+table.sess tr.blk .tag { margin-left: 8px; text-transform: none; letter-spacing: 0; }
 /* Pasti: trascinare un alimento su un altro pasto */
 .item-ghost { opacity: .35; }
 .sortable-fallback.food, tr.sortable-fallback { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .25); border-radius: 6px; opacity: .95 !important; }

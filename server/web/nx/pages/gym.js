@@ -234,7 +234,7 @@ function HistoryList({ list }) {
 }
 
 // riepilogo: le serie raggruppate per blocco; nei circuiti nell'ordine in cui sono state fatte
-const sessionBlocks = (list) => { const out = []; for (const e of list) { const last = out[out.length - 1]; if (last && last.bi === e.block_index) last.ex.push(e); else out.push({ bi: e.block_index, kind: e.block_kind, ex: [e] }); } return out; };
+const sessionBlocks = (list) => { const out = []; for (const e of list) { const last = out[out.length - 1]; if (last && last.bi === e.block_index) last.ex.push(e); else out.push({ bi: e.block_index, kind: e.block_kind, name: e.block_name || "", ex: [e] }); } return out; };
 const SetCells = ({ x }) => html`<td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
   <td class="n muted">${x.rest_taken_s != null ? dur(x.rest_taken_s) : ""}</td><td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td>`;
 function ExerciseRows({ e, records }) {
@@ -250,7 +250,7 @@ function CircuitRows({ b, records }) {
   const rest = all.filter((r) => !done.includes(r)).sort((a, c) => a.j - c.j);
   const vol = b.ex.reduce((a, e) => a + (e.volume_kg || 0), 0);
   return html`<tbody>
-    <tr class="grp"><td colspan="5"><span class="tag acc">Circuito</span> ${b.ex.map((e, k) => { const rec = records?.find((x) => x.exercise_id === e.exercise_id);
+    <tr class="grp"><td colspan="5">${b.ex.map((e, k) => { const rec = records?.find((x) => x.exercise_id === e.exercise_id);
       return html`${k ? " + " : ""}<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}`; })}
       <span class="muted mono" style="float:right">${vol ? `${n0(vol)} kg` : ""}</span></td></tr>
     ${[...done, ...rest].map((r, k) => html`<tr class=${r.x.status === "skipped" ? "muted" : ""}><td class="mono muted">${k + 1}</td><td><b>${r.e.name}</b> · ${setTarget(r.x)}</td><${SetCells} x=${r.x} /></tr>`)}</tbody>`;
@@ -270,7 +270,7 @@ export function Session({ params }) {
       ${s.notes && html`<${Panel} title="Note" pad><p style="margin:0">${s.notes}</p><//>`}
       <${Panel} title="Esercizi" right=${html`<span class="right">${s.exercises.length}</span>`}><div class="scroll"><table class="sess">
         <thead><tr><th>#</th><th>Obiettivo</th><th>Fatto</th><th class="n">Recupero</th><th class="n">FC</th></tr></thead>
-        ${sessionBlocks(s.exercises).map((b) => (isCircuit(b.kind) ? html`<${CircuitRows} b=${b} records=${s.records} />` : b.ex.map((e) => html`<${ExerciseRows} e=${e} records=${s.records} />`)))}</table></div><//>
+        ${sessionBlocks(s.exercises).map((b, bn) => [html`<tbody><tr class="blk"><td colspan="5">${b.name || `Blocco ${bn + 1}`}<span class="tag ${b.kind === "straight" ? "" : "acc"}">${kindLabel(b.kind)}</span></td></tr></tbody>`, isCircuit(b.kind) ? html`<${CircuitRows} b=${b} records=${s.records} />` : b.ex.map((e) => html`<${ExerciseRows} e=${e} records=${s.records} />`)])}</table></div><//>
       <div class="actions">${s.run_id && html`<a class="btn sm" href="#/run/${s.run_id}">Attività collegata (FC e zone)</a>`}
         <button class="btn sm" onClick=${toNew}>Salva come nuovo programma</button>${s.template_id && html`<button class="btn sm" onClick=${toTpl}>Aggiorna il programma</button>`}
         <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>`; }}<//>`;
