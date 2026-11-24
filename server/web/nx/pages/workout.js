@@ -181,6 +181,15 @@ function useTick() {
   }, 1000); return () => clearInterval(h); }, []);
 }
 
+// campo numerico che tiene quel che si sta scrivendo: la pagina si ridisegna ogni secondo (durata, recupero) e un
+// campo legato al valore salvato tornerebbe indietro a metà digitazione. Il valore va nella sessione uscendo dal campo.
+function Num({ value, onCommit, ...p }) {
+  const [draft, setDraft] = useState(null);
+  const commit = (ev) => { if (draft === null) return; const v = ev.target.value; setDraft(null); if (v !== String(value ?? "")) onCommit(v); };
+  return html`<input class="field" type="number" min="0" ...${p} value=${draft ?? value ?? ""} onInput=${(ev) => setDraft(ev.target.value)}
+    onBlur=${commit} onKeyDown=${(ev) => { if (ev.key === "Enter") ev.target.blur(); }} />`;
+}
+
 function SetsGrid({ i, mode }) {
   const e = wo.s.exercises[i], cur = mode === "active", editable = mode !== "ro";
   const active = cur ? e.sets.findIndex((x) => x.status === "planned") : -1;
@@ -190,14 +199,14 @@ function SetsGrid({ i, mode }) {
   return html`<div class="wo-sets">
     <div class="wo-set head"><span>#</span><span>${timed ? "Secondi" : "Ripetizioni"}</span><span>Kg</span><span></span><span></span></div>
     ${editable && e.sets.length > 1 && html`<div class="wo-set all"><span class="small muted">Tutte</span>
-      <input class="field" type="number" inputmode="numeric" min="0" placeholder=${val(ref, k1) ?? "–"} aria-label="${timed ? "Secondi" : "Ripetizioni"} per tutte le serie da fare" onChange=${(ev) => { if (ev.target.value === "") return; const v = ev.target.value; ev.target.value = ""; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, k1, v)); save(); }} />
-      <input class="field" type="number" inputmode="decimal" step="any" min="0" placeholder=${val(ref, "weight_kg") ?? "–"} aria-label="Kg per tutte le serie da fare" onChange=${(ev) => { if (ev.target.value === "") return; const v = ev.target.value; ev.target.value = ""; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, "weight_kg", v)); save(); }} />
+      <${Num} inputmode="numeric" placeholder=${val(ref, k1) ?? "–"} aria-label="${timed ? "Secondi" : "Ripetizioni"} per tutte le serie da fare" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, k1, v)); save(); }} />
+      <${Num} inputmode="decimal" step="any" placeholder=${val(ref, "weight_kg") ?? "–"} aria-label="Kg per tutte le serie da fare" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, "weight_kg", v)); save(); }} />
       <span></span><span></span></div>`}
     ${e.sets.map((x, j) => { const st = x.status === "done" ? "done" : x.status === "skipped" ? "skipped" : j === active ? "active" : "next", k = isTimed(x) ? "duration_s" : "reps";
       return html`<div class="wo-set ${st}" key=${x.id || j}>
         <span class="mono" title=${SET_TYPES[x.set_type] || ""}>${x.set_type === "warmup" ? "R" : ++n}</span>
-        <input class="field" type="number" inputmode="numeric" min="0" value=${val(x, k) ?? ""} placeholder=${k === "duration_s" ? "sec" : "–"} disabled=${!editable} onChange=${(ev) => { put(x, k, ev.target.value); save(); }} aria-label=${k === "duration_s" ? "Secondi" : "Ripetizioni"} />
-        <input class="field" type="number" inputmode="decimal" step="any" min="0" value=${val(x, "weight_kg") ?? ""} placeholder="–" disabled=${!editable} onChange=${(ev) => { put(x, "weight_kg", ev.target.value); save(); }} aria-label="Kg" />
+        <${Num} inputmode="numeric" value=${val(x, k)} placeholder=${k === "duration_s" ? "sec" : "–"} disabled=${!editable} onCommit=${(v) => { put(x, k, v); save(); }} aria-label=${k === "duration_s" ? "Secondi" : "Ripetizioni"} />
+        <${Num} inputmode="decimal" step="any" value=${val(x, "weight_kg")} placeholder="–" disabled=${!editable} onCommit=${(v) => { put(x, "weight_kg", v); save(); }} aria-label="Kg" />
         ${cur ? html`<button class="wo-check" disabled=${st === "next" || st === "skipped"} aria-label=${st === "done" ? "Riapri la serie" : "Completa la serie"} onClick=${() => {
             if (x.status === "done") { x.status = "planned"; x.completed_at = null; x.rest_taken_s = null; initRest(); } else completeSet(e, x); save(); }}><${Icon} name="check" size=${18} /></button>`
           : html`<span class="wo-check off">${st === "done" ? "✓" : st === "skipped" ? "–" : ""}</span>`}
