@@ -178,7 +178,7 @@ td.acts { text-align: right; }
 .numin { width: 76px; text-align: right; font-family: var(--mono); }
 
 /* timeline: gli orari partono a 12px dal bordo, come il titolo del pannello («Oggi») */
-.timeline { position: relative; display: grid; gap: 14px; padding: 16px 16px 18px 88px; }
+.timeline { position: relative; display: grid; gap: 14px; padding: 16px 16px 18px 88px; width: fit-content; min-width: 100%; box-sizing: border-box; }   /* più larga dello schermo solo se un pasto non ci sta: allora scorre */
 .timeline::before { content: ""; position: absolute; left: 71px; top: 22px; bottom: 22px; width: 2px; background: var(--rule); }
 .node { position: relative; }
 .node .time { position: absolute; left: -76px; top: 12px; line-height: 20px; text-align: left; font-family: var(--mono); font-size: .88rem; font-weight: 500; font-variant-numeric: tabular-nums; }

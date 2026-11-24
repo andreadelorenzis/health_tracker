@@ -236,7 +236,8 @@ function TableView({ ms, totals, g }) {
 function TimelineView({ ms }) {
   const ref = useRef();
   useMealDrag(ref, ".food", ms);
-  return html`<div class="timeline" ref=${ref}>${ms.map((m) => { const t = m.totals, kc = t.protein * 4 + t.carbs * 4 + t.fat * 9 || 1; return html`
+  // dentro .scroll come la tabella: da telefono, se un pasto è più largo dello schermo, si scorre in orizzontale
+  return html`<div class="scroll"><div class="timeline" ref=${ref}>${ms.map((m) => { const t = m.totals, kc = t.protein * 4 + t.carbs * 4 + t.fat * 9 || 1; return html`
     <div class="node" key=${m.id}><span class="time">${mealTime(m)}</span><div class="meal" data-meal=${m.id}>
       <div class="meal-head"><h3>${m.meal_type || "pasto"}</h3><span class="k"><b>${n0(t.calories)}</b> kcal</span><${MealTools} m=${m} /></div>
       ${m.raw_text && html`<div class="quote">«${m.raw_text}»</div>`}
@@ -245,7 +246,7 @@ function TimelineView({ ms }) {
         <span class="k">${it.kind === "supplement" ? "" : `${n0(itemVal(it, "calories"))} kcal`}</span></button>`)}
       <div class="mini" aria-hidden="true"><span style="flex-grow:${(t.protein * 4) / kc};background:var(--m-protein)"></span>
         <span style="flex-grow:${(t.carbs * 4) / kc};background:var(--m-carbs)"></span><span style="flex-grow:${(t.fat * 9) / kc};background:var(--m-fat)"></span></div>
-    </div></div>`; })}</div>`;
+    </div></div>`; })}</div></div>`;
 }
 const ViewSwitch = () => html`<div class="seg" role="group" aria-label="Vista">
   <button aria-pressed=${view.value === "timeline"} onClick=${() => { view.value = "timeline"; ls.set("foodView", "timeline"); }}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="3" cy="3" r="2" fill="currentColor"/><circle cx="3" cy="11" r="2" fill="currentColor"/><path d="M3 3v8M7 3h6M7 11h6" stroke="currentColor" stroke-width="1.5"/></svg>Timeline</button>
