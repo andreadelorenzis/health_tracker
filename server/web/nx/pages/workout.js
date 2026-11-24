@@ -129,14 +129,13 @@ function removeExercises(indices) {
   else if (current) { const next = ex.findIndex((x, k) => k >= first && x.sets.some((st) => st.status === "planned")); setCur(next >= 0 ? next : null); }
   save();
 }
+// nuovo esercizio in fondo al blocco in corso (nei blocchi già fatti non si aggiunge: per quelli c'è «+ Blocco»)
 async function addExercise() {
+  const list = wo.s.exercises, cur = wo.cur != null ? list[wo.cur] : null;
+  if (!cur) return;
   const p = await pickExercise(); if (!p) return;
-  const list = wo.s.exercises, item = newExercise(p, 0, ""), cur = wo.cur != null ? list[wo.cur] : null;
-  let at;
-  if (cur) { at = circ(cur) ? Math.max(...blockIdx(cur.block_index)) + 1 : wo.cur + 1; Object.assign(item, { block_index: cur.block_index, block_kind: cur.block_kind, block_name: cur.block_name || "" }); }
-  else { at = list.length; const last = list[list.length - 1]; item.block_index = last && last.block_kind === "straight" ? last.block_index : Infinity; item.block_name = last && last.block_kind === "straight" ? last.block_name || "" : ""; }
-  list.splice(at, 0, item); renumber(); open.value = new Set();
-  if (wo.cur == null) setCur(at);
+  const item = Object.assign(newExercise(p, cur.block_index, cur.block_name || ""), { block_kind: cur.block_kind });
+  list.splice(Math.max(...blockIdx(cur.block_index)) + 1, 0, item); renumber(); open.value = new Set();
   save();
 }
 // tipo del blocco: serie classiche o circuito
@@ -320,15 +319,15 @@ export function Workout() {
         <h1>${s.name}</h1>
         <div class="wo-stats"><div><b class="mono">${dur((Date.now() - new Date(s.started_at)) / 1000)}</b><span>durata</span></div><div><b class="mono">${done.length}<small>/${all.length}</small></b><span>serie</span></div><div><b class="mono">${n0(volume)}<small> kg</small></b><span>volume</span></div></div>
         <div class="wo-progress"><span style="width:${pct}%"></span></div></div>
-      ${!s.exercises.length && html`<div class="panel empty-big"><b>Allenamento libero</b><br />Aggiungi gli esercizi man mano che li fai.<br /><button class="btn primary" style="margin-top:10px" onClick=${addExercise}>+ Aggiungi esercizio</button></div>`}
+      ${!s.exercises.length && html`<div class="panel empty-big"><b>Allenamento libero</b><br />Aggiungi un blocco con gli esercizi che fai, man mano.<br /><button class="btn primary" style="margin-top:10px" onClick=${() => { blockAt.value = { after: null }; }}>+ Aggiungi blocco</button></div>`}
       ${blocks().map((b, bn) => { const first = s.exercises[b.idx[0]], active = b.idx.includes(wo.cur), finished = b.idx.every((i) => s.exercises[i].sets.length && s.exercises[i].sets.every((x) => x.status !== "planned"));
-        const g = giro(b.idx), addAfter = active ? (circ(curEx) ? b.idx[b.idx.length - 1] : wo.cur) : -1;
+        const g = giro(b.idx), addAfter = active ? b.idx[b.idx.length - 1] : -1;
         return html`<section class="panel wo-block ${active ? "current" : ""} ${finished && !active ? "finished" : ""}" key=${b.bi}>
           <div class="panel-h"><span class="ttl">${first.block_name || `Blocco ${bn + 1}`}</span>${b.kind !== "straight" && html`<span class="tag acc">${kindLabel(b.kind)} · ${active ? `giro ${g.n} di ${g.total}` : `${g.total} giri`}</span>`}${finished && !active && html`<span class="tag">✓ fatto</span>`}
             <span style="flex:1"></span><select class="field sm wo-kind" aria-label="Tipo di blocco" value=${b.kind === "straight" ? "straight" : "circuit"} onChange=${(ev) => setKind(b.bi, ev.target.value)}><option value="straight">Serie classiche</option><option value="circuit">Circuito</option></select><${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>
           ${b.idx.map((i) => html`<${Exercise} i=${i} cur=${wo.cur} rev=${rev.value} key=${s.exercises[i].exercise_id + i} />${i === addAfter && html`<button class="linkbtn pad" onClick=${addExercise}>+ Aggiungi esercizio</button>`}`)}</section>
         ${bn < blocks().length - 1 && html`<button class="wo-add-between" onClick=${() => { blockAt.value = { after: b.bi }; }}>+ Blocco</button>`}`; })}
-      ${s.exercises.length > 0 && wo.cur == null && html`<div class="panel empty-big"><b>Esercizi completati</b><br />Aggiungi un altro esercizio o termina l'allenamento.<br /><button class="btn" style="margin-top:10px" onClick=${addExercise}>+ Aggiungi esercizio</button></div>`}
+      ${s.exercises.length > 0 && wo.cur == null && html`<div class="panel empty-big"><b>Esercizi completati</b><br />Aggiungi un blocco o termina l'allenamento.</div>`}
       ${s.exercises.length > 0 && html`<button class="wo-add-block" onClick=${() => { blockAt.value = { after: null }; }}>+ Aggiungi blocco</button>`}
       <div class="wo-foot"><button class="btn" disabled=${!modified()} onClick=${() => saveTemplate()}>${s.template_id ? "Salva programma" : "Salva come programma"}</button>
         <button class="btn primary" onClick=${() => setFin(true)}>Termina</button></div>
