@@ -292,7 +292,8 @@ function FinishDialog({ onClose }) {
       if (answer) await saveTemplate(s.template_id ? undefined : answer);
     }
     const rec = out.records || [];
-    await ask({ title: "Allenamento salvato 💪", cancel: false, ok: "Vedi il riepilogo", text: `${hmS(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg${rec.length ? ` · nuovi record: ${rec.map((r) => `${r.name} (${r.set})`).join(", ")}` : ""}` });
+    // dritti al riepilogo, con un avviso breve al posto della finestra da confermare
+    notify(`Allenamento salvato 💪 ${hmS(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg${rec.length ? ` · nuovi record: ${rec.map((r) => `${r.name} (${r.set})`).join(", ")}` : ""}`);
     wo.s = null; go(`#/gym/history/${out.id}`);
   };
   return html`<${Dialog} title="Termina l'allenamento" onClose=${onClose} onSubmit=${finish}>
