@@ -74,9 +74,12 @@ function blocks() { const out = []; wo.s.exercises.forEach((e, i) => { if (!out.
 function renumber() { let n = -1, prev = NaN; for (const e of wo.s.exercises) { if (e.block_index !== prev) { n++; prev = e.block_index; } e.block_index = n; } }
 const isTimed = (x) => x.target_duration_s != null && x.target_reps == null && x.reps == null;
 const val = (x, k) => (x.status === "done" ? x[k] ?? x[`target_${k}`] : x[`target_${k}`]);
+// valore scritto nel campo: accetta la virgola («7,5»); un testo che non è un numero non cancella il valore
 function put(x, k, raw) {
-  const v = raw === "" || raw == null ? null : Number(raw);
-  const out = v == null || Number.isNaN(v) ? null : k === "weight_kg" ? Math.max(0, Math.round(v * 100) / 100) : Math.max(0, Math.round(v));
+  const t = String(raw ?? "").trim().replace(",", ".");
+  const v = t === "" ? null : Number(t);
+  if (Number.isNaN(v)) return;
+  const out = v == null ? null : k === "weight_kg" ? Math.max(0, Math.round(v * 100) / 100) : Math.max(0, Math.round(v));
   x[`target_${k}`] = out;
   if (x.status === "done") x[k] = out;
 }
@@ -208,7 +211,7 @@ function useTick() {
 function Num({ value, onCommit, ...p }) {
   const [draft, setDraft] = useState(null);
   const commit = (ev) => { if (draft === null) return; const v = ev.target.value; setDraft(null); if (v !== String(value ?? "")) onCommit(v); };
-  return html`<input class="field" type="number" min="0" ...${p} value=${draft ?? value ?? ""} onInput=${(ev) => setDraft(ev.target.value)}
+  return html`<input class="field" type="text" autocomplete="off" ...${p} value=${draft ?? value ?? ""} onInput=${(ev) => setDraft(ev.target.value)}
     onBlur=${commit} onKeyDown=${(ev) => { if (ev.key === "Enter") ev.target.blur(); }} />`;
 }
 
@@ -221,8 +224,8 @@ function SetsGrid({ i, mode, hl }) {
   return html`<div class="wo-sets">
     <div class="wo-set head"><span>#</span><span>${timed ? "Secondi" : "Ripetizioni"}</span><span>Kg</span><span></span><span></span></div>
     ${editable && e.sets.length > 1 && html`<div class="wo-set all"><span class="small muted">Tutte</span>
-      <${Num} inputmode="numeric" placeholder=${val(ref, k1) ?? "–"} aria-label="${timed ? "Secondi" : "Ripetizioni"} per tutte le serie da fare" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, k1, v)); save(); }} />
-      <${Num} inputmode="decimal" step="any" placeholder=${val(ref, "weight_kg") ?? "–"} aria-label="Kg per tutte le serie da fare" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status === "planned").forEach((x) => put(x, "weight_kg", v)); save(); }} />
+      <${Num} inputmode="numeric" placeholder=${val(ref, k1) ?? "–"} aria-label="${timed ? "Secondi" : "Ripetizioni"} per tutte le serie" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status !== "skipped").forEach((x) => put(x, k1, v)); save(); }} />
+      <${Num} inputmode="decimal" step="any" placeholder=${val(ref, "weight_kg") ?? "–"} aria-label="Kg per tutte le serie" onCommit=${(v) => { if (v === "") return; e.sets.filter((x) => x.status !== "skipped").forEach((x) => put(x, "weight_kg", v)); save(); }} />
       <span></span><span></span></div>`}
     ${e.sets.map((x, j) => { const st = x.status === "done" ? "done" : x.status === "skipped" ? "skipped" : j === active ? "active" : "next", k = isTimed(x) ? "duration_s" : "reps";
       return html`<div class="wo-set ${st}" key=${x.id || j}>
