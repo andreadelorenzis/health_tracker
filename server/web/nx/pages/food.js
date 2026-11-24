@@ -225,7 +225,7 @@ function TableView({ ms, totals, g }) {
       <tr class="group"><td><span class="t">${mealTime(m)}</span>${cap(m.meal_type || "pasto")}</td><td></td>${MACROS.map((k) => html`<td class="n">${fmtK(k, m.totals[k])}</td>`)}
         <td class="acts"><${MealTools} m=${m} /></td></tr>
       ${m.items.map((it) => html`<tr class="item" key=${it.id} data-item=${it.id}>
-        <td class="name"><button class="plainbtn" onClick=${() => (editingItem.value = it.id)}>${it.name}</button>${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.brand ? html` <span class="muted">· ${it.brand}</span>` : ""}${it.estimated_amount ? html`<span class="tag est">stimato</span>` : ""}${aiTag(it)}</td>
+        <td class="name"><button class="plainbtn" onClick=${() => (editingItem.value = it.id)}>${it.name}</button>${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.brand ? html` <span class="muted">· ${it.brand}</span>` : ""}${aiTag(it)}</td>
         <td class="n"><${QtyInput} it=${it} /></td>${MACROS.map((k) => html`<td class="n">${fmtK(k, itemVal(it, k))}</td>`)}
         <td><span class="x"><${IconBtn} icon="x" kind="danger" tip="Rimuovi" onClick=${() => removeItem(it)} /></span></td></tr>`)}</tbody>`)}
       <tbody><tr class="total"><td>Totale</td><td></td>${MACROS.map((k) => html`<td class="n ${totals[k] > g[k] && k !== "fiber" && k !== "protein" ? "over" : ""}">${fmtK(k, totals[k])}</td>`)}<td></td></tr>
@@ -242,7 +242,7 @@ function TimelineView({ ms }) {
       <div class="meal-head"><h3>${m.meal_type || "pasto"}</h3><span class="k"><b>${n0(t.calories)}</b> kcal</span><${MealTools} m=${m} /></div>
       ${m.raw_text && html`<div class="quote">«${m.raw_text}»</div>`}
       ${m.items.map((it) => html`<button class="food" key=${it.id} data-item=${it.id} onClick=${() => (editingItem.value = it.id)}>
-        <span>${it.name}${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${it.estimated_amount ? html`<span class="tag est">stimato</span>` : ""}${aiTag(it)}</span><span class="q">${qtyLabel(it)}</span>
+        <span>${it.name}${it.kind === "supplement" ? html`<span class="tag">integr.</span>` : ""}${aiTag(it)}</span><span class="q">${qtyLabel(it)}</span>
         <span class="k">${it.kind === "supplement" ? "" : `${n0(itemVal(it, "calories"))} kcal`}</span></button>`)}
       <div class="mini" aria-hidden="true"><span style="flex-grow:${(t.protein * 4) / kc};background:var(--m-protein)"></span>
         <span style="flex-grow:${(t.carbs * 4) / kc};background:var(--m-carbs)"></span><span style="flex-grow:${(t.fat * 9) / kc};background:var(--m-fat)"></span></div>

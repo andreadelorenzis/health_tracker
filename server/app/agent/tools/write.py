@@ -44,7 +44,9 @@ def _item_line(i) -> str:
     if g("unit") != "g" and g("amount_g"):
         amount += f" ({g('amount_g'):g} g)"
     kcal = (g("base_calories_100g") or 0) * (g("amount_g") or 0) / 100
-    est = " · stimato" if g("estimated_amount") else ""
+    # «stimato» solo per gli alimenti non trovati (valori dall'IA); una quantità sbagliata l'utente la vede da sé
+    src = i.get("source") if isinstance(i, dict) else getattr(i, "source", None)
+    est = " · stimato" if src == "ai" else ""
     brand = f" · {g('brand')}" if g("brand") else ""
     return f"{g('name')}{brand} — {amount}{est} · {kcal:.0f} kcal"
 
