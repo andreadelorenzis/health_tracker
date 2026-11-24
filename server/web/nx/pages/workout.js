@@ -249,7 +249,7 @@ function Exercise({ i }) {
   return html`<div class="wo-ex ${cur ? "current" : finished ? "finished" : ""}">
     <button class="wo-ex-h" disabled=${lv} onClick=${toggle} aria-expanded=${op}><${Thumb} id=${e.exercise_id} images=${e.images} size=${40} />
       <span class="t"><b>${e.name}</b><small>${sub}</small></span><span class="state">${cur ? html`<span class="now">ora</span>` : finished ? "✓" : op ? "▴" : "▾"}</span></button>
-    ${op && html`<div class="wo-ex-b"><${SetsGrid} i=${i} hl=${cur} mode=${lv ? "active" : finished ? "ro" : "edit"} />
+    ${op && html`<div class="wo-ex-b"><${SetsGrid} i=${i} hl=${cur} mode=${lv ? "active" : "edit"} />
       ${!finished || lv ? html`<button class="linkbtn" onClick=${() => { addSet(e); save(); }}>+ Aggiungi serie</button>
         <div class="actions" style="justify-content:flex-start"><a class="btn sm" href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}" target="_blank">Come si esegue ↗</a>
           <button class="btn sm" onClick=${swap}><${Icon} name="swap" size=${13} /> Cambia</button><button class="btn sm" onClick=${rm}>Rimuovi</button><span style="flex:1"></span>
