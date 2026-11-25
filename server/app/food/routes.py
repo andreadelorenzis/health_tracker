@@ -22,7 +22,9 @@ MAX_AUDIO_BYTES = 15 * 1024 * 1024
 
 def require_food():
     if not food.enabled():
-        raise HTTPException(503, "Tracking pasti non configurato: imposta GEMINI_API_KEY e TIDB_* nel file .env")
+        if not food.db_ready() and food.backend() == "local":
+            raise HTTPException(503, "DB alimenti non ancora disponibile: si scarica al primo avvio (FOOD_DB_URL nel file .env)")
+        raise HTTPException(503, "Analisi pasti non configurata: imposta GEMINI_API_KEY nel file .env")
 
 
 # ---------- analisi con l'AI ----------
@@ -255,7 +257,7 @@ def apply_catalog(item_id: int, payload: saved.ApplyIn, session: Session = Depen
 
 @router.get("/api/food/search", dependencies=[Depends(require_dashboard)])
 def search_food(q: str = Query(min_length=2, max_length=100), session: Session = Depends(get_session)):
-    """Ricerca per il form dei pasti salvati: prima il catalogo personale, poi TiDB (se configurato)."""
+    """Ricerca per il form dei pasti salvati: prima il catalogo personale, poi il DB alimenti (se disponibile)."""
     from .catalog import search_catalog
     rows, errors = search_catalog(session, q), []
     if food.enabled():

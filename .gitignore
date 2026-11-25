@@ -4,7 +4,7 @@
 
 # --- Dati personali di salute ---
 # database SQLite (health.db, -wal, -shm)
-data/
+/data/
 # export di Samsung Health, se lo estrai fuori da data/
 samsunghealth_*/
 samsunghealth_*.zip

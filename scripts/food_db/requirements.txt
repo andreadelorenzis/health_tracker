@@ -1,0 +1,14 @@
+# per build_food_db.py (non servono al server)
+duckdb==1.5.5
+pyarrow
+numpy
+# embedding su CPU:
+fastembed==0.9.1
+# oppure su GPU NVIDIA (opzione --gpu), al posto di fastembed:
+# fastembed-gpu==0.9.1
+# nvidia-cudnn-cu12
+# nvidia-cublas-cu12
+# nvidia-cuda-runtime-cu12
+# nvidia-cufft-cu12
+# nvidia-curand-cu12
+# nvidia-cuda-nvrtc-cu12

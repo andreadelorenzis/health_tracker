@@ -1,9 +1,12 @@
 """Libreria esercizi: free-exercise-db (github.com/yuhonas/free-exercise-db, Unlicense / pubblico dominio).
 
 Il JSON è nel repository (gym/data/exercises.json), così la tabella si popola da sola anche senza rete.
-Le immagini invece si scaricano alla prima richiesta e restano in cache in data/exercises/.
+Le immagini arrivano tutte insieme al primo avvio come pacchetto (assets.py, EXERCISE_IMAGES_URL) in data/exercises/.
+Se una manca ancora (pacchetto non configurato o in download) si scarica alla prima richiesta, sempre dallo
+stesso commit di free-exercise-db da cui è fatto il pacchetto.
 """
 import json
+import os
 import re
 import urllib.parse
 import urllib.request
@@ -19,7 +22,10 @@ from ..errors import NotFound, ServiceError
 from .models import Exercise
 
 DATA = Path(__file__).parent / "data"
-IMAGE_BASE = "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/"
+# commit fisso: le immagini non cambiano se il repository di origine viene modificato (stesso del pacchetto)
+IMAGES_COMMIT = "f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5"
+IMAGE_BASE = f"https://raw.githubusercontent.com/yuhonas/free-exercise-db/{IMAGES_COMMIT}/exercises/"
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 MUSCLES_IT = {
     "abdominals": "addominali", "abductors": "abduttori", "adductors": "adduttori", "biceps": "bicipiti",
@@ -183,8 +189,13 @@ def image_path(session: Session, exercise_id: str, n: int) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with urllib.request.urlopen(IMAGE_BASE + urllib.parse.quote(rel), timeout=10) as r:
-                data = r.read(5 * 1024 * 1024)
+                data = r.read(MAX_IMAGE_BYTES + 1)
         except OSError as e:
             raise NotFound(f"Immagine non disponibile (serve internet la prima volta): {e}") from e
-        path.write_bytes(data)
+        if len(data) > MAX_IMAGE_BYTES:
+            raise NotFound("Immagine troppo grande")
+        # file temporaneo + rename: un'interruzione non lascia un'immagine troncata in cache
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.part")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
     return path

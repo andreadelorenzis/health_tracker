@@ -135,6 +135,16 @@ function useVoice(fileRef) {
   return { toggle, onFile: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) transcribe(f); } };
 }
 
+function foodDbNotice(c) {
+  const d = (c.downloads || []).find((x) => x.name === "foods_db");
+  if (c.food_db === "local" && d && d.status !== "ready") {
+    if (["waiting", "downloading", "verifying", "installing"].includes(d.status)) return html`Il DB alimenti si sta scaricando (avanzamento in Impostazioni): l'analisi IA si attiva appena è pronto.`;
+    if (d.status === "error") return html`Download del DB alimenti non riuscito: ${d.error}. Si riprova al prossimo riavvio del server.`;
+    return html`Manca il DB alimenti: imposta <code>FOOD_DB_URL</code> nel file <code>.env</code> (si scarica al primo avvio) e riavvia il container.`;
+  }
+  return html`Analisi IA non configurata: imposta <code>GEMINI_API_KEY</code> nel file <code>.env</code> e riavvia il container.`;
+}
+
 function Cmd() {
   const a = an.value, fileRef = useRef(), area = useRef();
   const voice = useVoice(fileRef);
@@ -142,7 +152,7 @@ function Cmd() {
   useEffect(() => { const k = (e) => { if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); area.current?.focus(); } }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);
   useEffect(() => { resume(); }, []);
   return html`<div style="display:grid;gap:8px">
-    ${!enabled && cfg.value && html`<div class="notice">Analisi IA non configurata: imposta <code>GEMINI_API_KEY</code> e <code>TIDB_HOST</code>/<code>TIDB_USER</code>/<code>TIDB_PASSWORD</code> nel file <code>.env</code> e riavvia il container.</div>`}
+    ${!enabled && cfg.value && html`<div class="notice">${foodDbNotice(cfg.value)}</div>`}
     <form class="cmd" onSubmit=${(e) => { e.preventDefault(); analyze(); }}>
       <span class="key">/</span>
       <textarea ref=${area} id="meal-text" rows="1" value=${text.value} onInput=${(e) => { text.value = e.target.value; e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}

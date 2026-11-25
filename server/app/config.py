@@ -13,9 +13,27 @@ MIN_ACTIVITY_S = float(os.environ.get("MIN_ACTIVITY_S", "60"))
 # true = dalla rete di casa la dashboard non chiede il token (ingest, import e MCP lo chiedono sempre)
 DASHBOARD_NO_TOKEN = os.environ.get("DASHBOARD_NO_TOKEN", "").strip().lower() in ("1", "true", "yes", "on")
 
-# --- pasti: catalogo alimenti su TiDB (shard db1..dbN) + Gemini ---
+# --- pasti: DB alimenti (locale in data/foods.db oppure TiDB) + Gemini ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
 FOOD_LLM_MODEL = os.environ.get("FOOD_LLM_MODEL", "gemini-3.1-flash-lite")
+# local | tidb; vuoto = locale se data/foods.db esiste, altrimenti TiDB se configurato
+FOOD_DB = os.environ.get("FOOD_DB", "").strip().lower()
+FOOD_DB_PATH = os.environ.get("FOOD_DB_PATH", "")
+
+
+def food_db_path() -> Path:
+    return Path(FOOD_DB_PATH) if FOOD_DB_PATH else DATA_DIR / "foods.db"
+
+
+# --- risorse scaricate al primo avvio nel volume data/ (assets.py): URL vuoto = non scaricare ---
+AUTO_DOWNLOAD = os.environ.get("AUTO_DOWNLOAD", "true").strip().lower() in ("1", "true", "yes", "on")
+FOOD_DB_URL = os.environ.get("FOOD_DB_URL", "").strip()
+FOOD_DB_SHA256 = os.environ.get("FOOD_DB_SHA256", "").strip().lower()
+EXERCISE_IMAGES_URL = os.environ.get("EXERCISE_IMAGES_URL", "").strip()
+EXERCISE_IMAGES_SHA256 = os.environ.get("EXERCISE_IMAGES_SHA256", "").strip().lower()
+# solo per scaricare da una release di un repository GitHub privato (token in sola lettura)
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+
 TIDB_HOST = os.environ.get("TIDB_HOST", "")
 TIDB_USER = os.environ.get("TIDB_USER", "")
 TIDB_PASSWORD = os.environ.get("TIDB_PASSWORD", "")

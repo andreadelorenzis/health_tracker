@@ -95,6 +95,24 @@ function Groups() {
     <div class="pad"><p class="note">Ogni alimento dei pasti ha un gruppo (frutta, verdura, cereali integrali, carne rossa…) per il punteggio e le analisi. L'IA lo assegna analizzando il pasto; quelli senza gruppo si classificano all'avvio del server o da qui.</p>
       ${r.data && html`<p style="margin:8px 0 0">${r.data.missing ? html`<b>${r.data.missing}</b> alimenti senza gruppo.` : "✓ Tutti gli alimenti hanno un gruppo."}${st?.error && html` <span style="color:var(--danger)">Ultimo tentativo non riuscito: ${st.error}</span>`}</p>`}</div><//>`;
 }
+// risorse scaricate al primo avvio (DB alimenti, immagini esercizi): solo stato, nessun avviso automatico
+const DL_TEXT = { ready: "pronto", not_configured: "download non configurato", idle: "in attesa del riavvio", waiting: "in coda", verifying: "verifica del checksum…", installing: "installazione…" };
+const mb = (b) => `${(b / 1048576).toFixed(0)} MB`;
+function dlText(d) {
+  if (d.status === "downloading") return d.total ? `download ${Math.floor((100 * d.done) / d.total)}% (${mb(d.done)} di ${mb(d.total)})` : `download ${mb(d.done || 0)}`;
+  if (d.status === "error") return `non riuscito: ${d.error}. Si riprova al prossimo riavvio.`;
+  return DL_TEXT[d.status] || d.status;
+}
+function Downloads() {
+  const r = useApi("/api/config");
+  const list = r.data?.downloads || [];
+  const busy = list.some((d) => !["ready", "not_configured", "error", "idle"].includes(d.status));
+  useEffect(() => { if (busy) { const t = setTimeout(invalidate, 2000); return () => clearTimeout(t); } }, [busy, r.data]);
+  return html`<${Panel} title="Dati scaricati"><div class="pad set-rows">
+    ${list.map((d) => html`<${Row} title=${d.label} hint=${d.name === "foods_db" ? `Ricerca alimenti: ${r.data.food_db === "tidb" ? "TiDB" : "DB locale"}` : "In data/exercises/"}><span class="muted small">${dlText(d)}</span><//>`)}
+    <p class="note">Si scaricano da soli al primo avvio del server, se mancano (indirizzi in <code>FOOD_DB_URL</code> ed <code>EXERCISE_IMAGES_URL</code> nel file <code>.env</code>).</p>
+  </div><//>`;
+}
 const DataLinks = () => html`<${Panel} title="Dati"><div class="pad set-rows">
   <${Row} title="Altri dati" hint="Metriche di Samsung Health oltre ad allenamenti e sonno: cuore, passi, peso, composizione corporea…"><a class="btn sm" href="#/data">Apri</a><//>
   <${Row} title="Dati grezzi" hint="I dataset originali con tutte le colonne."><a class="btn sm" href="#/data/raw">Apri</a><//></div><//>`;
@@ -110,5 +128,5 @@ function Dev() {
 
 export function Settings() {
   return html`<${PageHead} title="Impostazioni" />
-    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /></div><div class="stack"><${Dev} /><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
+    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /><${Downloads} /></div><div class="stack"><${Dev} /><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
 }

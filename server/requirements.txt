@@ -5,7 +5,7 @@ python-multipart==0.0.33
 tzdata
 # assistente: provider OpenAI-compatibili (Ollama, LM Studio, DeepSeek...)
 httpx==0.28.1
-# pasti: ricerca su TiDB + Gemini
+# pasti: Gemini + ricerca nel DB alimenti (locale; facoltativo: TiDB con pymysql)
 google-genai==2.20.0
 pymysql==1.2.3
 fastembed==0.9.1

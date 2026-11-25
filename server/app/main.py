@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, backup, coach, config, dashboard, food, insights, mcp_server, modules, nutrition_report
+from . import activities, assets, backup, coach, config, dashboard, food, insights, mcp_server, modules, nutrition_report
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -28,8 +28,8 @@ from .timeutil import iso
 
 def _warmup_food():
     try:
-        from .food.search import get_encoder
-        get_encoder()
+        from .food.search import warmup
+        warmup()
     except Exception as e:
         print(f"[food] modello di embedding non caricato: {e}")
 
@@ -45,6 +45,7 @@ async def lifespan(_app):
         if config.FOOD_GROUPS_AUTO:
             from .food.groups import start_backfill
             start_backfill()
+    assets.start()                               # DB alimenti e immagini esercizi, se mancano in data/
     coach.start_scheduler()
     backup.start_scheduler()
     async with mcp_server.endpoint.lifespan():
@@ -103,6 +104,7 @@ def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
 @app.get("/api/config")
 def get_config(request: Request, session: Session = Depends(get_session)):
     return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled(),
+            "food_db": food.backend(), "downloads": assets.status(),
             "token_required": token_required(request), "min_activity_s": config.MIN_ACTIVITY_S,
             "modules": modules.enabled(session)}
 

@@ -1,7 +1,7 @@
 services:
   server:
     build: ./server
-    container_name: health-tracker
+    container_name: ${CONTAINER_NAME:-health-tracker}
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-8090}:8000"
@@ -10,9 +10,16 @@ services:
       # backup del database sull'HDD esterno (ext4 montato su /mnt/backup_hdd, vedi homelab/backup_manager.sh).
       # Un altro percorso: BACKUP_HOST_DIR nel file .env
       - ${BACKUP_HOST_DIR:-/mnt/backup_hdd/health-tracker}:/backups
+      # DB alimenti (circa 2 GB, scaricato al primo avvio): volume Docker, veloce anche su Docker Desktop, dove la
+      # cartella data/ montata da Windows o macOS rallenta molto le ricerche. Non è un dato personale: non va nei backup
+      - food-db:/food-db
     env_file: .env
     environment:
       BACKUP_DIR: /backups
+      FOOD_DB_PATH: ${FOOD_DB_PATH:-/food-db/foods.db}
     # per raggiungere dal container i modelli locali sull'host (es. Ollama su http://host.docker.internal:11434)
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+volumes:
+  food-db:
