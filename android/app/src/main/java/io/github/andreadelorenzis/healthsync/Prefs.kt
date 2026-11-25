@@ -1,4 +1,4 @@
-package it.andrea.healthsync
+package io.github.andreadelorenzis.healthsync
 
 import android.content.Context
 import org.json.JSONArray

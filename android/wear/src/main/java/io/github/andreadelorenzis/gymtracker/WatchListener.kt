@@ -1,4 +1,4 @@
-package it.andrea.gymtracker
+package io.github.andreadelorenzis.gymtracker
 
 import android.util.Log
 import com.google.android.gms.wearable.MessageEvent

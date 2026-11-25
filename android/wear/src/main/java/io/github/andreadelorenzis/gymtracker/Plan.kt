@@ -1,4 +1,4 @@
-package it.andrea.gymtracker
+package io.github.andreadelorenzis.gymtracker
 
 import org.json.JSONArray
 import org.json.JSONObject

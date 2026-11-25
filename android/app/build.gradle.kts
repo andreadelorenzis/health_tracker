@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "it.andrea.healthsync"
+    namespace = "io.github.andreadelorenzis.healthsync"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "it.andrea.healthsync"
+        applicationId = "io.github.andreadelorenzis.healthsync"
         minSdk = 29 // Samsung Health Data SDK: Android 10+
         targetSdk = 35
         versionCode = 2

@@ -1,4 +1,4 @@
-package it.andrea.healthsync
+package io.github.andreadelorenzis.healthsync
 
 import com.samsung.android.sdk.health.data.HealthDataStore
 import com.samsung.android.sdk.health.data.data.HealthDataPoint

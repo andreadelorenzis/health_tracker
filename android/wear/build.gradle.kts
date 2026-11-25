@@ -5,13 +5,13 @@ plugins {
 }
 
 android {
-    namespace = "it.andrea.gymtracker"
+    namespace = "io.github.andreadelorenzis.gymtracker"
     compileSdk = 35
 
     defaultConfig {
         // stesso applicationId di HealthSync sul telefono: il Wearable Data Layer fa parlare solo app con lo stesso
         // id e la stessa firma (quindi vanno compilate entrambe su questo PC, con la stessa chiave debug)
-        applicationId = "it.andrea.healthsync"
+        applicationId = "io.github.andreadelorenzis.healthsync"
         minSdk = 30
         targetSdk = 34
         versionCode = 4

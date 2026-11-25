@@ -1,4 +1,4 @@
-package it.andrea.healthsync
+package io.github.andreadelorenzis.healthsync
 
 import org.json.JSONArray
 import org.json.JSONObject

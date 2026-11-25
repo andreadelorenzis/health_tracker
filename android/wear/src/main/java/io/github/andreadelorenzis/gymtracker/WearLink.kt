@@ -1,4 +1,4 @@
-package it.andrea.gymtracker
+package io.github.andreadelorenzis.gymtracker
 
 import android.content.Context
 import android.util.Log
@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Messaggi tra orologio e telefono (Wearable Data Layer). Sul telefono risponde HealthSync, che ha lo stesso
- * applicationId (it.andrea.healthsync) e la stessa firma: è la condizione perché le due app si parlino.
+ * applicationId (io.github.andreadelorenzis.healthsync) e la stessa firma: è la condizione perché le due app si parlino.
  *
  * orologio → telefono
  * - /gym/hello: chiede i programmi e l'eventuale allenamento in corso sul server

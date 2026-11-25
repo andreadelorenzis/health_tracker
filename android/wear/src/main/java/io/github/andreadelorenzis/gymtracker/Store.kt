@@ -1,4 +1,4 @@
-package it.andrea.gymtracker
+package io.github.andreadelorenzis.gymtracker
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow

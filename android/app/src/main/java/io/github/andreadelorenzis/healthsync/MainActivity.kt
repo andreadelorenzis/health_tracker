@@ -1,4 +1,4 @@
-package it.andrea.healthsync
+package io.github.andreadelorenzis.healthsync
 
 import android.app.Activity
 import android.content.Context
