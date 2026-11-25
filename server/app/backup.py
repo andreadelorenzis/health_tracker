@@ -31,8 +31,8 @@ MARKER = "HEALTH_BACKUPS"
 
 def backup_dir() -> Path:
     """Cartella dei backup. Se BACKUP_DIR è impostata deve contenere il file HEALTH_BACKUPS, creato una volta
-    sull'HDD: se manca, l'HDD probabilmente non è montato (Docker avrebbe creato una cartella vuota sull'SSD),
-    quindi si ripiega su data/backups e lo si segnala."""
+    sul disco dei backup: se manca, il disco probabilmente non è montato (Docker avrebbe creato una cartella vuota
+    sul disco principale), quindi si ripiega su data/backups e lo si segnala."""
     if config.BACKUP_DIR:
         d = Path(config.BACKUP_DIR)
         if (d / MARKER).exists():
@@ -44,8 +44,8 @@ def backup_dir() -> Path:
 
 def backup_warning() -> str | None:
     if config.BACKUP_DIR and not (Path(config.BACKUP_DIR) / MARKER).exists():
-        return (f"La cartella dei backup {config.BACKUP_DIR} non contiene il file {MARKER}: l'HDD non è montato o non è "
-                "stato preparato. I backup vanno in data/backups, sullo stesso disco del database.")
+        return (f"La cartella dei backup {config.BACKUP_DIR} non contiene il file {MARKER}: il disco non è montato o "
+                "non è stato preparato. I backup vanno in data/backups, sullo stesso disco del database.")
     return None
 
 
