@@ -1,383 +1,293 @@
 # Health Tracker
 
-Dashboard personale per i dati del Samsung Galaxy Watch 7, in esecuzione sulla LAN di casa.
+A self-hosted dashboard for everything your Samsung Galaxy Watch records (runs, workouts, sleep, heart rate, steps, body measurements) plus a gym tracker, an AI meal logger and an AI assistant that can read and edit your data. One Docker container, one SQLite file, your data stays on your machine.
+
+![Tour of the dashboard](docs/screenshots/tour.gif)
 
 ```
-Watch → Samsung Health (telefono) → app HealthSync → server (Docker sul PC) → dashboard
+Galaxy Watch → Samsung Health (phone) → HealthSync app → server (Docker) → dashboard in the browser
 ```
 
-L'app legge direttamente da Samsung Health con il Samsung Health Data SDK. Health Connect non si usa: su telefoni non Samsung, Samsung Health spesso non gli passa nessun dato. Lo storico completo si carica una volta con l'export ZIP di Samsung Health; l'app sincronizza poi gli ultimi giorni.
+> **Status:** beta, built for one person and used daily. The interface is in **Italian** for now; this README and the configuration are in English. It is a single-user app: one token protects writes, there are no accounts.
 
-## Struttura
+## Highlights
 
-| Cartella | Contenuto |
-|---|---|
-| `server/` | Backend FastAPI + SQLite e dashboard web (`server/web/`) |
-| `android/` | App HealthSync per il telefono (`app`) e app Palestra per l'orologio (`wear`), in Kotlin: da aprire con Android Studio |
-| `data/` | Database SQLite (`health.db`), montato nel container |
-| `scripts/seed_demo.py` | Genera corse finte per provare la dashboard |
-| `scripts/food_db/` | Crea il DB alimenti locale (`foods.db`) e il pacchetto da pubblicare |
-| `scripts/exercise_images/` | Crea il pacchetto delle immagini degli esercizi |
+- **Activities and runs** — every workout from the watch, maps, heart-rate zones, splits, cadence, running dynamics, personal records, weekly and monthly trends.
+- **Training load and readiness** — sRPE load, acute/chronic ratio and a readiness score from overnight HRV, sleeping heart rate and sleep duration.
+- **Gym tracker** — block-based programs (straight sets, supersets, circuits, EMOM, AMRAP, intervals), live workouts from the phone browser or from a **Wear OS watch app**, rest timer, history, estimated 1RM, 876 exercises with images.
+- **Sleep** — stages and hypnogram, 7/30-night averages, schedule regularity, overnight recovery.
+- **Every other metric** Samsung Health exports (HRV, SpO₂, steps, floors, body composition, energy score…) with charts, plus the raw rows of the export.
+- **Meals from text or voice** — "yesterday pizza, today oats and a banana for breakfast" becomes structured meals with macros, matched against a local database of **3.16 million foods** (Open Food Facts + USDA). Saved meals, a supplements catalog, goals, weekly trends and a diet-quality score.
+- **AI assistant** on every page: asks the database with tools (or read-only SQL), and proposes edits that only happen after you press *Confirm*. Gemini, Claude or any OpenAI-compatible model, including local ones (Ollama, LM Studio).
+- **Weekly reports** from an AI coach (training, recovery) and on nutrition.
+- **Read-only MCP server**, so Claude Desktop, Claude Code or LM Studio can query your data.
+- **Daily database backups** with one-click restore.
 
-## Avvio del server
+## Screenshots
+
+| | | |
+|---|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) **Dashboard** | ![Run detail](docs/screenshots/run-detail.png) **Run detail** | ![Training load](docs/screenshots/load.png) **Load and readiness** |
+| ![Gym](docs/screenshots/gym.png) **Gym** | ![Workout](docs/screenshots/gym-session.png) **Workout history** | ![Exercise](docs/screenshots/gym-exercise.png) **Exercise progress** |
+| ![Sleep](docs/screenshots/sleep.png) **Sleep** | ![Other data](docs/screenshots/data.png) **Other metrics** | ![Activities](docs/screenshots/activities.png) **Activities** |
+| ![Meals](docs/screenshots/food.png) **Meals** | ![Nutrition analysis](docs/screenshots/food-stats.png) **Nutrition analysis** | ![Dark mode](docs/screenshots/dashboard-dark.png) **Dark mode** |
+
+More in [`docs/screenshots/`](docs/screenshots/), including phone layouts. All screenshots use the demo data from `scripts/seed_demo.py`.
+
+## How this project came to be
+
+I wanted one place for my watch data, my gym sessions and what I eat, without sending everything to yet another cloud. Health Tracker is that place: it runs on a PC at home and I use it every day. It was written with heavy use of AI coding assistants (Claude Code), with me deciding what to build, reviewing and testing every change. Tests cover the server (`server/tests/`) and the watch app logic.
+
+## What you need
+
+| | Required? | Notes |
+|---|---|---|
+| Docker (Linux, or Docker Desktop on Windows/macOS) | yes | ~2.5 GB of disk with the food database |
+| `INGEST_TOKEN` | yes | any long random string; protects every write |
+| Samsung Galaxy Watch + Samsung Health | for automatic sync | other sources: see [Getting your data in](#getting-your-data-in) |
+| `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com), free tier works) | for meal analysis, voice, reports and the default assistant | the rest of the dashboard works without it |
+| `ANTHROPIC_API_KEY` | optional | Claude models for the assistant |
+| A local model (Ollama, LM Studio…) | optional | assistant only, see [Local models](#local-models-and-other-providers) |
+
+**What is tailored to one person:** single user and single token; Italian interface; sync from Samsung Health only (the Health Connect path is not used, see below); timezone defaults to `Europe/Rome` (`TZ_NAME`); the supplements catalog starts with five common supplements you can edit or delete.
+
+## Quick start
 
 ```bash
-cp .env.example .env    # poi imposta INGEST_TOKEN con un valore casuale
+git clone https://github.com/andreadelorenzis/health_tracker.git
+cd health_tracker
+cp .env.example .env        # set INGEST_TOKEN, and GEMINI_API_KEY if you have one
 docker compose up -d --build
 ```
 
-La dashboard è su **http://<ip-del-pc>:8090** (la porta si cambia con `HOST_PORT` nel file `.env`; la 8000 è già usata da Portainer).
+Open **http://localhost:8090** (or `http://<pc-ip>:8090` from the phone; change the port with `HOST_PORT`). To look around with fake data first, see [Demo data](#demo-data).
 
-### Dati scaricati al primo avvio
-Il DB alimenti e le immagini degli esercizi non sono nel repository né nell'immagine Docker. Al primo avvio, se mancano, il server li scarica in background dagli indirizzi `FOOD_DB_URL` ed `EXERCISE_IMAGES_URL` del file `.env`. L'avanzamento si vede in **Impostazioni → Dati scaricati**.
+### Data downloaded on first start
+The food database (`foods.db.gz`, 1.2 GB, 2 GB unpacked) and the exercise images (`exercise-images.zip`, 100 MB) are not in the repository or the Docker image. On first start the server downloads them in the background from `FOOD_DB_URL` and `EXERCISE_IMAGES_URL` in `.env`, which point to the [`data-2026.11.25` release](https://github.com/andreadelorenzis/health_tracker/releases/tag/data-2026.11.25). Progress is shown in **Impostazioni → Dati scaricati** (Settings → Downloaded data).
 
-- Accanto a ogni file deve esserci il suo checksum (stesso indirizzo + `.sha256`, formato di `sha256sum`), oppure lo si fissa con `FOOD_DB_SHA256` / `EXERCISE_IMAGES_SHA256`.
-- Il file scaricato resta come `.part` finché il checksum non torna. Il DB si decomprime in `foods.db.tmp` e diventa `foods.db` con un rename solo dopo il controllo; le immagini si estraggono in `data/exercises.tmp/` e il segno `data/exercises/.complete` si scrive per ultimo. Un download interrotto non lascia quindi mai un DB a metà: al riavvio riprende dal punto in cui era (se il server lo permette) o ricomincia.
-- Se il checksum non torna il file si scarta e si riprova al riavvio successivo. Serve spazio libero per circa 2,8 volte il pacchetto del DB (3,5 GB), il server lo controlla prima di partire.
-- **Release GitHub**: gli URL sono quelli degli asset, `https://github.com/<utente>/<repo>/releases/download/<tag>/foods.db.gz` (il `.sha256` è un asset accanto). Se il repository è privato serve `GITHUB_TOKEN`, un token fine-grained con accesso in sola lettura a *Contents* di quel repository: il server usa l'API di GitHub e segue il redirect all'indirizzo firmato senza inviargli il token.
-- `AUTO_DOWNLOAD=false` spegne i download: i file si possono mettere a mano (il DB con `docker cp foods.db health-tracker:/food-db/`). Quelli già presenti non si riscaricano.
+- Each file is checked against its `.sha256` published next to it (or against `FOOD_DB_SHA256` / `EXERCISE_IMAGES_SHA256` if you pin them).
+- The download stays a `.part` file until the checksum matches. The database is unpacked to `foods.db.tmp` and renamed to `foods.db` only after it opens and looks valid; images are extracted to `data/exercises.tmp/` and the `data/exercises/.complete` marker is written last. An interrupted download never leaves a half-written database: on the next start it resumes (HTTP `Range`) or starts over.
+- A wrong checksum discards the file; the server retries on the next start. Free space is checked first (about 2.8× the database package).
+- `AUTO_DOWNLOAD=false` disables downloads; files can be put in place by hand (`docker cp foods.db health-tracker:/food-db/`). Files already present are never downloaded again.
+- Private GitHub releases work too: set `GITHUB_TOKEN` (fine-grained, read-only *Contents* on that repository). The server goes through the GitHub API and follows the redirect to the signed URL without sending the token there.
 
-### Avvio automatico e accesso dalla LAN
-- Il container ha `restart: unless-stopped`, quindi riparte da solo quando parte Docker. Per far partire Docker all'avvio del PC: `sudo systemctl enable docker`.
-- Se il firewall `ufw` è attivo: `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`.
-- Conviene assegnare al PC un **IP fisso** dal router (prenotazione DHCP), così l'URL nell'app non cambia.
-- Il server risponde solo quando il PC è avviato su **Linux**. Se il PC è su Windows o spento, l'app riprova più tardi, e i dati non si perdono perché restano su Samsung Health.
+### Running on a home server
+- The container has `restart: unless-stopped`. On Linux, `sudo systemctl enable docker` starts it at boot.
+- With `ufw`: `sudo ufw allow from 192.168.0.0/16 to any port 8090 proto tcp`.
+- Give the server a fixed IP (DHCP reservation in the router) so the phone app keeps working.
+- When the server is off, the phone app retries later; nothing is lost, the data stays in Samsung Health.
+- **Do not expose it to the Internet as is.** It is plain HTTP with a single token, and the data is health data. Use a VPN such as Tailscale or WireGuard to reach it from outside.
 
-## Import dello storico (export Samsung Health)
+## Getting your data in
 
-1. Sul telefono: Samsung Health → ⋮ → Impostazioni → **Scarica dati personali**. Si ottiene uno ZIP oppure una cartella `samsunghealth_...`.
-2. Copia l'export in `data/` e lancia l'import:
+### Samsung Health export (history)
+1. On the phone: Samsung Health → ⋮ → Settings → **Download personal data**. You get a ZIP or a `samsunghealth_...` folder.
+2. Copy it into `data/` and import it:
 
 ```bash
-# anteprima, senza scrivere nel DB
-docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_xxx.zip --dry-run
-# import vero
+docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_xxx.zip --dry-run   # preview
 docker compose exec server python -m app.importers.samsung_export /data/samsunghealth_xxx.zip
 ```
 
-In alternativa puoi caricarlo via HTTP:
+or upload it over HTTP: `curl -H "Authorization: Bearer $INGEST_TOKEN" -F file=@export.zip http://localhost:8090/api/import/samsung-export`.
+
+The import takes every workout (runs, automatic walks, other workouts) and **everything else in the export**: sleep with stages, heart rate, HRV, breathing, steps, floors, calories, weight, energy score and every other dataset, plus the raw rows. It can be repeated without duplicates; about 25 seconds for 80 days of data. An activity that arrives both from the export and from the app is merged when start and end match within ±60 s.
+
+### HealthSync, the Android app (ongoing sync)
+The app reads directly from Samsung Health with the **Samsung Health Data SDK**. Health Connect is not used: on non-Samsung phones Samsung Health often passes it no data at all.
+
+1. Download the SDK from [developer.samsung.com](https://developer.samsung.com/health/data/overview.html) (Samsung account needed) and copy `samsung-health-data-api-1.1.0.aar` into `android/app/libs/`. It is not in this repository because of its license; for another version, update the file name in `android/app/build.gradle.kts`.
+2. Enable **developer mode** in Samsung Health: Settings → About Samsung Health → Developer mode (Samsung Health Data SDK) → allow data read. Without it Samsung Health refuses access to apps it has not approved.
+3. Open `android/` in Android Studio, build and install on the phone (Run ▶ with USB debugging, or *Build → Build APK(s)*).
+4. In the app:
+   - **Grant permissions**: workouts and their routes (for maps), then sleep, heart rate, steps, weight, oxygen, skin temperature, floors and energy score. Anything you do not grant is skipped.
+   - **Server**: `http://<pc-ip>:8090` and your `INGEST_TOKEN`, then *Test connection*.
+   - **Sync now** for the first sync (last 30 days). After that it syncs by itself when the phone joins a Wi-Fi network and every 30 minutes while on Wi-Fi. On Xiaomi/MIUI allow **Autostart** and set battery saver to **No restrictions**, or the system kills it in the background.
+
+Running dynamics, VO₂max, sweat loss and thresholds come **only from the export** (the SDK does not expose them); per-sample cadence and the other metrics also come through the app.
+
+Other watches (Garmin, Amazfit, files from Strava, GPX/FIT) are not supported yet; the ingest API (`POST /api/ingest/runs`, `/api/ingest/sleep`, `/api/ingest/metrics`) is the place to plug them in.
+
+## Features in detail
+
+### Dashboard and modules
+The home page is a grid of cards: this week's kilometres and training, last night, today's calories and macros, metrics of your choice, coach report, weekly volume, records, a quick question to the assistant and more. **Modifica** (Edit) adds cards from a catalog, removes, reorders (drag or arrows), renames and resizes them. The layout is stored on the server, so phone and PC see the same dashboard.
+
+Activities, Runs, Gym, Sleep and Meals are **modules** you can switch off in Settings → Modules (or with `MODULES` in `.env`, or `PUT /api/modules`). A disabled module disappears from menus and dashboard, and its tools are no longer given to the assistant, coach and MCP. Data, import and API keep working.
+
+### Training load and readiness (`#/load`)
+- **Load**: minutes × intensity of each workout (sRPE). Intensity comes from the session RPE in the gym tracker, else from average heart rate relative to `HR_MAX`, else from a typical value for the activity type.
+- **Acute/chronic ratio**: last 7 days over the weekly average of the last 4 weeks. 0.8–1.3 is in line with previous weeks; above 1.5 the risk of overload grows.
+- **Readiness** (0–100): last night's HRV and sleeping heart rate against your 30-day average, plus sleep duration against 7.5 h.
+
+Simple estimates, not medical advice. The assistant reads them with the `training_load` tool.
+
+### Activities and runs
+All workouts with a chart by day, week or month, filters by type and a calendar. Runs have their own page and are the only activities that count for personal records. Sessions shorter than `MIN_ACTIVITY_S` (default 60 s) stay in the database but are hidden.
+
+**Run detail**: map, heart rate with zone bands, pace, per-sample cadence, altitude, splits, best efforts in the run (with 🏆/🥈/🥉 badges when they are among your all-time best), running dynamics (stiffness, ground contact, flight time, vertical oscillation, asymmetry) and more.
+
+### Gym
+- **Programs** made of blocks: straight sets, supersets, circuits, EMOM, AMRAP, intervals. Each set has a type (warm-up, normal, drop, to failure, AMRAP), reps or a range (8–12), weight and duration. Drag ⠿ to reorder.
+- **Live workout** (`#/gym/session`) from the phone browser: one row per set, ✓ to complete, rest timer that stays visible while scrolling, exercise swap, free workouts, exercises created on the fly. Every change is sent to the server immediately and kept on the phone if the server is unreachable.
+- **Exercise library**: 876 exercises from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (public domain), two images each, English instructions; about 270 have an Italian name and search works in both languages. Custom exercises with your own notes and video links.
+- **History and progress**: sets with target, done and rest; weekly volume, sets per muscle group, personal records (Epley estimated 1RM), per-exercise charts.
+- **Activities**: a finished workout becomes a "Palestra" activity. When the watch also recorded a workout overlapping it by at least 80%, the two are linked and the sets get heart rate from the watch.
+- **Measurements and photos**: weight, body fat and circumferences with trends; progress photos and videos with side-by-side comparison. Photos and videos are private: they live in `data/media/progress/`, need the token even to view, and are never given to the assistant or MCP.
+
+#### Wear OS watch app (`android/wear`)
+The workout on the wrist: start a program sent from the phone, see the current set and target, ✓ / ↶ / next exercise, wheels to change sets, reps and weight, a live data page (duration without pauses, heart rate coloured by zone, calories), pause and resume. Heart rate and calories come from Health Services. Programs are edited only on the dashboard; the watch sends back the recorded workout.
+
+The watch app has the same applicationId as HealthSync (`io.github.andreadelorenzis.healthsync`) and talks to it over the Wearable Data Layer; HealthSync forwards everything to the server (`PUT /api/gym/sessions/{uuid}`, idempotent) and retries when the network is back. The workout survives the watch being away from the phone and the app being killed. Build both apps on the same machine (same debug key) or they will not talk: `./gradlew :app:assembleDebug :wear:assembleDebug`, then install the watch APK with `adb` over Wi-Fi debugging.
+
+### Sleep and other metrics
+**Sleep** (`#/sleep`): last night with score, stages and hypnogram, stages for the last 14/30/90 nights, 7- and 30-night averages, schedule regularity, overnight heart rate and HRV, every sleep including naps. A night belongs to the day you wake up. Nights without the watch can be added by hand.
+
+**Other data** (`#/data`): every other Samsung Health metric grouped by category (heart, activity, body, sleep and recovery), each with its chart and table, plus the **raw rows** of every dataset in the export, nothing dropped except preferences, badges and social data.
+
+### Meals
+Type or dictate what you ate. One meal ("80 g pasta with tomato sauce, an apple and 6 g of creatine") or several ("last night pizza, this morning coffee and rusks, lunch at 13:30 rice and chicken"). There are no date, time or meal-type pickers: the AI infers them from the text.
+
+1. A first Gemini call splits the text into meals with type, day ("yesterday", "Monday") and optional time.
+2. For each meal Gemini (`FOOD_LLM_MODEL`) splits the foods and looks each one up, first in your **personal catalog**, then in the **food database**. Missing fibre values (common on EU labels) are estimated separately.
+3. The steps appear live under the input box. The analysis runs on the server: reloading the page or switching device picks it up where it is.
+4. You review a preview per meal (type, day, time, quantities), then **Save**. Values are recomputed by the server from the per-100 g data. Pieces stay pieces with estimated grams ("1 pc (≈118 g)").
+
+Also: **food groups** for every item (used by the score), **goals** (healthy diet, cut, maintain, bulk, with defaults from EU reference intakes), editing of past meals and of per-100 g values, **voice input** (browser dictation, or recording transcribed by Gemini), **saved meals** and a **supplements catalog** logged with one tap, an **analysis** tab (7/30-day averages against goals, weekly trends, calories by meal type, most frequent foods, supplement adherence) and a weekly **diet score** (half diet quality, inspired by HEI-2020, AHEI-2010 and DQI-I; half goal adherence; formulas in `server/app/food/score.py`).
+
+Meal texts and audio are sent to Google (Gemini). With the free Gemini tier, several meals at once can hit the rate limit: the client retries, the analysis is just slower. Gemini's free tier is also sometimes overloaded; then the analysis fails and can be retried.
+
+#### Food database
+`foods.db` is a separate SQLite file opened read-only, in the Docker volume `food-db` (`/food-db/foods.db`), not in `data/`: on Docker Desktop a folder mounted from Windows or macOS makes searches up to ten times slower, while a volume is as fast as on Linux. It is not personal data, so it is not backed up; delete the volume and it is downloaded again.
+
+It contains [Open Food Facts](https://world.openfoodfacts.org) products (**ODbL**: © Open Food Facts contributors; the derived database is under ODbL) and generic foods from [USDA FoodData Central](https://fdc.nal.usda.gov) (public domain). Search is vector + full text: a multilingual embedding model (`paraphrase-multilingual-MiniLM-L12-v2` via fastembed, shipped in the image) over binary vectors kept in memory (~150 MB), re-ranked by cosine similarity, plus FTS5 on names and brands (exact names first). A search takes 0.2–0.4 s.
+
+To build it yourself from the sources (Open Food Facts `food.parquet` from [Hugging Face](https://huggingface.co/datasets/openfoodfacts/product-database), FoodData Central *Foundation Foods* and *SR Legacy* JSON):
 
 ```bash
-curl -H "Authorization: Bearer $INGEST_TOKEN" -F file=@export.zip http://localhost:8090/api/import/samsung-export
+python -m venv .venv-fooddb && .venv-fooddb/bin/pip install -r scripts/food_db/requirements.txt
+.venv-fooddb/bin/python scripts/food_db/build_food_db.py --off food.parquet \
+    --fdc-foundation FDC_foundation_foods.json --fdc-sr FDC_SR_legacy.json --out-dir release/ [--gpu]
 ```
 
-L'import prende tutti gli allenamenti (corse, camminate anche automatiche, altri allenamenti) e **tutto il resto dell'export**: sonno con le fasi, frequenza cardiaca, HRV, respirazione, passi, piani, calorie, peso, punteggio energia e ogni altro dataset. Si può ripetere senza creare duplicati. Sul mio export (80 giorni) impiega circa 25 secondi e il database cresce di circa 40 MB. Un'attività che arriva sia dall'export sia dall'app viene unita in una sola, se inizio e fine coincidono entro ±60 s.
+About 10 minutes with an NVIDIA GPU (`--gpu`, see the requirements file), a few hours on CPU. It also writes `foods.db.gz` and its `.sha256`, ready to publish. IDs are the source ones (barcode, fdcId), so saved meals stay linked across rebuilds. A [TiDB Cloud](https://tidbcloud.com) backend is still available with `FOOD_DB=tidb` and `TIDB_*`.
 
-## App Android (HealthSync)
+### AI assistant
+The **Assistente** button at the bottom right of every page opens a chat with your data. It keeps the conversation while you move between pages.
 
-1. **Samsung Health Data SDK**: scaricalo da [developer.samsung.com](https://developer.samsung.com/health/data/overview.html) (serve un account Samsung) e copia `samsung-health-data-api-1.1.0.aar` in `android/app/libs/`. Il file è escluso da git per la licenza Samsung. Con una versione diversa, aggiorna il nome in `android/app/build.gradle.kts`.
-2. **Modalità sviluppatore di Samsung Health**: Samsung Health → Impostazioni → Informazioni su Samsung Health → Modalità sviluppatore (Samsung Health Data SDK) → attiva la lettura dati. Senza, Samsung Health rifiuta l'accesso: un'app personale non approvata da Samsung funziona solo così.
-3. Apri la cartella `android/` con Android Studio. Se ti propone di aggiornare AGP o le dipendenze, accetta pure.
-4. Compila e installa sul telefono: Run ▶ con il debug USB attivo, oppure *Build → Build APK(s)*.
-5. Nell'app:
-   - **Concedi permessi**: la schermata di Samsung Health. Abilita gli allenamenti e i relativi percorsi (per le mappe), e poi sonno, frequenza cardiaca, passi, peso, ossigeno, temperatura cutanea, piani e punteggio energia per le sezioni Sonno e Altri dati. Quelli che non concedi vengono semplicemente saltati.
-   - **Server**: URL `http://<ip-pc>:8090` e il token `INGEST_TOKEN` del file `.env`, poi *Prova connessione*.
-   - **Sincronizza ora** per la prima sincronizzazione (ultimi 30 giorni). Dopo, la sincronizzazione parte da sola appena il telefono torna su un Wi-Fi (dopo essere passato ai dati mobili) e ogni 30 minuti mentre è sul Wi-Fi. Su Xiaomi/MIUI concedi a HealthSync **Avvio automatico** (Sicurezza → Autorizzazioni → Avvio automatico) e **Risparmio batteria → Nessuna restrizione**, altrimenti il sistema la blocca in background. Oltre agli allenamenti invia sonno (con le fasi) e metriche: si uniscono a quelli dell'export senza doppioni.
+- **Questions** are answered with tools: activities, run summaries, records, sleep, metrics, meals, daily totals, gym progress, food search, and `query_sql` for anything else. Each answer shows the steps taken and the tokens used.
+- **Edits** (meals, catalog, activities, gym programs and workouts, measurements, goals, modules) appear as a card with a preview: **nothing happens until you press Confirm**, and every confirmed edit can be undone.
+- **Safety**: `query_sql` runs on a read-only SQLite connection, one SELECT at a time, no `ATTACH`/`PRAGMA`/extensions, 3 s timeout, 200 rows max. Write tools touch one record per call, at most 5 per message, validated with the same limits as the API. On confirm the server runs the arguments it stored (the ones shown in the card), not anything sent by the browser. Every edit is logged in `agentaction` with the previous state.
+- **Privacy**: questions and the data read by tools go to the model provider.
 
-## Dashboard
-
-La home (`#/`) è una dashboard di card con i dati principali: km della settimana, allenamento della settimana, ultima notte, calorie di oggi, metriche a scelta con l'andamento, report del coach, volume settimanale, record, domanda veloce all'assistente e altre.
-
-Con **Modifica** si aggiungono card dal catalogo, si tolgono, si riordinano (trascinandole o con le frecce), si rinominano, si cambia la larghezza e, per la card "Metrica a scelta", la metrica e il periodo. **Ripristina predefinita** torna al layout iniziale. Il layout è salvato sul server, quindi telefono e PC vedono la stessa dashboard. Le card di dati non ancora presenti (per esempio il sonno prima del primo import) non compaiono.
-
-### Moduli
-
-Attività, Corse, Palestra, Sonno e Pasti si accendono e si spengono da Impostazioni → Moduli, dall'assistente (`set_modules`, con conferma) o con `PUT /api/modules`. La scelta è salvata sul server e vale per tutti i dispositivi: un modulo spento sparisce dal menu e dalla dashboard, e i suoi tool non vengono più dati all'assistente, al coach e all'MCP (il report dell'alimentazione non si genera più da solo con i Pasti spenti). I dati restano, l'importazione continua e le API rispondono ancora, quindi riaccendendolo torna tutto com'era. Finché non si sceglie nulla valgono i moduli della variabile `MODULES` del `.env` (vuota = tutti).
-
-## Carico e recupero
-
-La pagina `#/load` (dalla card "Prontezza e carico" della dashboard) stima ogni giorno:
-
-- **Carico**: minuti × intensità di ogni allenamento (metodo sRPE). L'intensità è la fatica percepita della sessione di palestra se c'è, altrimenti viene dalla FC media rispetto a `HR_MAX`, altrimenti da un valore tipico per il tipo di attività (le camminate automatiche valgono poco).
-- **Rapporto acuto/cronico**: carico degli ultimi 7 giorni diviso la media settimanale delle ultime 4 settimane. Tra 0,8 e 1,3 il carico è in linea con le settimane precedenti; sopra 1,5 il rischio di sovraccarico cresce; sotto 0,8 è una fase di scarico.
-- **Prontezza** (0-100): HRV e FC nel sonno della notte rispetto alla tua media dei 30 giorni prima, più la durata del sonno rispetto a 7 ore e mezza.
-- **Avvisi**: carico molto sopra la media, prontezza bassa per più giorni, HRV sotto la media per più notti.
-
-Sono stime semplici, non dati medici. L'assistente le legge con il tool `training_load` e il report del coach le usa.
-
-## Attività
-
-La sezione **Attività** (`#/activities`) mostra tutti gli allenamenti: corse, camminate rilevate in automatico dall'orologio, allenamenti di forza, "altro allenamento" e così via. La pagina **Corse** (`#/runs`) mostra solo le corse, e solo le corse contano per i record personali.
-
-Le sessioni più corte di `MIN_ACTIVITY_S` secondi (default 60: allenamenti avviati e annullati) restano nel database ma non compaiono in liste, statistiche e record. La casella **brevi** della pagina Attività le mostra di nuovo.
-
-- **Grafico**: il tempo di allenamento con i tab **Giorni** (14 giorni), **Settimane** (12) e **Mesi** (12), con le frecce per andare indietro nel tempo. La linea tratteggiata è la media, l'etichetta "max" è il periodo con più allenamento.
-- **Metriche**: il tempo totale e, sotto, distanza, calorie, durata media di un allenamento e numero di sessioni.
-- **Filtri**: toccando una barra si vedono solo le attività di quel giorno, settimana o mese. Il menu a tendina filtra per tipo e mostra solo i tipi presenti nei dati.
-- **Calendario** (icona in alto a destra): un mese alla volta, con il colore più intenso nei giorni con più allenamento. Toccando un giorno se ne vedono le attività. Il pulsante **Oggi** torna al giorno corrente.
-
-Lo storico arriva dall'import dell'export Samsung (vedi sopra), le attività nuove dall'app HealthSync.
-
-**Dettaglio di una corsa**: mappa, frequenza cardiaca con le zone, passo, **cadenza campione per campione**, splits, altitudine e i migliori tempi della corsa, con il badge 🏆 Record / 🥈 2° / 🥉 3° tempo quando sono tra i tuoi migliori di sempre su quella distanza. Sotto:
-- **Tecnica di corsa**: rigidità, tempo di contatto, tempo di volo, oscillazione verticale, regolarità e asimmetria, con la media, il giudizio dell'orologio (da migliorare / nella media / ottimo), la quota di tempo per giudizio e l'andamento durante la corsa;
-- **Altre metriche**: passi totali, VO2max, sudore perso, cadenza massima, passo più veloce, FC minima e a riposo, soglie aerobica e anaerobica, quote, tratti in salita e discesa, potenza.
-
-La tecnica di corsa, il VO2max, il sudore perso e le soglie arrivano **solo dall'export** (il Samsung Health Data SDK usato da HealthSync non li espone); cadenza campione per campione e le altre metriche arrivano anche con la sincronizzazione.
-
-## Palestra
-
-La sezione **Palestra** (`#/gym`) è un workout tracker completo:
-
-- **Programmi**: allenamenti salvati, fatti di blocchi (serie classiche, superserie, circuiti a giri, EMOM, AMRAP, intervalli). Ogni esercizio ha le sue serie con tipo (riscaldamento, normale, drop set, a cedimento, max ripetizioni), ripetizioni o intervallo (8-12), kg e secondi. Nel costruttore blocchi, esercizi e serie si riordinano trascinando la maniglia ⠿.
-- **Allenamento** (`#/gym/session`): ogni blocco è una card con i suoi esercizi; i blocchi si aggiungono (in fondo), si rinominano (✎) e si eliminano (✕). L'esercizio corrente è aperto: una riga per serie (ripetizioni e kg modificabili riga per riga, oppure su tutte con la riga «Tutte»), ✓ per completare la serie attiva, ＋ per aggiungerne una, ✕ per eliminarla, ⠿ per riordinarle. Si passa all'esercizio successivo solo con **Esercizio completato** (le serie non fatte restano come saltate). Gli esercizi ancora da fare si aprono e si impostano allo stesso modo, ma senza i pulsanti di completamento; quelli completati si aprono in sola lettura. Nelle superserie e nei circuiti, dopo ogni serie si passa all'esercizio successivo del blocco. **Allenamento libero**: si parte da una card vuota e si aggiungono gli esercizi man mano. Durante l'allenamento il pulsante dell'Assistente IA non c'è, per non coprire «Termina».
-  - **Recupero**: dopo ogni serie completata, in alto compare un cronometro che resta in vista scorrendo la pagina e riparte a ogni ✓. Il recupero effettivo (dal completamento precedente) si salva su ogni serie e si vede nello storico. Se ti dimentichi di premere ✓ e il recupero risulta più lungo, **−10 s** toglie 10 secondi a ogni tocco (non si scende sotto zero).
-  - **✎ Cambia**: sostituisce l'esercizio con un altro della libreria, tenendo le serie. C'è anche nel costruttore dei programmi.
-  - **Esercizio libero**: se nella scelta dell'esercizio la ricerca non trova quello che fai, «＋ Crea “testo cercato”» lo crea (muscolo facoltativo) e lo aggiunge subito.
-  - **Se il browser si chiude o si blocca**: ogni modifica va subito al server, e una copia resta nel telefono. Se il server non la riceve (niente Wi-Fi, server spento), in alto compare «modifiche non ancora inviate» e la dashboard riprova ogni 20 secondi; riaprendo la pagina riparte dalla copia nel telefono e la invia.
-- **Salvare la struttura nel programma**: le modifiche durante l'allenamento cambiano la sessione. Il pulsante **Salva programma** si attiva quando esercizi, serie, ripetizioni o pesi sono diversi dal programma di partenza e lo aggiorna subito (per un allenamento libero ne crea uno nuovo). A fine allenamento, se c'è qualcosa di cambiato, la dashboard chiede se salvarlo. È l'unica modifica ai programmi permessa durante un allenamento: per il resto il server le rifiuta, anche dall'assistente.
-- **Esercizi**: libreria di 876 esercizi da [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (pubblico dominio, Unlicense), con due immagini ciascuno e le istruzioni in inglese. I circa 270 più comuni hanno il nome italiano; la ricerca funziona in italiano e in inglese. Le immagini (1.746, circa 100 MB) arrivano tutte insieme al primo avvio se `EXERCISE_IMAGES_URL` è impostato (vedi **Dati scaricati al primo avvio**) e restano in `data/exercises/`; senza, ognuna si scarica da GitHub la prima volta che apri l'esercizio, sempre dalla stessa versione di free-exercise-db. Il pacchetto si crea con `python scripts/exercise_images/build_pack.py --out-dir release/`. Il dataset non ha video: c'è un link "Cerca video" e puoi salvare il link di un tutorial. Puoi creare esercizi personalizzati, anche al volo dalla scelta dell'esercizio. Gli affondi bulgari si trovano cercando «bulgaro».
-- **Storico e progressi**: per ogni allenamento serie con obiettivo, fatto e recupero, e la fatica percepita (anche nell'elenco e nella card della Dashboard); volume per settimana, serie per gruppo muscolare, record personali (1RM stimato con la formula di Epley), storico di ogni esercizio con il grafico.
-- **Attività**: un allenamento terminato diventa un'attività di tipo «Palestra», con il nome della sessione come titolo. Con l'app Palestra dell'orologio ha gli stessi dati di un «Altro allenamento» di Samsung Health: durata senza pause, FC media e massima, grafico, tempo nelle zone, calorie. Non serve avviare anche l'allenamento di Samsung Health.
-  - Se l'orologio ha registrato comunque un «Altro allenamento» o un allenamento con i pesi, la sessione si collega a quello quando i due si sovrappongono per almeno l'80% del più lungo. Vale sia se la palestra parte prima sia se parte dopo. Una camminata rilevata durante l'allenamento non si collega.
-  - L'attività collegata diventa «Palestra» e resta così anche quando l'orologio la risincronizza. Tiene i dati di Samsung; battito e calorie dell'app Palestra riempiono solo quelli che mancano.
-  - Ogni serie riceve FC media e massima dai campioni dell'attività.
-- **Misure e foto**: peso, % grasso e circonferenze con l'andamento; foto e video di progresso con confronto affiancato. **Foto e video sono privati**: stanno in `data/media/progress/`, si vedono solo con il token (anche in lettura) e non sono accessibili né all'assistente né all'MCP.
-
-L'assistente può fare tutto quello che fa l'interfaccia (creare e modificare programmi, avviare l'allenamento, segnare serie, aggiungere esercizi, terminare, registrare misure), sempre con la conferma. Quando c'è un allenamento in corso lo sa, e le richieste di modifica riguardano la sessione.
-
-Sul telefono la palestra si usa dalla dashboard nel browser: non c'è un'app apposta.
-
-### App per l'orologio (Galaxy Watch, Wear OS)
-Il modulo `android/wear` è l'allenamento al polso. Gli esercizi si decidono solo nel builder della dashboard: sull'orologio si cambiano numero di serie, ripetizioni e kg, e al telefono va solo l'allenamento registrato. I programmi non cambiano mai dall'orologio.
-
-- **Home**: i programmi arrivati dal telefono. Toccandone uno si apre la sua pagina con il nome, il numero di esercizi e tre pulsanti:
-  - **▶** avvia l'allenamento;
-  - **Obiettivi** (matita): serie, ripetizioni e kg di ogni esercizio. Restano solo sull'orologio e valgono quando avvii quel programma; «Ripristina» torna ai valori del programma;
-  - **Impostazioni** (ingranaggio): vibrazione a fine serie, schermo sempre acceso, avviso con vibrazione quando il battito supera una soglia. Valgono per tutti i programmi.
-- **Allenamento**, schermate a scatto:
-  - **sopra**: il riepilogo con tutti gli esercizi (attivo e completati in evidenza); toccandone uno si vedono serie, ripetizioni, peso e battito;
-  - **all'avvio** (e ogni volta che torni sull'app): l'esercizio attivo con la serie («Serie 2 di 4») e l'obiettivo della serie (ripetizioni × kg), ✓ per completare la serie, ↶ per annullare, » per passare all'esercizio successivo. ↶ sulla prima serie torna all'esercizio precedente (anche dopo un » premuto per sbaglio);
-  - **sotto**: un esercizio da fare per schermata;
-  - la ✎ accanto alle serie apre la rotella del numero di serie, poi l'elenco delle serie: toccandone una si cambiano ripetizioni e kg con le rotelle;
-  - **sopra l'esercizio attivo**: la pagina **Dati**, come nell'app Allenamento di Samsung Health: durata senza pause, battito colorato per zona (Z1–Z5, con la FC massima impostata nella dashboard), calorie, FC media e massima;
-  - battito e durata sempre visibili in alto; FC media e massima si registrano per ogni serie;
-  - **indietro mette in pausa**, con **Termina** e **Riprendi**, come per la corsa;
-  - **attività in corso** di Wear OS: durante l'allenamento l'icona sul quadrante riporta all'app.
-- **Riepilogo finale** (dopo Termina): tempo totale, FC media e massima, calorie, grafico del battito, tempo nelle zone, esercizi fatti con le serie.
-- **Misure**: battito e calorie arrivano da Health Services, con un allenamento «pesi» come quello di Samsung Health. Se un'altra app ha già un allenamento in corso, l'app Palestra non lo interrompe: legge il battito dal sensore, senza calorie. Le calorie richiedono il permesso «Attività fisica», chiesto al primo avvio.
-
-Come funziona il collegamento:
-
-- **Il ponte è HealthSync**: l'app dell'orologio ha lo stesso applicationId di HealthSync (`it.andrea.healthsync`) ed è nello stesso progetto `android/`, quindi si parlano con il Wearable Data Layer. All'apertura l'orologio chiede a HealthSync i programmi e l'eventuale allenamento in corso sul server (si può iniziare dalla dashboard e continuare al polso).
-- **Ogni modifica** fatta sull'orologio arriva al telefono, che la salva sul server (`PUT /api/gym/sessions/{uuid}`, idempotente). Se il server non è raggiungibile (es. in palestra senza VPN), HealthSync tiene l'ultima versione di ogni allenamento e riprova da solo quando torna la rete, oppure con «Invia ora» nella card **Palestra sull'orologio**.
-- **Offline**: l'allenamento resta sull'orologio anche senza telefono vicino e parte appena il telefono torna collegato. Se il telefono non risponde, l'orologio riprova da solo con attese crescenti, anche dopo un riavvio, e appena riceve un messaggio da HealthSync.
-- **Se l'app si chiude all'improvviso**: serie e pause sono già salvate sull'orologio a ogni modifica, il battito ogni 5 s, le calorie ogni 30 s. Android riavvia il servizio e l'allenamento riprende: se l'allenamento di Health Services è ancora attivo le calorie proseguono, altrimenti ne parte uno nuovo che si somma. Riaprendo l'app si torna all'esercizio attivo.
-- **Cosa viaggia**: durante l'allenamento, a ogni modifica, la sessione con durata e calorie. A fine allenamento anche il battito (un punto ogni 5 s), che sul server diventa il grafico e le zone dell'attività. Battito e calorie restano sull'orologio finché il server non conferma di aver salvato la sessione completata.
-- **Installazione**: compila con Android Studio (progetto `android/`, configurazioni `app` e `wear`) oppure `./gradlew :app:assembleDebug :wear:assembleDebug`. Le due app vanno compilate sullo stesso PC (stessa chiave debug), altrimenti non si parlano. Sull'orologio attiva Opzioni sviluppatore → Debug ADB e Debug wireless, associa il PC (`adb pair <ip>:<porta-associazione>`), poi `adb connect <ip>:<porta>` e `adb -s <ip>:<porta> install -r android/wear/build/outputs/apk/debug/wear-debug.apk`. Al primo avvio concedi frequenza cardiaca e notifiche.
-
-## Sonno
-
-La sezione **Sonno** (`#/sleep`) mostra l'ultima notte registrata (durata, orari, punteggio, fasi con l'ipnogramma), le ultime 30 notti divise per fase, le medie a 7 e 30 notti, la regolarità degli orari e l'elenco di tutti i sonni, pisolini compresi. Una notte è attribuita al giorno del risveglio.
-
-## Altri dati
-
-La sezione **Altri dati** (`#/data`) raccoglie tutto quello che arriva da Samsung Health oltre ad allenamenti e sonno:
-
-- **Metriche**, raggruppate per categoria (cuore, attività, corpo, sonno e recupero): frequenza cardiaca, HRV, FC e HRV nel sonno, passi, distanza, piani, calorie, tempo attivo, peso e composizione corporea, respirazione, punteggio energia, indice AGEs e altre. Ogni metrica ha il suo grafico con il periodo a scelta (7, 30, 90 giorni, 1 anno, tutto) e la tabella dei valori.
-- **Dati grezzi**: le righe originali di tutti i file dell'export, con tutte le colonne, sfogliabili per dataset. Niente viene scartato, tranne preferenze, badge e dati social.
-
-L'assistente legge sonno e metriche con tool dedicati (`sleep_summary`, `metric_series`...) e i dati grezzi con `query_sql`.
-
-## Pasti
-
-La sezione **Pasti** della dashboard (`#/food`) registra quello che mangi a partire da un testo scritto o dettato. Può essere un pasto solo ("80 g di pasta al pomodoro, una mela e 6 g di creatina") o più pasti insieme ("ieri sera pizza, oggi a colazione caffè e fette biscottate, a pranzo alle 13:30 riso e pollo"). Non ci sono selettori di data, ora o tipo di pasto: li deduce l'AI dal testo.
-
-1. Una prima chiamata a Gemini divide il testo nei singoli pasti, ciascuno con tipo, giorno («ieri», «lunedì»...) ed eventuale ora. Senza ora vale l'orario tipico (08:00, 13:00, 16:30, 21:00). Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello invece di crearne un altro. Se il testo non nomina nessun pasto, è un pasto solo, del tipo che corrisponde all'ora attuale.
-2. Per ogni pasto, due alla volta, Gemini (`FOOD_LLM_MODEL`) divide il testo nei singoli alimenti e li cerca, uno alla volta:
-   - prima nel **catalogo personale**, che sta nel SQLite locale;
-   - poi nel **DB alimenti**: Open Food Facts + USDA FoodData Central, circa 3,15 milioni di alimenti, con ricerca vettoriale e full-text su nome e marca (vedi sotto **DB alimenti**).
-   - **Fibre mancanti**: nel DB le fibre mancano spesso (in UE sono facoltative in etichetta) e risultano 0. Per le voci del DB con fibre a 0, una chiamata a Gemini senza ricerca stima il valore tipico per 100 g. Tocca solo le fibre, non il catalogo personale né gli integratori, e resta nel limite fisico (proteine + carboidrati + grassi + fibre ≤ 100 g). Alimenti senza fibre come carne, latticini e bevande restano a 0. La stima non compare nell'anteprima, solo nei log del container; se la chiamata fallisce le fibre restano a 0.
-3. Sotto la casella compaiono i passi del motore: ricerche, risultati, errori degli shard. Gli stessi passi finiscono anche nei log del container (`docker compose logs -f`). L'analisi gira sul server, non nel browser: ricaricando la pagina o cambiando scheda continua, e tornando su Pasti riprende dal punto in cui è arrivata, anche da un altro dispositivo.
-4. Controlli l'anteprima, divisa per pasto: puoi correggere tipo, giorno e ora di ogni pasto e le quantità, togliere voci o un pasto intero, poi premi **Salva**. Anche le correzioni dell'anteprima restano sul server finché non salvi o annulli. Il server ricalcola i valori dai dati per 100 g del DB.
-   - **Quantità**: gli alimenti contati a pezzi restano in pezzi con i grammi stimati («1 pz (≈118 g)»); le misure di casa (cucchiai, tazze, fette) diventano grammi stimati («30 g (stimato)»).
-
-Configurazione nel file `.env`: `GEMINI_API_KEY` e il DB alimenti. Senza uno dei due la sezione mostra lo storico, ma non analizza nuovi pasti. Con la chiave gratuita di Gemini (15 richieste al minuto) più pasti insieme possono superare il limite: il client riprova da solo dopo qualche secondo, quindi l'analisi è solo più lenta.
-
-- **Gruppi alimentari**: ogni voce ha un gruppo (frutta, verdura, legumi, cereali integrali o raffinati, carne rossa, lavorata o bianca, pesce, dolci…), assegnato dall'IA durante l'analisi. Servono al punteggio e alle analisi. Le voci senza gruppo (lo storico) le classifica Gemini all'avvio del server, in blocchi (`FOOD_GROUPS_AUTO=false` per spegnerlo), o il pulsante in **Impostazioni**.
-- **Obiettivi**: il tipo (dieta sana, il predefinito; dimagrire, mantenere, mettere su massa, con la variazione di peso voluta in % a settimana), calorie, proteine (in grammi o in g per kg di peso, calcolati sull'ultimo peso registrato), carboidrati, grassi e fibre. I valori non impostati sono quelli della dieta sana per un adulto medio (riferimenti UE: 2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g). Se si impostano le calorie o alcuni macro, quelli non impostati si dividono le kcal che avanzano nella proporzione della dieta sana, così proteine, carboidrati e grassi sommano sempre alle calorie; le fibre si scalano sulle calorie. In Pasti e nella dashboard ci sono le barre di avanzamento di oggi; un avviso segnala i giorni di palestra con meno dell'80% delle proteine. L'assistente li legge e li può impostare (con conferma).
-- **Modifica**: nello storico ogni pasto ha la matita ✏️ per cambiare data, ora, tipo e quantità, togliere voci o aggiungerne altre con una frase. Il pulsante **100 g** di ogni voce apre i valori per 100 g (kcal, proteine, carboidrati, grassi, fibre) da correggere, ad esempio fibre mancanti nel DB. La correzione vale solo per quella voce: non tocca il catalogo né gli altri pasti.
-- **Token**: al primo inserimento la dashboard chiede `INGEST_TOKEN` e lo ricorda nel browser. Con `DASHBOARD_NO_TOKEN=true` nel file `.env`, dalla rete di casa la dashboard non lo chiede più; l'app HealthSync e l'import lo usano sempre. È una comodità per la LAN, non una protezione verso Internet: dietro Docker il server può vedere tutte le richieste come interne.
-- **Voce**: dove la pagina è «sicura» (`localhost` o HTTPS) usa la dettatura del browser; se il browser non ce l'ha registra dentro la pagina e trascrive l'audio con Gemini. Dal telefono in HTTP (`http://<ip-pc>:8090`) il browser blocca il microfono, quindi si apre l'app di registrazione del telefono. Per avere il microfono anche lì con Chrome Android:
-  1. sul telefono apri `chrome://flags/#unsafely-treat-insecure-origin-as-secure`;
-  2. scrivi `http://<ip-pc>:8090` nel campo, metti il flag su **Enabled** e tocca **Relaunch**;
-  3. ricarica la dashboard e consenti il microfono quando lo chiede.
-- **I miei pasti** (scheda della pagina Pasti): pasti, alimenti e integratori che ripeti spesso, da registrare con un tocco, senza IA.
-  - **Pasti salvati**: si creano da zero (cercando le voci nel catalogo e nel DB, o descrivendole con una frase) oppure dallo storico con ☆. **Registra** chiede pasto (colazione, pranzo, spuntino, cena), giorno, ora facoltativa e porzione.
-  - **Alimenti** e **Integratori**: il catalogo personale, diviso in due. Valori per 100 g, unità e una **dose fissa** (o porzione abituale); nelle note le conversioni come «1 capsula ≈ 1 g». L'IA dei pasti li cerca prima del DB e, per gli integratori, usa sempre nome e unità del catalogo («2 pillole» di un integratore in capsule diventano «2 capsule») e la dose fissa se non ne dici un'altra.
-  - Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello; altrimenti si crea il pasto all'orario tipico.
-  - Nel Registro, la card **Integratori di oggi** mostra quelli presi e, tratteggiati, quelli del catalogo ancora da prendere: un tocco li registra subito con la dose fissa.
-  - L'assistente fa lo stesso con i tool `list_saved_meals`, `save_meal_template`, `update_saved_meal`, `delete_saved_meal`, `log_saved_meal` e `log_catalog_item`, sempre con conferma.
-- **Analisi** (scheda della pagina Pasti): gli ultimi 7 o 30 giorni contro l'obiettivo e contro il periodo prima; l'andamento settimanale o mensile di calorie, proteine, carboidrati, grassi e fibre con la linea dell'obiettivo; le calorie per tipo di pasto; gli alimenti e i pasti più frequenti degli ultimi 90 giorni; il calendario degli integratori con la costanza. Le medie sono sui soli giorni registrati. L'assistente legge gli stessi dati con `nutrition_trends`, `top_foods` e `supplement_adherence`.
-- **Punteggio dell'alimentazione** (in cima ad Analisi e come card della Dashboard): un voto da 0 a 100 per settimana, con almeno 4 giorni registrati. È metà **alimentazione sana** e metà **obiettivo**, e conta solo grammi per gruppo alimentare e valori nutrizionali, non come è scritto il pasto.
-  - **Sana**: 10 componenti da 0 a 10, per 1000 kcal come nell'Healthy Eating Index 2020, più criteri dell'AHEI-2010 e del DQI-I: verdura, frutta, legumi e frutta secca, cereali integrali sul totale dei cereali, fibre, pesce, carne rossa e lavorata, dolci e bevande zuccherate, alcol, distribuzione dei macro.
-  - **Obiettivo**, secondo dieta sana, dimagrire, mantenere o massa: calorie contro l'obiettivo (40, solo se le calorie le ha scelte l'utente), proteine in g per kg (30; 1,8-2,7 per dimagrire, 1,6-2,2 per la massa, 1,2-2,0 per mantenere, 0,8-1,6 per la dieta sana), andamento del peso degli ultimi 14 giorni contro la variazione voluta (20), costanza delle calorie (10). Le componenti senza dati (es. nessun peso) non contano e i loro punti vanno alle altre.
-  - Il dettaglio mostra valore, obiettivo e punti di ogni componente; formule e fonti sono in `server/app/food/score.py`. L'assistente lo legge con `nutrition_score`.
-- **Privacy**: i testi e gli audio dei pasti vengono inviati a Google (Gemini). Lo storico resta nel database locale.
-
-### DB alimenti
-Di default è un file SQLite separato, `foods.db` (circa 2 GB), che il server apre in sola lettura. Sta nel volume Docker `food-db` (`/food-db/foods.db` nel container), non in `data/`: su Docker Desktop (Windows, macOS) la cartella montata dal computer rende le ricerche anche dieci volte più lente, mentre un volume è veloce come su Linux. Non è un dato personale, quindi non va nei backup: se si cancella il volume, al primo avvio si riscarica. Con `FOOD_DB_PATH` si può mettere altrove. Contiene i prodotti di [Open Food Facts](https://world.openfoodfacts.org) (licenza [ODbL](https://opendatacommons.org/licenses/odbl/)) e gli alimenti generici di [USDA FoodData Central](https://fdc.nal.usda.gov) (pubblico dominio). La ricerca vettoriale usa il modello multilingue `paraphrase-multilingual-MiniLM-L12-v2` (via fastembed, già dentro l'immagine Docker). Prima c'è un confronto veloce su vettori binari, che il server carica in memoria all'avvio (circa 150 MB), poi il riordino col coseno sui migliori 200. La ricerca full-text usa FTS5, con gli accenti ignorati: prima i nomi identici alla ricerca, poi quelli con tutte le parole, poi quelli con alcune, infine le marche.
-
-- **Primo avvio**: se `foods.db` manca e `FOOD_DB_URL` è impostato, il server lo scarica da solo (vedi **Dati scaricati al primo avvio**). Finché non è pronto, l'analisi IA dei pasti resta spenta e la pagina Pasti lo dice.
-- **Generarlo da zero** con `scripts/food_db/build_food_db.py`, che ricostruisce il DB dalle sorgenti: `food.parquet` di Open Food Facts da [Hugging Face](https://huggingface.co/datasets/openfoodfacts/product-database) (circa 8 GB) e i JSON *Foundation Foods* e *SR Legacy* di FoodData Central. Gli id sono quelli delle sorgenti (barcode e fdcId), quindi i pasti già salvati restano collegati. Con una GPU NVIDIA (`--gpu`) ci vogliono circa 10 minuti, su CPU qualche ora. Lo script crea anche `foods.db.gz` e il suo `.sha256`, pronti da pubblicare:
-  ```bash
-  python -m venv .venv-fooddb && .venv-fooddb/bin/pip install -r scripts/food_db/requirements.txt
-  .venv-fooddb/bin/python scripts/food_db/build_food_db.py --off food.parquet \
-      --fdc-foundation FDC_foundation_foods.json --fdc-sr FDC_SR_legacy.json --out-dir release/
-  ```
-- **TiDB** (facoltativo): il vecchio catalogo su TiDB Cloud resta utilizzabile con `FOOD_DB=tidb` e `TIDB_HOST`, `TIDB_USER`, `TIDB_PASSWORD`. Senza `FOOD_DB` si usa il DB locale se `foods.db` esiste, altrimenti TiDB se è configurato.
-
-## Assistente
-
-L'**Assistente IA** è una chat con l'IA sui tuoi dati: corse, attività, pasti, integratori. Non ha una pagina sua: è il pulsante **✨ Assistente IA** in basso a destra, su ogni pagina. Aperto mostra la chat, il modello e lo storico delle chat, e resta aperto con la sua conversazione anche cambiando pagina. La card «Chiedi all'Assistente IA» della Dashboard lo apre con la domanda già inviata.
-
-- **Domande**: il modello usa dei tool per leggere il database. Ci sono tool specifici (attività, riepiloghi di corsa, record, pasti, totali giornalieri, catalogo, ricerca alimenti) e un tool `query_sql` per le domande che non rientrano. Sotto ogni risposta si vedono i passi fatti e i token usati.
-- **Modifiche**: pasti (registra, aggiungi voci, correggi quantità o valori per 100 g di una voce, elimina), catalogo personale, attività (aggiungi a mano, cambia tipo o titolo, elimina). Ogni modifica compare come card con l'anteprima: **non succede niente finché non premi Conferma**.
-- **Pasti di tutta la giornata**: descrivi i pasti in un messaggio, indicando di quale si tratta (es. «a colazione yogurt e una banana, a pranzo 100 g di pasta al pomodoro, a cena salmone e insalata»). L'assistente crea un pasto per ciascuno, con il suo tipo, in un'unica card da confermare; se quel giorno c'è già un pasto dello stesso tipo, aggiunge le voci a quello. Senza orario usa 08:00, 13:00, 16:30 e 21:00; un giorno diverso da oggi va detto («ieri», «il 12»). In fondo alla card c'è il registro delle modifiche, con **Annulla modifica**.
-
-### Sicurezza
-- `query_sql` gira su una connessione SQLite aperta in sola lettura. Accetta solo una SELECT alla volta, con un filtro che blocca scritture, `ATTACH`, `PRAGMA` ed estensioni, un timeout di 3 s e al massimo 200 righe.
-- I tool di scrittura toccano un record per chiamata (fanno eccezione i pasti di una giornata, al massimo 8 in una card), con al massimo 5 modifiche per messaggio, e validano i valori con gli stessi limiti delle API.
-- Alla conferma il server esegue gli argomenti che ha salvato lui, cioè quelli mostrati nella card, non quelli che arrivano dal browser.
-- Ogni modifica viene registrata nella tabella `agentaction` con lo stato precedente del dato, ed è da lì che si annulla.
-- Le API `/api/agent/*` richiedono `INGEST_TOKEN`, perché anche una sola domanda consuma credito del provider.
-- **Privacy**: le domande e i dati letti dai tool vengono inviati al provider del modello (Google per Gemini, Anthropic per Claude).
-
-### Modelli
-Senza configurazione ci sono Gemini (con `GEMINI_API_KEY` e il modello `AGENT_MODEL` del file `.env`), **Claude Opus 5.5** e **Claude Sonnet 5.5** (con `ANTHROPIC_API_KEY`, chiave da console.anthropic.com). Un modello senza chiave compare nel selettore come non disponibile. Per scegliere altri modelli crea `data/agent_models.json`:
+#### Models
+Out of the box: Gemini (`GEMINI_API_KEY`, model `AGENT_MODEL`), **Claude Opus 5.5** and **Claude Sonnet 5.5** (`ANTHROPIC_API_KEY`). Models without a key show as unavailable. To choose others, create `data/agent_models.json`:
 
 ```json
 [
   {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.1-flash-lite",
    "api_key_env": "GEMINI_API_KEY"},
-  {"id": "gemini-pro", "label": "Gemini Pro (sola lettura)", "provider": "gemini", "model": "<modello>",
-   "api_key_env": "GEMINI_API_KEY", "allow_write": false},
   {"id": "claude", "label": "Claude Sonnet 5.5", "provider": "anthropic", "model": "claude-sonnet-5-5",
    "api_key_env": "ANTHROPIC_API_KEY", "options": {"max_tokens": 8000}}
 ]
 ```
 
-- `api_key_env`: il **nome** della variabile del `.env` che contiene la chiave. La chiave non va mai nel JSON.
-- `allow_write: false`: il modello non riceve i tool di scrittura.
-- `tool_set: "simple"`: niente SQL, solo i tool specifici. Serve ai modelli piccoli.
-- `options`: parametri del provider, per esempio `{"temperature": 0.2}`. Per Claude vanno nel corpo della richiesta: `max_tokens` (default 8192), `thinking` (`{"type": "adaptive"}` per farlo ragionare prima di rispondere), `timeout`.
-- Claude: il provider `anthropic` usa la cache dei prompt (istruzioni, tool e conversazione), quindi i passaggi successivi della stessa risposta costano molto meno. Opus è il più capace, Sonnet costa meno ed è più veloce.
+- `api_key_env`: the **name** of the `.env` variable holding the key; keys never go in the JSON.
+- `allow_write: false`: the model gets no write tools. `tool_set: "simple"`: no SQL, only specific tools (for small models).
+- `options`: provider parameters (`temperature`, `max_tokens`, `thinking`, `timeout`). The Anthropic provider uses prompt caching.
 
-#### Modelli locali e altri provider
-Il provider `openai_compat` parla con qualsiasi server compatibile con le API di OpenAI: Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter. Cambiano solo `base_url` e la chiave, che per i server locali non serve.
+#### Local models and other providers
+The `openai_compat` provider talks to any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter.
 
 ```json
-{"id": "qwen", "label": "Qwen3 1.7b (Ollama)", "provider": "openai_compat", "model": "qwen3:1.7b",
+{"id": "qwen", "label": "Qwen3 (Ollama)", "provider": "openai_compat", "model": "qwen3:1.7b",
  "base_url": "http://host.docker.internal:11434/v1", "allow_write": false, "tool_set": "simple",
  "options": {"timeout": 300}}
 ```
 
-- **Ollama**: `ollama pull qwen3:1.7b` (1,4 GB). Dal container l'host si raggiunge come `host.docker.internal`. Su Linux Ollama deve ascoltare su tutte le interfacce: imposta `OLLAMA_HOST=0.0.0.0` nel suo servizio.
-- **Provider online** (DeepSeek, OpenAI, OpenRouter): metti il loro `base_url` (per esempio `https://api.deepseek.com/v1`) e `"api_key_env": "DEEPSEEK_API_KEY"`, con la chiave nel file `.env`.
-- Ai modelli piccoli conviene dare `tool_set: "simple"` e `allow_write: false`: rispondono bene alle domande semplici, ma sbagliano facilmente SQL e modifiche.
-- In `options` vanno i parametri della richiesta (`temperature`...) e `timeout` in secondi (default 120): su CPU la prima risposta può superare il minuto.
+From the container the host is `host.docker.internal`; on Linux, Ollama must listen on all interfaces (`OLLAMA_HOST=0.0.0.0`). Small models answer simple questions well but get SQL and edits wrong easily: give them `tool_set: "simple"` and `allow_write: false`. Meal analysis currently needs Gemini.
 
-Per un provider con un'API diversa servono un modulo in `server/app/agent/providers/` con il metodo `complete()` e una riga in `PROVIDERS` in `server/app/agent/registry.py`.
+### Weekly reports
+Every week the assistant writes a **coach report** (running, other training, recovery, three tips) and a **nutrition report** (score, calories and macros against goals, weakest and strongest components, supplements, three tips), using read-only tools. They appear on the dashboard and in Meals → Analysis. The server is not always on, so they are written at the first start after Monday 06:00, then checked hourly. `COACH_MODEL_ID` picks the model; `COACH_AUTO=false` and `NUTRITION_REPORT_AUTO=false` turn them off.
 
-### Report del coach
-Ogni settimana l'assistente scrive un report della settimana conclusa (corsa, altri allenamenti, alimentazione, recupero, tre consigli), usando solo i tool di lettura. Lo trovi nella card **Report del coach** della Dashboard, con l'elenco dei report passati e il pulsante **Rigenera**.
+### Backups
+Every day at midnight (or as soon as the server is back on) the database is copied to `data/backups/` with SQLite's backup API, so the copy is consistent while the server writes. Kept: one per day for 7 days, one per week for 4 weeks, and one "before restore". **Settings** has the list, **Backup adesso** (back up now) and **Ripristina** (restore, confirmed by typing `RIPRISTINA`; the current state is backed up first).
 
-Il server non è sempre acceso, quindi non c'è un orario fisso: il report viene scritto al primo avvio utile dopo lunedì alle 06:00, e poi il server ricontrolla ogni ora. `COACH_MODEL_ID` sceglie il modello; `COACH_AUTO=false` spegne la generazione automatica.
+To keep backups on another disk (an external drive, a NAS mount), set `BACKUP_HOST_DIR` in `.env` and create a `HEALTH_BACKUPS` file in that folder once. The server checks for it, so if the disk is not mounted the backups fall back to `data/backups/` instead of silently filling the main disk.
 
-### Report dell'alimentazione
-Allo stesso modo, ogni settimana l'assistente scrive il report dell'alimentazione: punteggio (sano e obiettivo) e confronto con la settimana prima, calorie e macro contro gli obiettivi, le componenti della dieta più deboli e più forti, gli integratori, tre consigli pratici. Lo legge dai tool `nutrition_score`, `nutrition_trends`, `top_foods`, `supplement_adherence` e `nutrition_goals`. Lo trovi in fondo a **Pasti → Analisi** e nella card **Report dell'alimentazione** della Dashboard. Il report del coach ora dedica all'alimentazione solo una o due frasi e rimanda a questo. Stesso modello (`COACH_MODEL_ID`); `NUTRITION_REPORT_AUTO=false` spegne la generazione automatica.
+### MCP server
+`http://<pc-ip>:8090/mcp` is a **read-only** [MCP](https://modelcontextprotocol.io) server with the assistant's read tools, for clients like Claude Code, Claude Desktop or LM Studio.
 
-## Backup del database
+1. Set `MCP_TOKEN` in `.env` (different from `INGEST_TOKEN`) and restart. Without it the MCP server is off.
+2. Register it: `claude mcp add --transport http health http://<pc-ip>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`, or in `mcp.json`: `{"mcpServers": {"health": {"url": "http://<pc-ip>:8090/mcp", "headers": {"Authorization": "Bearer <MCP_TOKEN>"}}}}` (for clients that only run local servers: `npx mcp-remote http://<pc-ip>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`).
 
-Ogni giorno a mezzanotte il server copia il database in `data/backups/` con la backup API di SQLite, quindi la copia è consistente anche mentre il server scrive. Se a mezzanotte il PC era spento o in standby, il backup parte appena il server torna attivo (il controllo è ogni minuto). Un **Backup adesso** fatto in giornata vale come backup del giorno; quello «prima del ripristino» no. I giorni in cui il server è rimasto spento non hanno backup, ma in quei giorni il database non cambia. Si tengono un backup al giorno per gli ultimi 7 giorni (anche quelli fatti con **Backup adesso**), una copia a settimana per 4 settimane e una sola copia «prima del ripristino», con lo stato prima dell'ultimo ripristino. Nella pagina **Impostazioni** (l'ingranaggio ⚙ in alto a destra) ci sono l'elenco, **Backup adesso** e **Ripristina**. Il ripristino chiede conferma scrivendo `RIPRISTINA`, e prima di ripristinare il server fa un backup dello stato attuale, così si può tornare indietro.
-
-I backup vanno sull'**HDD esterno** (ext4, montato su `/mnt/backup_hdd` come in `homelab/backup_manager.sh`): `docker-compose.yml` monta `/mnt/backup_hdd/health-tracker` nel container. Va preparato una volta:
-
-```bash
-sudo mkdir -p /mnt/backup_hdd/health-tracker
-sudo touch /mnt/backup_hdd/health-tracker/HEALTH_BACKUPS
-```
-
-Il file `HEALTH_BACKUPS` serve a riconoscere l'HDD: se manca (HDD non montato), i backup ripiegano su `data/backups/` e la pagina Impostazioni mostra un avviso, invece di riempire di nascosto l'SSD. Per un altro percorso imposta `BACKUP_HOST_DIR` nel file `.env`.
-
-## Server MCP
-
-Il server espone su `http://<ip-pc>:8090/mcp` un server [MCP](https://modelcontextprotocol.io) **in sola lettura**: gli stessi tool di lettura dell'assistente (attività, riepiloghi, record, pasti, catalogo, `query_sql`...), utilizzabili da client esterni come Claude Code, Claude Desktop o LM Studio. Di default non c'è nessun tool di scrittura.
-
-**Proposte di modifica** (facoltative): con `MCP_PROPOSALS=true` nel `.env` l'MCP espone anche i tool di scrittura dell'assistente (registrare un pasto, un pasto salvato o un integratore, modificare il catalogo…), ma **chiamarli non modifica niente**: crea una proposta in attesa, con la stessa anteprima della chat. Le proposte si decidono solo nella dashboard, che ha la sua autenticazione: al caricamento della pagina compare un popup con un tab per proposta e i pulsanti **Approva** / **Rifiuta**; dopo ogni decisione si passa al tab successivo, e chiudendo il popup le proposte rimaste ricompaiono al prossimo caricamento. Nessun tool MCP può approvare. Le modifiche approvate finiscono nel registro dell'assistente, con **Annulla modifica**. Al massimo `MCP_PROPOSALS_MAX` (default 20) proposte in attesa: nel caso peggiore chi ha il token MCP crea proposte da scartare, ma non tocca i dati. Il flag è spento di default, così un MCP esposto per sbaglio resta in sola lettura.
-
-1. Scegli un token e mettilo nel file `.env` come `MCP_TOKEN` (diverso da `INGEST_TOKEN`), poi riavvia il container. Senza `MCP_TOKEN` il server MCP è spento.
-2. Registralo nel client:
-   - **Claude Code**: `claude mcp add --transport http health http://<ip-pc>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`
-   - **Claude Desktop** e **LM Studio** (`mcp.json`), dove il client accetta server HTTP con header:
-     ```json
-     {"mcpServers": {"health": {"url": "http://<ip-pc>:8090/mcp", "headers": {"Authorization": "Bearer <MCP_TOKEN>"}}}}
-     ```
-     Se il client accetta solo server locali, usa il ponte `npx mcp-remote http://<ip-pc>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"` come comando.
-3. Prova: `npx @modelcontextprotocol/inspector --cli http://<ip-pc>:8090/mcp --transport http --method tools/list --header "Authorization: Bearer <MCP_TOKEN>"`.
-
-Chi parla MCP è il client, non il modello: un modello locale (Ollama) lo usa attraverso un client che supporta MCP, come LM Studio o Open WebUI. Per l'accesso da Internet servono HTTPS e, per i connettori web, OAuth: qui non sono configurati, il server è pensato per la LAN.
+With `MCP_PROPOSALS=true` the MCP also exposes write tools, but **calling them changes nothing**: they create pending proposals that you approve or reject in the dashboard (at most `MCP_PROPOSALS_MAX`). No MCP tool can approve.
 
 ## API
 
-| Metodo | Percorso | Note |
+Interactive docs at `http://<pc-ip>:8090/docs`. Writes need `Authorization: Bearer <INGEST_TOKEN>`.
+
+| Method | Path | Notes |
 |---|---|---|
-| POST | `/api/ingest/runs` | Batch di corse (token richiesto) |
-| GET | `/api/ingest/last-sync` | Fine dell'ultima corsa ricevuta (token) |
-| POST | `/api/import/samsung-export` | Upload dello ZIP (token) |
-| GET, PUT | `/api/modules` | Moduli accesi (`{"enabled": ["runs", "food", ...]}`); PUT con token |
-| GET | `/api/runs`, `/api/runs/{id}` | Lista corse (solo corsa e tapis roulant) e dettaglio di qualsiasi attività (FC, velocità, GPS, splits, best effort) |
-| GET | `/api/activities?start=&end=&type=` | Tutte le attività, di ogni tipo |
-| GET | `/api/activities/types` | Tipi di attività presenti nei dati, con il conteggio |
-| GET | `/api/stats/summary?period=week\|month\|year` | Totali per periodo |
-| GET | `/api/stats/records`, `/api/stats/trend` | Record personali e andamento |
-| POST | `/api/food/analyze` | Analisi AI di un pasto, stream NDJSON di passi e risultato (token) |
-| POST | `/api/food/transcribe` | Trascrizione di un audio (token) |
-| GET/POST | `/api/meals` | Storico pasti / salvataggio di un pasto confermato (token per POST) |
-| GET | `/api/meals/daily?days=30` | Totali giornalieri e integratori |
-| GET/POST/DELETE | `/api/food/catalog` | Catalogo personale (token per POST/DELETE) |
-| GET/PATCH/DELETE | `/api/meals/{id}` | Dettaglio, modifica (data/tipo), eliminazione di un pasto (token per PATCH/DELETE) |
-| POST | `/api/meals/{id}/items` | Aggiunge voci a un pasto (token) |
-| PATCH/DELETE | `/api/meal-items/{id}` | Corregge la quantità o elimina una voce (token) |
-| POST | `/api/activities` | Attività inserita a mano (token) |
-| PATCH/DELETE | `/api/activities/{id}` | Cambia tipo o titolo, oppure elimina un'attività (token) |
-| GET | `/api/agent/models` | Modelli dell'assistente disponibili (token) |
-| POST | `/api/agent/chat`, `/api/agent/confirm` | Chat e conferma delle modifiche, stream NDJSON (token) |
-| GET/DELETE | `/api/agent/conversations[/{id}]` | Conversazioni salvate (token) |
-| GET/POST | `/api/agent/actions`, `/api/agent/actions/{id}/undo` | Registro delle modifiche e annullamento (token) |
-| GET | `/api/sleep`, `/api/sleep/summary`, `/api/sleep/{id}` | Sonni, riepilogo per notte con le medie, dettaglio con le fasi |
-| POST, DELETE | `/api/sleep`, `/api/sleep/{id}` | Sonno inserito a mano (orari locali, minuti svegli); si cancellano solo quelli manuali |
-| GET | `/api/metrics`, `/api/metrics/{metrica}?start=&end=&aggregate=&fn=` | Metriche disponibili e serie di una metrica |
-| GET | `/api/raw`, `/api/raw/{dataset}` | Dataset grezzi di Samsung Health e loro righe |
-| POST | `/api/ingest/sleep`, `/api/ingest/metrics` | Sonno e metriche dall'app (token) |
-| GET | `/api/ingest/last-sync-data` | Ultimi sonni e metriche ricevuti da una fonte (token) |
-| GET | `/api/gym/exercises?q=&muscle=`, `/api/gym/exercises/{id}` | Libreria esercizi, dettaglio con lo storico personale |
-| GET | `/api/gym/exercises/{id}/image/{n}` | Immagine dell'esercizio (cache locale) |
-| GET/POST/PUT/DELETE | `/api/gym/templates[/{id}]` | Workout (blueprint); scritture bloccate durante un allenamento (409) |
-| POST | `/api/gym/sessions` | Avvia un allenamento da un workout o libero |
-| GET/PUT/DELETE | `/api/gym/sessions[/{uuid}]`, `/api/gym/sessions/active` | Sessioni; il PUT salva la sessione intera (idempotente) |
-| POST | `/api/gym/sessions/{uuid}/to-template` | Aggiorna un workout o ne crea uno dalla sessione |
-| GET | `/api/gym/progress` | Volume, muscoli, record |
-| GET/POST/DELETE | `/api/gym/measurements` | Misure corporee |
-| GET/POST/DELETE | `/api/gym/media`, `/api/gym/media/{id}/file` | Foto e video di progresso (sempre con token) |
-| GET | `/api/load?days=` | Carico, rapporto acuto/cronico, prontezza e avvisi |
-| GET/PUT | `/api/food/goals` | Obiettivi nutrizionali e avanzamento (token per PUT) |
-| GET/POST | `/api/backups`, `/api/backups/{nome}/restore` | Backup del database (token) |
-| GET/PUT/DELETE | `/api/dashboard` | Layout della dashboard (token per PUT/DELETE) |
-| GET | `/api/coach/reports`, `/api/coach/reports/latest` | Report settimanali del coach |
-| POST | `/api/coach/reports/generate?week_start=` | Genera o rigenera un report (token) |
-| POST | `/mcp` | Server MCP in sola lettura, con proposte di modifica se `MCP_PROPOSALS=true` (token `MCP_TOKEN`) |
-| POST | `/api/log_meal` | Compatibilità con la vecchia app di test di food_tracker: niente token e niente salvataggio |
+| POST | `/api/ingest/runs`, `/api/ingest/sleep`, `/api/ingest/metrics` | Data from the phone app |
+| GET | `/api/ingest/last-sync`, `/api/ingest/last-sync-data` | Last data received from a source |
+| POST | `/api/import/samsung-export` | Upload a Samsung Health export ZIP |
+| GET | `/api/activities?start=&end=&type=`, `/api/activities/types` | All activities |
+| POST, PATCH, DELETE | `/api/activities[/{id}]` | Manual activity, change type/title, delete |
+| GET | `/api/runs`, `/api/runs/{id}` | Runs; detail of any activity (HR, speed, GPS, splits, best efforts) |
+| GET | `/api/stats/summary?period=week\|month\|year`, `/api/stats/records`, `/api/stats/trend` | Totals, records, trends |
+| GET | `/api/load?days=` | Load, acute/chronic ratio, readiness |
+| GET, POST, DELETE | `/api/sleep[/{id}]`, `/api/sleep/summary` | Sleep; manual entries |
+| GET | `/api/metrics`, `/api/metrics/{metric}?start=&end=&aggregate=&fn=` | Metrics and series |
+| GET | `/api/raw`, `/api/raw/{dataset}` | Raw Samsung Health datasets |
+| GET, POST, PUT, DELETE | `/api/gym/templates[/{id}]` | Programs (writes blocked during a workout) |
+| POST, GET, PUT, DELETE | `/api/gym/sessions[/{uuid}]`, `/api/gym/sessions/active` | Workouts; PUT saves the whole session (idempotent) |
+| GET | `/api/gym/exercises?q=&muscle=`, `/api/gym/exercises/{id}[/image/{n}]` | Exercise library and personal history |
+| GET | `/api/gym/progress` | Volume, muscles, records |
+| GET, POST, DELETE | `/api/gym/measurements`, `/api/gym/media` | Body measurements, progress photos (token even to read) |
+| POST | `/api/food/analyze`, `/api/food/transcribe` | AI meal analysis (NDJSON stream), audio transcription |
+| GET, POST | `/api/meals`, `/api/meals/daily?days=` | Meals, daily totals |
+| GET, PATCH, DELETE | `/api/meals/{id}`, `/api/meal-items/{id}` | Edit meals and items |
+| GET, POST, DELETE | `/api/food/catalog`, `/api/food/saved` | Personal catalog, saved meals |
+| GET, PUT | `/api/food/goals` | Nutrition goals and progress |
+| GET | `/api/food/search?q=` | Catalog + food database search |
+| POST | `/api/agent/chat`, `/api/agent/confirm` | Assistant chat and confirmations (NDJSON) |
+| GET | `/api/coach/reports`, `/api/nutrition/reports` | Weekly reports (`POST …/reports/generate` to regenerate) |
+| GET, POST | `/api/backups`, `/api/backups/{name}/restore` | Backups |
+| GET, PUT | `/api/dashboard`, `/api/modules` | Dashboard layout, enabled modules |
+| GET | `/api/config` | Server settings and download status |
+| POST | `/mcp` | MCP server (`MCP_TOKEN`) |
 
-La documentazione interattiva è su `http://<ip-pc>:8090/docs`.
-
-## Sviluppo
+## Development
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r server/requirements-dev.txt
-cd server && env -u PYTHONPATH ../.venv/bin/python -m pytest -q
-# dashboard con dati finti su un DB separato:
-env -u PYTHONPATH DATA_DIR=/tmp/ht-demo INGEST_TOKEN=demo ../.venv/bin/uvicorn app.main:app --port 8091 &
-python3 ../scripts/seed_demo.py http://localhost:8091 demo
+python -m venv .venv && .venv/bin/pip install -r server/requirements-dev.txt
+cd server && ../.venv/bin/python -m pytest -q
 ```
 
-`env -u PYTHONPATH` serve perché il `PYTHONPATH` di ROS interferisce con il virtualenv.
+### Demo data
+A dashboard full of realistic fake data (90 days of runs, gym workouts, sleep, metrics, measurements, meals and supplements), on a separate database:
+
+```bash
+cd server
+DATA_DIR=/tmp/ht-demo INGEST_TOKEN=demo AUTO_DOWNLOAD=false ../.venv/bin/uvicorn app.main:app --port 8091 &
+python ../scripts/seed_demo.py http://127.0.0.1:8091 demo
+```
+
+Use `127.0.0.1` rather than `localhost` on Windows, where `localhost` adds a delay to every request. `scripts/screenshots.py` regenerates the screenshots and the GIF in `docs/screenshots/` from such a server (Playwright + Chrome, ffmpeg for the GIF).
+
+### Repository layout
+
+| Path | Contents |
+|---|---|
+| `server/app/` | FastAPI backend, SQLite via SQLModel |
+| `server/web/` | Dashboard: Preact + signals + htm, no build step |
+| `server/tests/` | Server tests (pytest) |
+| `android/app` | HealthSync phone app (Kotlin) |
+| `android/wear` | Gym app for Wear OS (Kotlin, Compose) |
+| `scripts/` | Demo data, screenshots, food database and exercise image packages |
+| `data/` | Your database, backups, media (mounted in the container, never committed) |
+
+## License
+
+Code: [GNU AGPL v3](LICENSE). Data: Open Food Facts under [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) (© Open Food Facts contributors), USDA FoodData Central public domain, free-exercise-db [Unlicense](https://github.com/yuhonas/free-exercise-db/blob/main/LICENSE). Samsung Health Data SDK: not included, see Samsung's terms.
