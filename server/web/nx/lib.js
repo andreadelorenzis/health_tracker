@@ -110,7 +110,7 @@ export function getJson(path) {
   return p;
 }
 
-// token per le scritture (lo stesso del frontend vecchio, salvato con la stessa chiave)
+// token per le scritture, salvato nel browser
 const TOKEN_KEY = "ingestToken";
 export const getToken = () => ls.get(TOKEN_KEY, "");
 export const setToken = (t) => ls.set(TOKEN_KEY, t || null);
@@ -183,12 +183,6 @@ export function useApi(paths, { auth = false, keep = false } = {}) {
   return { data: fresh || keep ? st.data : null, error: fresh ? st.error : null, loading: !fresh };
 }
 
-// ---------- debug: per ogni sezione migrata si può tornare alla pagina vecchia ----------
-export const debugOn = signal(ls.get("nxDebug", "") === "1");
-effect(() => ls.set("nxDebug", debugOn.value ? "1" : null));
-export const forcedOld = signal(ls.json("nxForceOld", []));
-effect(() => ls.set("nxForceOld", JSON.stringify(forcedOld.value)));
-export const setForcedOld = (key, old) => { forcedOld.value = old ? [...new Set([...forcedOld.value, key])] : forcedOld.value.filter((k) => k !== key); };
 
 // ---------- sezioni, moduli, tema ----------
 export const MODULES = ["activities", "runs", "gym", "sleep", "food"];
@@ -205,7 +199,7 @@ export const isOn = (id) => !MODULES.includes(id) || enabled.value.includes(id);
 export const theme = signal(ls.get("nxTheme", "system"));
 effect(() => { ls.set("nxTheme", theme.value); const r = document.documentElement; if (theme.value === "system") delete r.dataset.theme; else r.dataset.theme = theme.value; });
 export const go = (hash) => { location.hash = hash; };
-// FC massima scelta su questo dispositivo (0 = quella del server); la stessa chiave del frontend vecchio
+// FC massima scelta su questo dispositivo (0 = quella del server)
 export const hrMaxPref = signal(Number(ls.get("hrMax", 0)) || 0);
 effect(() => ls.set("hrMax", hrMaxPref.value ? String(hrMaxPref.value) : null));
 

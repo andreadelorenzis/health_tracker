@@ -1,10 +1,8 @@
-// Impostazioni: aspetto, moduli, profilo, assistente, accesso, backup, gruppi alimentari, dati, sviluppo (debug).
+// Impostazioni: aspetto, moduli, profilo, assistente, accesso, backup, gruppi alimentari, dati.
 import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
-  MODULES, enabled, setModules, theme, hrMaxPref, debugOn, forcedOld, setForcedOld, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
+  MODULES, enabled, setModules, theme, hrMaxPref, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
 
 const MOD_INFO = { activities: ["Attività", "var(--a-act)"], runs: ["Corse", "var(--a-runs)"], gym: ["Palestra", "var(--a-gym)"], sleep: ["Sonno", "var(--a-sleep)"], food: ["Pasti", "var(--a-food)"] };
-// sezioni con una versione nuova: si può tornare a quella vecchia per confrontarle
-const SECTIONS = [["home", "Dashboard e Carico"], ["activities", "Attività"], ["runs", "Corse"], ["run", "Dettaglio attività"], ["gym", "Palestra"], ["sleep", "Sonno"], ["food", "Pasti"], ["data", "Altri dati"], ["settings", "Impostazioni"]];
 const Toggle = ({ on, onChange, label }) => html`<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label} onClick=${() => onChange(!on)}><span></span></button>`;
 const Row = ({ title, hint, children }) => html`<div class="set-row"><span>${title}${hint && html`<small>${hint}</small>`}</span>${children}</div>`;
 
@@ -117,16 +115,7 @@ const DataLinks = () => html`<${Panel} title="Dati"><div class="pad set-rows">
   <${Row} title="Altri dati" hint="Metriche di Samsung Health oltre ad allenamenti e sonno: cuore, passi, peso, composizione corporea…"><a class="btn sm" href="#/data">Apri</a><//>
   <${Row} title="Dati grezzi" hint="I dataset originali con tutte le colonne."><a class="btn sm" href="#/data/raw">Apri</a><//></div><//>`;
 
-function Dev() {
-  const on = debugOn.value, old = forcedOld.value;
-  return html`<${Panel} title="Sviluppo: versione vecchia delle pagine"><div class="pad set-rows">
-    <${Row} title="Modalità debug" hint="Mostra in basso a sinistra un selettore per passare subito dalla versione nuova a quella vecchia della pagina aperta."><${Toggle} on=${on} label="Modalità debug" onChange=${(v) => (debugOn.value = v)} /><//>
-    ${on && SECTIONS.map(([k, l]) => html`<${Row} title=${l}><${Seg} tiny value=${old.includes(k) ? "old" : "new"} onChange=${(v) => setForcedOld(k, v === "old")} label=${l} options=${[["new", "nuova"], ["old", "vecchia"]]} /><//>`)}
-    ${on && html`<p class="note">La scelta vale solo in questo browser. Le due versioni usano gli stessi dati.</p>`}
-  </div><//>`;
-}
-
 export function Settings() {
   return html`<${PageHead} title="Impostazioni" />
-    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /><${Downloads} /></div><div class="stack"><${Dev} /><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
+    <div class="grid2"><div class="stack"><${Look} /><${Modules} /><${Profile} /><${DataLinks} /><${Downloads} /></div><div class="stack"><${Assistant} /><${Access} /><${Backups} /><${Groups} /></div></div>`;
 }

@@ -114,5 +114,5 @@ def test_best_effort_rank_across_runs(client):
 
 
 def test_dashboard_files_are_revalidated(client):
-    assert client.get("/app.js").headers["cache-control"] == "no-cache"
+    assert client.get("/nx/main.js").headers["cache-control"] == "no-cache"
     assert client.get("/").headers["cache-control"] == "no-cache"
