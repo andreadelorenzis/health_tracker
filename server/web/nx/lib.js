@@ -53,7 +53,8 @@ export function dur(s) {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 export const pace = (s) => (s == null || !isFinite(s) ? "–" : dur(s));
-export const hmin = (min) => (min == null || !isFinite(min) ? "–" : `${Math.floor(min / 60)} h ${pad(Math.round(min % 60))}`);
+// minuti arrotondati prima di dividere: 119,6 min = 2 h 00, non 1 h 60
+export const hmin = (min) => { if (min == null || !isFinite(min)) return "–"; const m = Math.round(min); return `${Math.floor(m / 60)} h ${pad(m % 60)}`; };
 export const hmS = (s) => { const m = Math.round((s || 0) / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)}`; };
 export const km = (m) => (m == null ? "–" : (m / 1000).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const localInput = (d = new Date()) => `${keyOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
