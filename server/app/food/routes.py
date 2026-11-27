@@ -50,7 +50,7 @@ def analyze(payload: AnalyzeIn):
     t0 = time.monotonic()
 
     def emit(icon: str, text: str, level: str = "info"):
-        print(f"[food] {icon} {text}", flush=True)
+        food.log(f"[food] {icon} {text}")
         events.put({"type": "step", "icon": icon, "text": text, "level": level,
                     "t": round(time.monotonic() - t0, 2)})
 
@@ -64,9 +64,10 @@ def analyze(payload: AnalyzeIn):
                 foods = analyze_meal(payload.query.strip(), emit)
                 events.put({"type": "result", "foods": foods, "t": round(time.monotonic() - t0, 2)})
         except Exception as e:
-            print(f"[food] ❌ {e}", flush=True)
+            food.log(f"[food] ❌ {e}")
             events.put({"type": "error", "detail": str(e), "t": round(time.monotonic() - t0, 2)})
-        events.put(None)
+        finally:
+            events.put(None)                    # lo stream si chiude sempre, anche se qualcosa va storto qui sopra
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -142,7 +143,7 @@ def log_meal_compat(payload: AnalyzeIn):
     _check_query(payload.query)
     from .llm import analyze_meal
     try:
-        foods = analyze_meal(payload.query.strip(), lambda icon, text, level="info": print(f"[food] {icon} {text}"))
+        foods = analyze_meal(payload.query.strip(), lambda icon, text, level="info": food.log(f"[food] {icon} {text}"))
     except Exception as e:
         raise HTTPException(502, str(e))
     keys = ("name", "brand", "amount_g", "base_calories_100g", "base_protein_100g", "base_carbs_100g",

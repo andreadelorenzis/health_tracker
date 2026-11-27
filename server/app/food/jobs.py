@@ -15,6 +15,7 @@ from ..db import get_engine
 from ..errors import NotFound, ServiceError
 from ..models import FoodAnalysis, utcnow
 from ..timeutil import iso
+from . import log
 
 OPEN = ("running", "done", "error")
 MAX_DRAFT = 300_000                          # caratteri: una bozza vera ne occupa pochi KB
@@ -52,7 +53,7 @@ def _run(analysis_id: int, query: str, plan) -> None:
     t0 = time.monotonic()
 
     def emit(icon: str, text: str, level: str = "info"):
-        print(f"[food] {icon} {text}", flush=True)
+        log(f"[food] {icon} {text}")
         step = {"icon": icon, "text": text, "level": level, "t": round(time.monotonic() - t0, 2)}
         _update(analysis_id, lambda a: setattr(a, "steps", json.dumps(json.loads(a.steps or "[]") + [step],
                                                                        ensure_ascii=False)))
@@ -70,7 +71,7 @@ def _run(analysis_id: int, query: str, plan) -> None:
         finish(status="done", result=json.dumps({"meals": meals, "t": round(time.monotonic() - t0, 2)},
                                                 ensure_ascii=False))
     except Exception as e:
-        print(f"[food] ❌ {e}", flush=True)
+        log(f"[food] ❌ {e}")
         finish(status="error", error=str(e) or e.__class__.__name__)
 
 

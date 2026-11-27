@@ -388,3 +388,24 @@ def test_running_analysis_marked_interrupted_on_restart(client):
         jobs.recover(s)
     a = client.get("/api/food/analyses/current").json()["analysis"]
     assert a["status"] == "error" and "riavvio" in a["error"]
+
+
+def test_analysis_stream_ends_even_if_console_cannot_print(client, food_on, monkeypatch):
+    """Su una console senza UTF-8 la print delle emoji fallisce: l'analisi deve finire lo stesso."""
+    import builtins
+    real_print = builtins.print
+
+    def broken_print(*a, **k):
+        raise UnicodeEncodeError("charmap", "x", 0, 1, "character maps to <undefined>")
+
+    def failing(text, emit):
+        emit("🔎", "Cerco «banana»")
+        raise RuntimeError("modello non disponibile")
+    monkeypatch.setattr(llm, "analyze_meal", failing)
+    monkeypatch.setattr(builtins, "print", broken_print)
+    try:
+        r = client.post("/api/food/analyze", json={"query": "una banana"})
+    finally:
+        builtins.print = real_print
+    events = [json.loads(line) for line in r.text.splitlines()]
+    assert [e["type"] for e in events] == ["step", "error"] and "non disponibile" in events[-1]["detail"]
