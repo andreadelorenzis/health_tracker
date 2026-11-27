@@ -15,7 +15,7 @@ DASHBOARD_NO_TOKEN = os.environ.get("DASHBOARD_NO_TOKEN", "").strip().lower() in
 
 # --- pasti: DB alimenti (locale in data/foods.db oppure TiDB) + Gemini ---
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", "")
-FOOD_LLM_MODEL = os.environ.get("FOOD_LLM_MODEL", "gemini-3.1-flash-lite")
+FOOD_LLM_MODEL = os.environ.get("FOOD_LLM_MODEL", "gemini-3.5-flash-lite")
 # local | tidb; vuoto = locale se data/foods.db esiste, altrimenti TiDB se configurato
 FOOD_DB = os.environ.get("FOOD_DB", "").strip().lower()
 FOOD_DB_PATH = os.environ.get("FOOD_DB_PATH", "")

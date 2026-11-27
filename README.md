@@ -185,7 +185,7 @@ Out of the box: Gemini (`GEMINI_API_KEY`, model `AGENT_MODEL`), **Claude Opus 5.
 
 ```json
 [
-  {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.1-flash-lite",
+  {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.5-flash-lite",
    "api_key_env": "GEMINI_API_KEY"},
   {"id": "claude", "label": "Claude Sonnet 5.5", "provider": "anthropic", "model": "claude-sonnet-5-5",
    "api_key_env": "ANTHROPIC_API_KEY", "options": {"max_tokens": 8000}}

@@ -3,7 +3,7 @@
 L'elenco sta in `data/agent_models.json` (facoltativo; senza file: Gemini e Claude, con le chiavi del .env).
 Le chiavi non vanno mai nel JSON: ogni voce indica il NOME della variabile d'ambiente che la contiene.
 
-    [{"id": "gemini", "label": "Gemini", "provider": "gemini", "model": "gemini-3.1-flash-lite",
+    [{"id": "gemini", "label": "Gemini", "provider": "gemini", "model": "gemini-3.5-flash-lite",
       "api_key_env": "GEMINI_API_KEY", "allow_write": true, "tool_set": "full"}]
 
 - provider: chiave di PROVIDERS qui sotto
