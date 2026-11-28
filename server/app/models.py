@@ -90,7 +90,7 @@ class Meal(SQLModel, table=True):
     """Un pasto confermato dalla dashboard. eaten_at in UTC (naive)."""
     id: int | None = Field(default=None, primary_key=True)
     eaten_at: NaiveDatetime = Field(index=True)
-    meal_type: str | None = None             # colazione | pranzo | cena | spuntino
+    meal_type: str | None = None             # colazione | spuntino mattina | pranzo | spuntino pomeriggio | cena | spuntino sera
     raw_text: str = ""                       # frase originale scritta o dettata
     source: str = "dashboard"
     saved_meal_id: int | None = None         # registrato da un pasto salvato (per i pasti più usati)

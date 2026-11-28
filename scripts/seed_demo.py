@@ -311,9 +311,9 @@ def seed_meals(api: Api, days: list[date]):
         plan = [("colazione", 7, 45, rnd.choice(BREAKFASTS)), ("pranzo", 13, 10, rnd.choice(LUNCHES)),
                 ("cena", 20, 30, ["pizza", "birra"] if d.weekday() == 5 else rnd.choice(DINNERS))]
         if rnd.random() < 0.85:
-            plan.append(("spuntino", 16, 30, rnd.choice(SNACKS)))
+            plan.append(("spuntino pomeriggio", 16, 30, rnd.choice(SNACKS)))
         if weekend and rnd.random() < 0.5:
-            plan.append(("spuntino", 17, 0, ["gelato"]))
+            plan.append(("spuntino pomeriggio", 17, 0, ["gelato"]))
         if d.weekday() == 6 and rnd.random() < 0.6:
             plan[1] = ("pranzo", 13, 30, ["pasta", "crudo", "insalata", "olio"])
         for meal_type, hh, mm, foods in plan:

@@ -63,6 +63,9 @@ _DATA_FIXES = (
     # nomi e unità del catalogo senza spazi in fondo («L-teanina »): ora li toglie anche CatalogIn
     "UPDATE catalogitem SET name = trim(name), default_unit = trim(default_unit) "
     "WHERE name != trim(name) OR default_unit != trim(default_unit)",
+    # lo spuntino unico è diventato tre (mattina, pomeriggio, sera): i vecchi erano tutti di pomeriggio
+    "UPDATE meal SET meal_type = 'spuntino pomeriggio' WHERE meal_type = 'spuntino'",
+    "UPDATE savedmeal SET meal_type = 'spuntino pomeriggio' WHERE meal_type = 'spuntino'",
 )
 
 

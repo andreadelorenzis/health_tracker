@@ -17,9 +17,10 @@ from pydantic import BaseModel, Field
 
 from .. import config
 
-MEAL_TYPES = ("colazione", "pranzo", "spuntino", "cena")
+MEAL_TYPES = ("colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera")
 # orario usato quando l'utente non lo dice
-MEAL_TIMES = {"colazione": time(8, 0), "pranzo": time(13, 0), "spuntino": time(16, 30), "cena": time(21, 0)}
+MEAL_TIMES = {"colazione": time(8, 0), "spuntino mattina": time(10, 30), "pranzo": time(13, 0),
+              "spuntino pomeriggio": time(16, 30), "cena": time(21, 0), "spuntino sera": time(22, 30)}
 MAX_MEALS = 8
 
 Emit = Callable[..., None]
@@ -31,7 +32,18 @@ def now_local() -> datetime:
 
 def guess_meal_type(t: datetime) -> str:
     h = t.hour + t.minute / 60
-    return "colazione" if h < 10.5 else "pranzo" if h < 15 else "spuntino" if h < 18.5 else "cena"
+    if h < 5:
+        return "spuntino sera"
+    return ("colazione" if h < 10 else "spuntino mattina" if h < 12 else "pranzo" if h < 15
+            else "spuntino pomeriggio" if h < 19 else "cena" if h < 22 else "spuntino sera")
+
+
+def normalize_meal_type(meal_type: str | None, at: datetime | None = None) -> str | None:
+    """Il vecchio «spuntino» generico diventa lo spuntino della fascia oraria del pasto (pomeriggio se non si sa)."""
+    if meal_type != "spuntino":
+        return meal_type
+    guess = guess_meal_type(at) if at else ""
+    return guess if guess.startswith("spuntino") else "spuntino pomeriggio"
 
 
 def meal_datetime(meal_type: str, day: date | None = None, at: str | None = None,
@@ -46,7 +58,8 @@ def meal_datetime(meal_type: str, day: date | None = None, at: str | None = None
 # ---------- 1. divisione del testo in pasti ----------
 
 class _Part(BaseModel):
-    meal_type: str = Field(description="colazione | pranzo | spuntino | cena, oppure stringa vuota se il testo non lo dice")
+    meal_type: str = Field(description="colazione | spuntino mattina | pranzo | spuntino pomeriggio | cena | spuntino sera, "
+                                       "oppure stringa vuota se il testo non lo dice")
     day: str = Field(description="Giorno del pasto, YYYY-MM-DD")
     time: str = Field(description="Ora HH:MM solo se il testo la dice, altrimenti stringa vuota")
     text: str = Field(description="Gli alimenti di questo pasto con le quantità, copiati dal testo")
@@ -60,9 +73,11 @@ _SPLIT_PROMPT = """Dividi la descrizione dei pasti dell'utente nei singoli pasti
 Adesso è {weekday} {now:%Y-%m-%d}, ore {now:%H:%M}.
 
 Regole:
-- Un elemento per ogni pasto nominato (colazione, pranzo, spuntino/merenda, cena). Se il testo non nomina nessun pasto,
-  restituisci UN solo elemento con tutto il testo e meal_type vuoto.
-- meal_type: "merenda", "snack", "spuntino di metà mattina" → spuntino; "ieri sera" senza altro → cena.
+- Un elemento per ogni pasto nominato (colazione, spuntini, pranzo, merenda, cena, dopocena). Se il testo non nomina
+  nessun pasto, restituisci UN solo elemento con tutto il testo e meal_type vuoto.
+- meal_type: uno spuntino prende la fascia in cui cade: dopo colazione / metà mattina → spuntino mattina; dopo pranzo,
+  "merenda" → spuntino pomeriggio; dopo cena, "dopocena", di notte → spuntino sera. Uno spuntino senza indizi sulla
+  fascia → spuntino pomeriggio. "ieri sera" senza altro → cena.
 - day: risolvi le date relative («ieri», «lunedì», «il 12») rispetto ad adesso; se non dice niente, oggi.
 - time: solo se il testo indica un orario per quel pasto (es. «alle 13:30», «verso le 8»), altrimenti "".
 - text: copia gli alimenti e le quantità di quel pasto così come sono scritti, senza aggiungere né togliere niente.
@@ -117,7 +132,8 @@ def split_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict
             at = time.fromisoformat(at).strftime("%H:%M") if at else None
         except ValueError:
             at = None
-        meal_type = (p.get("meal_type") or "").strip().lower()
+        meal_type = normalize_meal_type((p.get("meal_type") or "").strip().lower(),
+                                        datetime.combine(day, time.fromisoformat(at)) if at else None)
         if meal_type not in MEAL_TYPES:
             meal_type = guess_meal_type(datetime.combine(day, time.fromisoformat(at))) if at else guess_meal_type(now)
         out.append({"meal_type": meal_type, "eaten_at": meal_datetime(meal_type, day, at, now), "text": part_text})

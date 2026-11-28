@@ -9,7 +9,7 @@ from .. import config
 from ..errors import NotFound, ServiceError
 from ..models import CatalogItem, Meal, MealItem
 from ..timeutil import iso, local, to_utc_naive
-from . import groups
+from . import day as meal_day, groups
 
 MACROS = ("calories", "protein", "carbs", "fat", "fiber")
 
@@ -46,6 +46,12 @@ class MealIn(BaseModel):
     source: str = "dashboard"
     saved_meal_id: int | None = None
     items: list[MealItemIn] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _legacy_type(self):
+        at = self.eaten_at and (self.eaten_at.astimezone(config.LOCAL_TZ) if self.eaten_at.tzinfo else self.eaten_at)
+        self.meal_type = meal_day.normalize_meal_type(self.meal_type, at)
+        return self
 
 
 class CatalogIn(BaseModel):
@@ -179,7 +185,7 @@ def update_meal(session: Session, meal_id: int, eaten_at: datetime | None = None
     if eaten_at is not None:
         meal.eaten_at = to_utc_naive(eaten_at)
     if meal_type is not None:
-        meal.meal_type = meal_type
+        meal.meal_type = meal_day.normalize_meal_type(meal_type, local(meal.eaten_at)) or None
     session.add(meal)
     session.commit()
     return get_meal(session, meal_id)

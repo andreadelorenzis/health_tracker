@@ -21,7 +21,7 @@ from ...models import Meal
 from ...timeutil import local, to_utc_naive
 from .registry import Preview, ToolError, WriteResult, tool
 
-MealType = Literal["colazione", "pranzo", "cena", "spuntino"]
+MealType = Literal["colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"]
 
 
 # ---------- formattazione per le anteprime ----------
@@ -139,7 +139,7 @@ def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_day_meals)
 def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
-    """Registra in una volta sola tutti i pasti di una giornata (colazione, pranzo, spuntino, cena...): un elemento
+    """Registra in una volta sola tutti i pasti di una giornata (colazione, pranzo, cena e i tre spuntini...): un elemento
     di `meals` per pasto, con il suo tipo e le sue voci (analyze_meal_text su ogni pasto, o search_food). Se quel
     giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello. Usalo al posto di più log_meal quando
     l'utente racconta più pasti insieme. Un'unica anteprima da confermare."""
@@ -193,7 +193,7 @@ def _preview_update_meal(session: Session, a: UpdateMealIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_meal)
 def update_meal(session: Session, a: UpdateMealIn, frozen: dict):
-    """Cambia data/ora o tipo (colazione, pranzo, cena, spuntino) di un pasto."""
+    """Cambia data/ora o tipo (colazione, spuntino mattina, pranzo, spuntino pomeriggio, cena, spuntino sera) di un pasto."""
     snap = meals.meal_snapshot(session, a.meal_id)
     return WriteResult(meals.update_meal(session, a.meal_id, a.eaten_at, a.meal_type),
                        {"kind": "restore_meal", "snapshot": snap})

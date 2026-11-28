@@ -6,7 +6,7 @@ import { html, signal, computed, effect, batch, useState, useEffect, ls, todayKe
 export const MACROS = ["calories", "protein", "carbs", "fat", "fiber"];
 export const LABEL = { calories: "Calorie", protein: "Proteine", carbs: "Carboidrati", fat: "Grassi", fiber: "Fibre" };
 export const UNIT = { calories: "kcal", protein: "g", carbs: "g", fat: "g", fiber: "g" };
-export const MEAL_TYPES = ["colazione", "pranzo", "spuntino", "cena"];
+export const MEAL_TYPES = ["colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"];
 export const fmtK = (k, v) => (k === "calories" ? n0(v) : n1(v));
 // obiettivi predefiniti per un adulto medio (assunzioni di riferimento UE, fibre EFSA): valgono dove l'utente non ha messo un valore
 export const DEFAULT_GOALS = { calories: 2000, protein: 50, carbs: 260, fat: 70, fiber: 25 };
@@ -19,7 +19,7 @@ export const itemVals = (it) => Object.fromEntries(MACROS.map((k) => [k, itemVal
 export const sumVals = (items) => Object.fromEntries(MACROS.map((k) => [k, items.reduce((a, it) => a + itemVal(it, k), 0)]));
 export const qty = (amount, unit) => `${n1(amount)} ${unit}`;
 export const qtyLabel = (i) => `${qty(i.amount, i.unit)}${i.unit !== "g" && i.amount_g && i.kind !== "supplement" ? ` (≈${n0(i.amount_g)} g)` : ""}`;
-export const guessMealType = (d = new Date()) => { const h = d.getHours() + d.getMinutes() / 60; return h < 10.5 ? "colazione" : h < 15 ? "pranzo" : h < 18.5 ? "spuntino" : "cena"; };
+export const guessMealType = (d = new Date()) => { const h = d.getHours() + d.getMinutes() / 60; return h < 5 ? "spuntino sera" : h < 10 ? "colazione" : h < 12 ? "spuntino mattina" : h < 15 ? "pranzo" : h < 19 ? "spuntino pomeriggio" : h < 22 ? "cena" : "spuntino sera"; };
 export const mealDay = (m) => m.local_time.slice(0, 10);
 export const mealTime = (m) => m.local_time.slice(11, 16);
 

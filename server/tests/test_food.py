@@ -68,7 +68,7 @@ def test_analyze_split_divides_meals_and_fills_times(client, food_on, monkeypatc
     events = [json.loads(line) for line in client.post("/api/food/analyze", json={"query": "ieri yogurt, mela, pizza", "split": True}).text.splitlines()]
     meals = events[-1]["meals"]
     assert events[-1]["type"] == "result" and sorted(seen) == ["pizza", "una mela", "yogurt"]
-    assert [m["meal_type"] for m in meals] == ["colazione", "spuntino", "cena"]       # tipo sconosciuto: dall'ora
+    assert [m["meal_type"] for m in meals] == ["colazione", "spuntino pomeriggio", "cena"]       # tipo sconosciuto: dall'ora
     assert meals[0]["eaten_at"] == f"{yesterday}T08:00" and meals[2]["eaten_at"] == f"{yesterday}T21:00"
     assert meals[1]["eaten_at"] == f"{now.date().isoformat()}T17:15"                     # data assurda: oggi
     assert meals[2]["foods"][0]["name"] == "pizza"
@@ -420,3 +420,17 @@ def test_analysis_stream_ends_even_if_console_cannot_print(client, food_on, monk
         builtins.print = real_print
     events = [json.loads(line) for line in r.text.splitlines()]
     assert [e["type"] for e in events] == ["step", "error"] and "non disponibile" in events[-1]["detail"]
+
+
+def test_snack_types_by_time(client):
+    from app.food.day import guess_meal_type, normalize_meal_type
+    at = lambda h, m=0: datetime(2026, 11, 27, h, m)
+    assert [guess_meal_type(at(h)) for h in (2, 8, 11, 13, 17, 20, 23)] == [
+        "spuntino sera", "colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"]
+    assert normalize_meal_type("spuntino", at(10, 30)) == "spuntino mattina"
+    assert normalize_meal_type("spuntino", at(13)) == "spuntino pomeriggio"      # ora di un pasto principale
+    assert normalize_meal_type("spuntino") == "spuntino pomeriggio" and normalize_meal_type("cena") == "cena"
+    # il vecchio «spuntino» dalle API diventa quello della sua fascia
+    meal = client.post("/api/meals", json={"eaten_at": "2026-11-18T23:15", "meal_type": "spuntino",
+                                           "items": [fake_item()]}).json()
+    assert meal["meal_type"] == "spuntino sera"

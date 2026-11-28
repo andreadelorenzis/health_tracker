@@ -18,7 +18,7 @@
   --on-accent: #ffffff;
   --ok: #2b8a3e; --warn: #b45309; --warn-soft: #fdf1e3; --danger: #b42318;
   --m-protein: #2f5fa7; --m-carbs: #c98a0b; --m-fat: #c2577a; --m-fiber: #8a6240;
-  --t-colazione: #d9a521; --t-pranzo: #3f8f87; --t-spuntino: #9b7bd1; --t-cena: #33507f;
+  --t-colazione: #d9a521; --t-pranzo: #3f8f87; --t-spuntino: #9b7bd1; --t-cena: #33507f; --t-sp-mattina: #c2577a; --t-sp-sera: #7a8699;
   --s-deep: #33507f; --s-light: #7fa6d8; --s-rem: #b07ad6; --s-awake: #e9a23b;
   --z1: #9bb7d4; --z2: #5fa8a0; --z3: #e3b23c; --z4: #e8590c; --z5: #c92a2a;
   /* accenti di sezione */
@@ -37,7 +37,7 @@
   --bg: #0e1116; --panel: #161a21; --ink: #e4e8ee; --muted: #8f99a6; --rule: #272d36; --rule-soft: #1d222a; --on-accent: #0e1116;
   --ok: #51cf66; --warn: #f0a250; --warn-soft: #33240f; --danger: #f97066;
   --m-protein: #7aa5ec; --m-carbs: #f0c35a; --m-fat: #e88aab; --m-fiber: #c9a27a;
-  --t-colazione: #f0c35a; --t-pranzo: #6fc3b8; --t-spuntino: #b9a0ea; --t-cena: #7aa5ec;
+  --t-colazione: #f0c35a; --t-pranzo: #6fc3b8; --t-spuntino: #b9a0ea; --t-cena: #7aa5ec; --t-sp-mattina: #e88aab; --t-sp-sera: #a3adbd;
   --s-deep: #5a7fc4; --s-light: #9cc0ee; --s-rem: #c99be8; --s-awake: #f0b45a;
   --a-neutral: #9fb3cc; --a-neutral-soft: #1e2631; --a-runs: #ff8a4c; --a-runs-soft: #33200f; --a-gym: #9a9cf5; --a-gym-soft: #22234a;
   --a-food: #a9cf5b; --a-food-soft: #252f17; --a-sleep: #c09cf0; --a-sleep-soft: #2a1e3d; --a-act: #5fd0c6; --a-act-soft: #13302e;
@@ -46,7 +46,7 @@
   --bg: #0e1116; --panel: #161a21; --ink: #e4e8ee; --muted: #8f99a6; --rule: #272d36; --rule-soft: #1d222a; --on-accent: #0e1116;
   --ok: #51cf66; --warn: #f0a250; --warn-soft: #33240f; --danger: #f97066;
   --m-protein: #7aa5ec; --m-carbs: #f0c35a; --m-fat: #e88aab; --m-fiber: #c9a27a;
-  --t-colazione: #f0c35a; --t-pranzo: #6fc3b8; --t-spuntino: #b9a0ea; --t-cena: #7aa5ec;
+  --t-colazione: #f0c35a; --t-pranzo: #6fc3b8; --t-spuntino: #b9a0ea; --t-cena: #7aa5ec; --t-sp-mattina: #e88aab; --t-sp-sera: #a3adbd;
   --s-deep: #5a7fc4; --s-light: #9cc0ee; --s-rem: #c99be8; --s-awake: #f0b45a;
   --a-neutral: #9fb3cc; --a-neutral-soft: #1e2631; --a-runs: #ff8a4c; --a-runs-soft: #33200f; --a-gym: #9a9cf5; --a-gym-soft: #22234a;
   --a-food: #a9cf5b; --a-food-soft: #252f17; --a-sleep: #c09cf0; --a-sleep-soft: #2a1e3d; --a-act: #5fd0c6; --a-act-soft: #13302e;

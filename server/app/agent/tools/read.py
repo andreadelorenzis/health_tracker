@@ -41,7 +41,7 @@ TABLE_NOTES = {
     "routepoint": "Punti GPS dell'attività. Molte righe: aggrega sempre.",
     "besteffort": "Miglior tempo (time_s) su distanze standard (distance_m: 400, 1000, 5000, 10000, 21097...) "
                   "dentro una corsa. estimated=1 se stimato dal passo medio.",
-    "meal": "Un pasto. meal_type: colazione|pranzo|cena|spuntino. raw_text = frase originale.",
+    "meal": "Un pasto. meal_type: colazione|spuntino mattina|pranzo|spuntino pomeriggio|cena|spuntino sera. raw_text = frase originale.",
     "mealitem": "Voci di un pasto. kind: food|supplement. amount+unit come detto dall'utente, amount_g grammi "
                 "usati nei calcoli. base_*_100g valori per 100 g; calories/protein/carbs/fat/fiber valori finali.",
     "catalogitem": "Catalogo personale (integratori e alimenti abituali), valori per 100 g.",

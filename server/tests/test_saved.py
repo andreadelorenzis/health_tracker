@@ -84,7 +84,7 @@ def test_log_item_from_history_and_add_to_catalog(client):
     r = client.post(f"/api/meals/items/{item['id']}/log", json={"meal_type": "spuntino", "day": "2026-11-19", "amount": 2})
     assert r.status_code == 200, r.text
     again = r.json()
-    assert again["created"] and again["meal"]["meal_type"] == "spuntino"
+    assert again["created"] and again["meal"]["meal_type"] == "spuntino pomeriggio"
     got = again["meal"]["items"][0]
     assert got["name"] == "Banana" and got["amount"] == 2 and got["amount_g"] == pytest.approx(236)
     same = client.post(f"/api/meals/items/{item['id']}/log", json={"meal_type": "spuntino", "day": "2026-11-19"}).json()

@@ -261,7 +261,7 @@ def test_analyze_then_log_meal(client, agent, monkeypatch):
     monkeypatch.setattr(llm, "analyze_meal", fake_analyze)
 
     p = agent(call("analyze_meal_text", text="una banana"),
-              call("log_meal", items=[{**BANANA, "brand": "x", "kcal": 1}], meal_type="spuntino", eaten_at="2026-11-10T16:00"))
+              call("log_meal", items=[{**BANANA, "brand": "x", "kcal": 1}], meal_type="spuntino pomeriggio", eaten_at="2026-11-10T16:00"))
     ev = chat(client, "ho mangiato una banana alle 16")
     analysis = p.calls[1]["messages"][-1].result
     assert analysis["items"][0]["ref_id"] == "123" and analysis["kcal"] == 105 and not analysis["items"][0]["ai_estimate"]
@@ -272,7 +272,7 @@ def test_analyze_then_log_meal(client, agent, monkeypatch):
     confirm(client, ev[0]["conversation_id"], pending["id"])
     assert calls == ["una banana"]                                           # niente seconda analisi
     meal = client.get("/api/meals").json()["meals"][0]
-    assert meal["meal_type"] == "spuntino" and meal["source"] == "assistant" and meal["raw_text"] == "Banana 1 pz"
+    assert meal["meal_type"] == "spuntino pomeriggio" and meal["source"] == "assistant" and meal["raw_text"] == "Banana 1 pz"
     assert meal["local_time"].startswith("2026-11-10T16:00")
     assert meal["totals"]["calories"] == pytest.approx(105, abs=0.1)
 

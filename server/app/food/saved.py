@@ -36,6 +36,7 @@ class SavedMealIn(BaseModel):
     @field_validator("meal_type")
     @classmethod
     def _type(cls, v):
+        v = meal_day.normalize_meal_type(v)
         if v is not None and v not in meal_day.MEAL_TYPES:
             raise ValueError(f"tipo di pasto non valido: {v}")
         return v
@@ -52,6 +53,7 @@ class ApplyIn(BaseModel):
     @field_validator("meal_type")
     @classmethod
     def _type(cls, v):
+        v = meal_day.normalize_meal_type(v)
         if v not in meal_day.MEAL_TYPES:
             raise ValueError(f"tipo di pasto non valido: {v}")
         return v

@@ -13,10 +13,10 @@ from sqlmodel import Session, select
 from .. import config
 from ..models import SavedMeal
 from ..timeutil import local
+from .day import MEAL_TYPES as TYPES
 from .service import MACROS, load_meals, supplement_key
 
 PERIODS = ("week", "month")
-TYPES = ("colazione", "pranzo", "spuntino", "cena")
 _MONTHS = ("gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic")
 
 
