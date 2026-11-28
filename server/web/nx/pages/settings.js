@@ -33,13 +33,23 @@ function Profile() {
     <${Row} title="Obiettivi nutrizionali" hint="Calorie, proteine, carboidrati, grassi e fibre."><a class="btn sm" href="#/food">Apri nei Pasti</a><//>
   </div><//>`;
 }
+// menu a tendina con voce e descrizione, alto al massimo ~4 voci (si scorre)
+function Picker({ value, options, onChange, label }) {
+  const [open, setOpen] = useState(false), [right, setRight] = useState(false), cur = options.find((o) => o.id === value) || options[0];
+  useEffect(() => { if (!open) return; const close = (e) => { if (!e.target.closest?.(".picker")) setOpen(false); }; document.addEventListener("pointerdown", close); return () => document.removeEventListener("pointerdown", close); }, [open]);
+  return html`<div class="picker"><button type="button" class="field picker-btn" aria-haspopup="listbox" aria-expanded=${open} aria-label=${label} onClick=${(e) => { const r = e.currentTarget.getBoundingClientRect(), box = e.currentTarget.closest(".panel")?.getBoundingClientRect(); setRight(r.left + 288 > Math.min(innerWidth, box?.right ?? innerWidth)); setOpen(!open); }}>${cur.label} <span class="muted">▾</span></button>
+    ${open && html`<ul class="picker-list ${right ? "right" : ""}" role="listbox" aria-label=${label}>${options.map((o) => html`<li role="option" aria-selected=${o.id === value} class=${o.id === value ? "on" : ""} onClick=${() => { setOpen(false); if (o.id !== value) onChange(o.id); }}><b>${o.label}</b><small>${o.hint}</small></li>`)}</ul>`}</div>`;
+}
 function Assistant() {
-  const [models, setModels] = useState(null), [model, setModel] = useState(ls.get("nxAgentModel", ""));
-  useEffect(() => { if (getToken()) authJson("/api/agent/models").then(setModels).catch(() => {}); }, []);
+  const [models, setModels] = useState(null), [model, setModel] = useState(ls.get("nxAgentModel", "")), [pers, setPers] = useState(null);
+  useEffect(() => { if (getToken()) authJson("/api/agent/models").then(setModels).catch(() => {}); getJson("/api/personality").then(setPers).catch(() => {}); }, []);
+  const savePers = async (v) => { try { const out = await send("PUT", "/api/personality", { personality: v }, { refresh: false }); setPers(out); notify(`Personalità: ${out.personalities.find((x) => x.id === v)?.label}`); } catch (e) { fail("Personalità non salvata", e); } };
   return html`<${Panel} title="Assistente IA"><div class="pad set-rows">
     <${Row} title="Modello predefinito" hint="Si può cambiare anche dal pannello dell'assistente.">
       ${models ? html`<select class="field" value=${model || models.default} onChange=${(e) => { setModel(e.target.value); ls.set("nxAgentModel", e.target.value); notify("Modello aggiornato"); }}>
         ${(models.models || []).map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>` : html`<button class="btn sm" onClick=${() => authJson("/api/agent/models").then(setModels).catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`}<//>
+    <${Row} title="Personalità dell'IA" hint="Il tono dell'assistente e dei report settimanali. «Standard» lascia tutto com'è; le altre cambiano solo lo stile, i dati restano gli stessi. Vale dal prossimo messaggio o report (o con Rigenera).">
+      ${pers ? html`<${Picker} value=${pers.personality} options=${pers.personalities} onChange=${savePers} label="Personalità dell'IA" />` : html`<span class="muted small">–</span>`}<//>
     <${Row} title="Proposte di modifica dall'MCP" hint="Le modifiche chieste da Claude Desktop o da altri client MCP arrivano come proposte da approvare nel pannello dell'assistente. Si attivano con MCP_PROPOSALS nel file .env."><span class="muted small">dal server</span><//>
   </div><//>`;
 }

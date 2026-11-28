@@ -33,6 +33,29 @@ def test_nutrition_report_needs_meals_not_runs(client, agent):
     assert nutrition_report.maybe_generate(monday_noon) is None and len(p.calls) == 1
 
 
+def test_personality_is_saved_and_added_to_reports_and_chat(client, agent):
+    from app import personality
+    from app.agent import loop
+    assert client.get("/api/personality").json()["personality"] == "standard"
+    assert len(client.get("/api/personality").json()["personalities"]) == 16
+    assert client.put("/api/personality", json={"personality": "boh"}).status_code >= 400
+    standard_chat = loop.system_prompt()
+    p = agent(call("nutrition_score", weeks=2), Turn(text="## In breve\nNormale."))
+    client.post(f"/api/nutrition/reports/generate?week_start={last_week()}")
+    assert p.calls[-1]["system"] == nutrition_report.SYSTEM                 # Standard: prompt identico a prima
+    assert personality.prompt_suffix() == ""
+    assert client.put("/api/personality", json={"personality": "sergente"}).json()["personality"] == "sergente"
+    p = agent(Turn(text="## In breve\nMUOVI IL CULO, RECLUTA."), Turn(text="## In breve\nSOLDATO!"))
+    client.post(f"/api/nutrition/reports/generate?week_start={last_week()}")
+    client.post(f"/api/coach/reports/generate?week_start={last_week()}")
+    assert all("sergente istruttore" in c["system"] for c in p.calls)
+    assert p.calls[0]["system"].startswith(nutrition_report.SYSTEM) and p.calls[1]["system"].startswith(coach.SYSTEM)
+    chat = loop.system_prompt()
+    assert chat.startswith(standard_chat) and "sergente istruttore" in chat
+    client.put("/api/personality", json={"personality": "standard"})
+    assert loop.system_prompt() == standard_chat
+
+
 def test_coach_prompt_defers_nutrition_details():
     assert "report dell'alimentazione" in coach.SYSTEM
     assert nutrition_report.NUTRITION in coach.KINDS

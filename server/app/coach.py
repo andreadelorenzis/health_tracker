@@ -14,7 +14,7 @@ from typing import Callable
 from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session, select
 
-from . import config, modules
+from . import config, modules, personality
 from .agent import loop, registry
 from .agent.types import ProviderError
 from .db import get_engine, get_session
@@ -47,7 +47,8 @@ punteggio, integratori) è nel report dell'alimentazione: non ripeterlo.
 ## Recupero e carico
 Rapporto acuto/cronico e prontezza (training_load), sonno, segnali che suggeriscono uno scarico.
 ## Per la prossima settimana
-Esattamente 3 consigli pratici, in elenco puntato.
+Esattamente 3 consigli pratici, in elenco puntato. Anche se la settimana è andata bene: dillo, e indica cosa
+migliorare o come consolidare i progressi.
 """
 
 
@@ -113,7 +114,7 @@ def generate(week_start: date, force: bool = False, kind: "ReportKind | None" = 
         prompt = (f"Scrivi il report della settimana da lunedì {week_start:%d/%m/%Y} a domenica {end:%d/%m/%Y} "
                   f"(date ISO: {week_start.isoformat()} … {end.isoformat()}).")
         try:
-            text, usage = loop.run_readonly(entry, kind.system, prompt)
+            text, usage = loop.run_readonly(entry, kind.system + personality.prompt_suffix(session), prompt)
         except ProviderError as e:
             raise Unavailable(f"Report non generato: {e}") from e
         report = existing or Report(week_start=week_start.isoformat())
@@ -198,3 +199,4 @@ def make_router(kind: ReportKind, prefix: str) -> APIRouter:
 
 
 router = make_router(COACH, "/api/coach")
+

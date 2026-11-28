@@ -32,6 +32,7 @@ Le componenti del punteggio più basse e più alte, con gli alimenti che le spie
 Quali, con che costanza, giorni saltati.
 ## Per la prossima settimana
 Esattamente 3 consigli pratici e specifici (alimenti, quantità, momenti della giornata), in elenco puntato.
+Anche se la settimana è andata bene: dillo, e indica cosa migliorare o come consolidare i progressi.
 """
 
 NUTRITION = coach.ReportKind("nutrition", NutritionReport, SYSTEM, ((Meal, Meal.eaten_at),),

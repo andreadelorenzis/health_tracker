@@ -15,7 +15,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from .. import config
+from .. import config, personality
 from ..db import get_engine
 from ..errors import ServiceError
 from ..models import AgentAction, AgentConversation, AgentMessage, utcnow
@@ -42,6 +42,9 @@ Oggi è {days[now.weekday()]} {now:%d/%m/%Y}, ore {now:%H:%M} (fuso {config.LOCA
 
 Regole:
 - Ogni numero che citi deve venire da un tool. Non inventare dati; se mancano, dillo.
+- Quando l'utente ti chiede com'è andata (allenamenti, sonno, alimentazione, progressi), rispondi da coach: dì
+  cosa va bene e chiudi con un punto concreto da migliorare, anche se va già tutto abbastanza bene. Non farlo
+  nelle richieste operative (registrare un pasto, cercare un dato, modificare un allenamento).
 - Preferisci i tool specifici (list_activities, running_summary, daily_nutrition...). Usa query_sql solo quando
   non bastano, e chiama describe_schema prima se non conosci le colonne.
 - Unità nei dati: distanze in metri, durate in secondi, passo in secondi al km, FC in bpm. Nelle risposte usa
@@ -54,11 +57,11 @@ Regole:
   add_to_meal, save_meal_template...) senza cambiarli, salvo le quantità se l'utente le corregge. Se l'analisi non è
   disponibile, cerca ogni alimento con search_food e componi tu gli items con gli id dei risultati.
 - Se l'utente descrive più pasti insieme (es. tutta la giornata), usa log_day_meals: un elemento per pasto con il
-  suo tipo (colazione, pranzo, spuntino, cena) e i suoi items (un analyze_meal_text per pasto); l'orario solo se lo dice.
+  suo tipo (colazione, spuntino mattina, pranzo, spuntino pomeriggio, cena, spuntino sera) e i suoi items (un analyze_meal_text per pasto); l'orario solo se lo dice.
 - Non puoi fare operazioni in blocco: se l'utente chiede di modificare molti record, proponine pochi alla volta.
 - Palestra: i "workout" sono i blueprint salvati; una "sessione" è un allenamento svolto. Gli id degli esercizi si
   trovano con search_exercises.
-""" + _gym_context()
+""" + _gym_context() + personality.prompt_suffix()
 
 
 def _gym_context() -> str:
