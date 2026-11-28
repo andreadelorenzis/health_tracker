@@ -186,7 +186,7 @@ export function useApi(paths, { auth = false, keep = false } = {}) {
 
 
 // ---------- sezioni, moduli, tema ----------
-export const MODULES = ["activities", "runs", "gym", "sleep", "food"];
+export const MODULES = ["runs", "food", "sleep", "gym", "activities"];
 // la scelta è salvata sul server (vale per tutti i dispositivi, l'assistente e l'MCP); la copia locale serve solo
 // a disegnare subito il menu giusto prima che arrivi la risposta
 export const enabled = signal(ls.json("nxModules", MODULES));

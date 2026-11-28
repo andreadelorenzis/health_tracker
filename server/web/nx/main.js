@@ -27,7 +27,7 @@ export const ROUTES = [
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/stats$/, load: () => import("./pages/food_stats.js"), comp: "Stats" },
 ];
 
-const NAV = [["#/", "home", "Dashboard"], ["#/activities", "activities", "Attività"], ["#/runs", "runs", "Corse"], ["#/gym", "gym", "Palestra"], ["#/sleep", "sleep", "Sonno"], ["#/food", "food", "Pasti"]];
+const NAV = [["#/", "home", "Dashboard"], ["#/runs", "runs", "Corse"], ["#/food", "food", "Pasti"], ["#/sleep", "sleep", "Sonno"], ["#/gym", "gym", "Palestra"], ["#/activities", "activities", "Attività"]];
 const page = signal(null);          // { Comp, params, query, path, section, key }
 const globals = signal([Assistant]);   // componenti globali: l'assistente è in ogni pagina nuova
 export const addGlobal = (C) => { globals.value = [...globals.value, C]; };

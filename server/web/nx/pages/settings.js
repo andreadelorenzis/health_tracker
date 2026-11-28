@@ -2,7 +2,7 @@
 import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
   MODULES, enabled, setModules, theme, hrMaxPref, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
 
-const MOD_INFO = { activities: ["Attività", "var(--a-act)"], runs: ["Corse", "var(--a-runs)"], gym: ["Palestra", "var(--a-gym)"], sleep: ["Sonno", "var(--a-sleep)"], food: ["Pasti", "var(--a-food)"] };
+const MOD_INFO = { runs: ["Corse", "var(--a-runs)"], food: ["Pasti", "var(--a-food)"], sleep: ["Sonno", "var(--a-sleep)"], gym: ["Palestra", "var(--a-gym)"], activities: ["Attività", "var(--a-act)"] };
 const Toggle = ({ on, onChange, label }) => html`<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label} onClick=${() => onChange(!on)}><span></span></button>`;
 const Row = ({ title, hint, children }) => html`<div class="set-row"><span>${title}${hint && html`<small>${hint}</small>`}</span>${children}</div>`;
 
