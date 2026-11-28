@@ -7,10 +7,12 @@ import java.util.UUID
 
 /**
  * Logica della sessione, sugli stessi documenti JSON del server (SessionDoc di server/app/gym/schema.py) e con le
- * stesse regole della modalità allenamento della dashboard (server/web/workout.js):
+ * stesse regole della modalità allenamento della dashboard (server/web/nx/pages/workout.js):
  * - l'esercizio corrente è in "cur_ex" (campo locale, il server lo ignora); si va avanti solo con completeExercise;
  * - la riga di una serie modifica l'obiettivo, e anche il valore fatto se la serie è già completata;
- * - nei blocchi a giri (superserie, circuiti) dopo ogni serie si passa all'esercizio successivo del blocco;
+ * - circuito (ogni blocco non a serie classiche, anche «superset»): gli esercizi del blocco si alternano, una serie a
+ *   testa, e il giro N è la serie N di ognuno (conta la posizione della serie, non il campo "round"); dopo ogni serie
+ *   tocca al prossimo esercizio del blocco, in giro, che ha ancora serie da fare;
  * - l'orologio non modifica i programmi: gli "obiettivi" cambiati sull'orologio (serie, ripetizioni, kg) restano qui,
  *   per programma ed esercizio, e valgono quando si avvia quel programma (withOverrides).
  * Nessuna dipendenza da Android: si testa sulla JVM.
@@ -77,18 +79,33 @@ object Plan {
     /** Serie attiva dell'esercizio: la prima ancora da fare. */
     fun activeSet(e: JSONObject): Int = setList(e).indexOfFirst(::planned)
 
-    /** Ordine delle serie: nei blocchi a giri si alternano gli esercizi del blocco. */
+    /** Ordine delle serie: nei circuiti si alternano gli esercizi del blocco, la serie N di ognuno è il giro N. */
     fun queue(s: JSONObject): List<Pair<Int, Int>> {
         val n = exercises(s).length()
         val out = mutableListOf<Pair<Int, Int>>()
         for (b in (0 until n).map { ex(s, it).optInt("block_index") }.distinct()) {
             val idx = (0 until n).filter { ex(s, it).optInt("block_index") == b }
-            val rounds = idx.maxOf { i -> setList(ex(s, i)).maxOfOrNull { it.optInt("round", 1) } ?: 1 }
-            for (r in 1..rounds) idx.forEach { i ->
-                setList(ex(s, i)).forEachIndexed { j, st -> if (st.optInt("round", 1) == r) out += i to j }
-            }
+            if (!grouped(ex(s, idx.first()))) { idx.forEach { i -> setList(ex(s, i)).indices.forEach { j -> out += i to j } }; continue }
+            val rounds = idx.maxOf { sets(ex(s, it)).length() }
+            for (j in 0 until rounds) idx.forEach { i -> if (j < sets(ex(s, i)).length()) out += i to j }
         }
         return out
+    }
+
+    /** Dopo una serie di un circuito: il prossimo esercizio del blocco, in giro, che ha ancora serie da fare. */
+    fun nextInCircuit(s: JSONObject, from: Int): Int {
+        val idx = group(s, from)
+        val p = idx.indexOf(from)
+        for (k in 1..idx.size) { val i = idx[(p + k) % idx.size]; if (setList(ex(s, i)).any(::planned)) return i }
+        return from
+    }
+
+    /** Giro del circuito dell'esercizio i: (giro in corso, giri totali). */
+    fun giro(s: JSONObject, i: Int): Pair<Int, Int> {
+        val idx = group(s, i)
+        val total = idx.maxOf { sets(ex(s, it)).length() }
+        val n = idx.minOf { k -> setList(ex(s, k)).count { !planned(it) } }
+        return minOf(total, n + 1) to total
     }
 
     // ---------- valori delle serie ----------
@@ -127,17 +144,14 @@ object Plan {
         st.nullable("target_duration_s")?.let { st.put("duration_s", it) }
         if (st.nullable("started_at") == null) st.put("started_at", (startedAt ?: now).toString())
         st.put("completed_at", now.toString())
-        if (grouped(e)) {
-            val b = e.optInt("block_index")
-            queue(s).firstOrNull { (i, j) -> ex(s, i).optInt("block_index") == b && planned(set(s, i to j)) }?.let { setCur(s, it.first) }
-        }
+        if (grouped(e)) setCur(s, nextInCircuit(s, exIndex))
     }
 
     fun reopenSet(st: JSONObject) {
         st.put("status", "planned").put("completed_at", JSONObject.NULL)
     }
 
-    /** Esercizi dello stesso blocco a giri (o solo l'esercizio, per le serie classiche). */
+    /** Esercizi dello stesso circuito (o solo l'esercizio, per le serie classiche). */
     private fun group(s: JSONObject, i: Int): List<Int> {
         val e = ex(s, i)
         return if (grouped(e)) (0 until exercises(s).length()).filter { ex(s, it).optInt("block_index") == e.optInt("block_index") } else listOf(i)
@@ -227,7 +241,7 @@ object Plan {
     fun addSet(e: JSONObject) {
         val all = setList(e)
         val base = all.lastOrNull() ?: JSONObject()
-        val n = JSONObject().put("id", newId()).put("round", base.optInt("round", 1)).put("set_type", "normal").put("status", "planned")
+        val n = JSONObject().put("id", newId()).put("round", 1).put("set_type", "normal").put("status", "planned")
         listOf("target_reps", "target_weight_kg", "target_duration_s", "rest_s").forEach { k -> base.nullable(k)?.let { n.put(k, it) } }
         if (base.nullable("target_reps") == null && base.nullable("target_duration_s") == null) n.put("target_reps", 10)
         sets(e).put(n)

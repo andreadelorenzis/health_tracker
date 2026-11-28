@@ -540,7 +540,7 @@ private fun ActivePage(store: Store, s: JSONObject, c: Int, onChange: () -> Unit
     val normal = sets.count { it.optString("set_type") != "warmup" }
     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (Plan.grouped(e)) Text(if (e.optString("block_kind") == "superset") "SUPERSERIE" else "CIRCUITO", fontSize = 9.sp, color = ACCENT, letterSpacing = 1.sp)
+        if (Plan.grouped(e)) Plan.giro(s, c).let { (n, tot) -> Text("CIRCUITO · GIRO $n DI $tot", fontSize = 9.sp, color = ACCENT, letterSpacing = 1.sp) }
         Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val label = when {

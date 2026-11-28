@@ -59,6 +59,29 @@ class PlanTest {
     }
 
     @Test
+    fun `circuito con un giro solo e una serie per giro, come lo salva la dashboard`() {
+        val t = JSONObject("""
+            {"id": 9, "name": "Circuito", "blocks": [{"kind": "circuit", "rounds": 1, "exercises": [
+              {"exercise_id": "A", "sets": [{"reps": 10}, {"reps": 10}, {"reps": 10}]},
+              {"exercise_id": "B", "sets": [{"reps": 12}, {"reps": 12}]}]}]}
+        """)
+        val s = Plan.start(t)
+        assertEquals(listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1, 0 to 2), Plan.queue(s))   // il giro N è la serie N di ognuno
+        assertEquals(1 to 3, Plan.giro(s, 0))
+        Plan.completeSet(s, 0, 0)
+        assertEquals(1, Plan.cur(s))                                                // tocca a B
+        Plan.completeSet(s, 1, 0)
+        assertEquals(0, Plan.cur(s))
+        assertEquals(2 to 3, Plan.giro(s, 0))
+        Plan.completeSet(s, 0, 1); Plan.completeSet(s, 1, 1)
+        Plan.completeSet(s, 0, 2)                                                   // B è finito: si resta su A
+        assertEquals(0, Plan.cur(s))
+        assertEquals(3 to 3, Plan.giro(s, 0))
+        Plan.completeExercise(s)
+        assertEquals(-1, Plan.cur(s))
+    }
+
+    @Test
     fun `la riga cambia l'obiettivo e la struttura risulta modificata`() {
         val s = Plan.start(template)
         val bench = Plan.ex(s, 0)
