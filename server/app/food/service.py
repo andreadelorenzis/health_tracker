@@ -231,6 +231,17 @@ def grams_override(item, amount_g, amount, unit):
     return amount, unit
 
 
+def scaled_grams(item, amount: float) -> float | None:
+    """Grammi per una nuova quantità nella stessa unità: «2 pz» di una voce da «1 pz (≈25 g)» sono 50 g."""
+    if item.unit == "g":
+        return amount
+    if item.unit == "mg":
+        return amount / 1000
+    if item.amount and item.amount_g:
+        return min(round(item.amount_g / item.amount * amount, 2), 10000)
+    return None
+
+
 def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
                      amount: float | None = None, unit: str | None = None, per100: dict | None = None,
                      name: str | None = None) -> dict:
@@ -253,6 +264,8 @@ def update_meal_item(session: Session, item_id: int, amount_g: float | None = No
     if amount_g is not None:
         item.amount_g = amount_g
         item.estimated_amount = False
+    elif amount is not None and unit in (None, item.unit) and (g := scaled_grams(item, amount)) is not None:
+        item.amount_g = g                        # stessa unità: i grammi seguono la quantità
     if amount is not None:
         item.amount = amount
     if unit is not None:

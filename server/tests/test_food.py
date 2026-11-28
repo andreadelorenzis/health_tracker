@@ -283,6 +283,17 @@ def test_patch_item_per100_values(client):
     assert client.patch(f"/api/meal-items/{iid}", json={"base_carbs_100g": 90, "base_fat_100g": 30}).status_code == 400
 
 
+def test_patch_item_amount_scales_grams(client):
+    """«2 pz» di una voce da «1 pz (≈25 g)»: i grammi, e le calorie, raddoppiano."""
+    meal = client.post("/api/meals", json={"items": [fake_item(name="Stick", amount=1, unit="pz", amount_g=25)]}).json()
+    iid = meal["items"][0]["id"]
+    it = client.patch(f"/api/meal-items/{iid}", json={"amount": 2}).json()["items"][0]
+    assert it["amount"] == 2 and it["unit"] == "pz" and it["amount_g"] == 50 and it["estimated_amount"]
+    it = client.patch(f"/api/meal-items/{iid}", json={"amount_g": 52}).json()["items"][0]
+    assert it["amount"] == 52 and it["unit"] == "g" and it["amount_g"] == 52
+    it = client.patch(f"/api/meal-items/{iid}", json={"amount": 30}).json()["items"][0]
+    assert it["amount_g"] == 30
+
 def test_counted_food_saved_as_g_becomes_pieces(client):
     """«1 banana» salvata come «1 g (≈118 g)» diventa «1 pz»; i grammi stimati veri restano in g."""
     meal = client.post("/api/meals", json={"items": [
