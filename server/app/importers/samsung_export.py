@@ -5,7 +5,8 @@ Struttura tipica dell'export (ZIP o cartella estratta):
     com.samsung.shealth.exercise.<timestamp>.csv
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.live_data.json
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.location_data.json
-    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.additional_internal.json   (tecnica di corsa, giri)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.additional_internal.json   (tecnica di corsa, tipi degli intervalli)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.live_data_internal.json    (intervallo di ogni campione)
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.sensing_status.json        (soglie di FC dell'allenamento)
 
 Il CSV ha una prima riga di metadati, poi l'header. Le colonne possono avere il prefisso
@@ -24,7 +25,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from ..ingest import DYNAMICS_KEYS, CadenceIn, DynamicsIn, HrIn, RouteIn, RunIn, SpeedIn, upsert_run
+from ..ingest import DYNAMICS_KEYS, CadenceIn, DynamicsIn, HrIn, IntervalIn, RouteIn, RunIn, SpeedIn, upsert_run
 
 # exercise_type di Samsung Health -> tipo usato dal server (gli stessi nomi li manda l'app Android).
 # Codici non elencati -> "other". 10001-10099 sono esercizi di forza (pesi, corpo libero).
@@ -179,6 +180,40 @@ def dynamics(additional: dict) -> dict:
     return out
 
 
+# tipo di intervallo nel servizio "Interval Training" di additional_internal
+INTERVAL_KINDS = {1: "work", 2: "recovery", 3: "extra"}
+
+
+def intervals(additional: dict, internal: list, live: list) -> list[IntervalIn]:
+    """Ripetute e recuperi esatti: live_data_internal dice a quale intervallo appartiene ogni campione,
+    additional_internal il tipo di ogni intervallo, live_data la distanza percorsa campione per campione."""
+    kinds = {}
+    for service in additional.get("data") or []:
+        if service.get("service_name") == "Interval Training":
+            kinds = {i.get("interval"): INTERVAL_KINDS.get(i.get("interval_type"), "extra")
+                     for i in service.get("intervals") or []}
+    if not kinds:
+        return []
+    first: dict[int, float] = {}
+    last_ms = None
+    for e in internal:
+        k, ms = e.get("interval"), e.get("start_time")
+        if k in kinds and isinstance(ms, (int, float)):
+            first[k] = min(first.get(k, ms), ms)
+            last_ms = ms if last_ms is None else max(last_ms, ms)
+    order = sorted(first, key=first.get)
+    if not order:
+        return []
+    bounds = [first[k] for k in order] + [last_ms]           # ogni intervallo finisce dove inizia il successivo
+    out = []
+    for j, k in enumerate(order):
+        a, b = bounds[j], max(bounds[j + 1], bounds[j])
+        dist = sum(float(s.get("distance") or 0) for s in live
+                   if isinstance(s.get("start_time"), (int, float)) and a <= s["start_time"] < b)
+        out.append(IntervalIn(start=_ms(a), end=_ms(b), kind=kinds[k], distance_m=round(dist, 1)))
+    return out
+
+
 def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
     try:
         etype = int(float(row.get("exercise_type") or 0))
@@ -195,7 +230,8 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
         return None
 
     hr, speed, cadence, route = [], [], [], []
-    for s in _load_json(reader, uuid, "com.samsung.health.exercise.live_data"):
+    live = _load_json(reader, uuid, "com.samsung.health.exercise.live_data")
+    for s in live:
         t = _ms(s.get("start_time"))
         if not t:
             continue
@@ -227,7 +263,8 @@ def row_to_run(reader: ExportReader, row: dict) -> RunIn | None:
         avg_cadence=_num(row.get("mean_cadence")) or None,
         hr=hr, speed=speed, cadence=cadence, route=route,
         extra_metrics=extra_metrics(row, _load_obj(reader, uuid, "sensing_status")),
-        dynamics=dynamics(_load_obj(reader, uuid, "additional_internal")),
+        dynamics=dynamics(additional := _load_obj(reader, uuid, "additional_internal")),
+        intervals=intervals(additional, _load_json(reader, uuid, "live_data_internal"), live),
     )
 
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, true
 from sqlmodel import Session, select
 
-from . import analysis, config
+from . import analysis, config, intervals
 from .errors import NotFound, ServiceError
 from .ingest import RunIn, recompute, run_extra, upsert_run
 from .models import (RUN_TYPES, BestEffort, CadenceSample, HrSample, RoutePoint, Run, RunExtra, RunSource,
@@ -82,6 +82,8 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
     t0 = run.start_time
     pts = analysis.build_timeline(t0, route=route, speed=None if route else speed,
                                   official_distance=run.distance_m)
+    cadence = session.exec(select(CadenceSample).where(CadenceSample.run_id == run_id).order_by(CadenceSample.ts)).all()
+    rel = lambda rows, f: [((x.ts - t0).total_seconds(), getattr(x, f)) for x in rows]
     out = {
         **run_summary(run),
         "sources": sorted(set(sources)),
@@ -91,6 +93,8 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
                          for e in sorted(efforts, key=lambda e: e.distance_m)],
         "extra_metrics": extra.get("metrics", {}),
         "dynamics": {k: _dynamics_summary(d, full=streams) for k, d in extra.get("dynamics", {}).items()},
+        "intervals": intervals.run_intervals(t0, run.exercise_type in RUN_TYPES, extra.get("intervals"), pts,
+                                             rel(speed, "mps"), rel(hr, "bpm"), rel(cadence, "spm")),
     }
     if not streams:
         return out
@@ -102,8 +106,7 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
         **out,
         "hr": analysis.downsample([((h.ts - t0).total_seconds(), h.bpm) for h in hr]),
         "speed": speed_series,
-        "cadence": analysis.downsample([((c.ts - t0).total_seconds(), c.spm) for c in session.exec(
-            select(CadenceSample).where(CadenceSample.run_id == run_id).order_by(CadenceSample.ts)).all()]),
+        "cadence": analysis.downsample(rel(cadence, "spm")),
         "route": analysis.downsample([(p.lat, p.lon) for p in route], 2000),
         "elevation": analysis.downsample(
             [((p.ts - t0).total_seconds(), p.alt) for p in route if p.alt is not None]),

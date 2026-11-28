@@ -1,6 +1,6 @@
 // Dettaglio di una corsa o di un'altra attività: dati principali, mappa, grafici, split, zone, tecnica, metriche.
 import { html, signal, useState, useEffect, useRef, ls, ss, hrMaxPref, dateOf, cap, n0, n1, F, dur, pace, km, useApi, appConfig, go, send, notify, fail, ask,
-  PageHead, Panel, Line, Meter, Kv, Wait, IconBtn } from "../lib.js";
+  PageHead, Panel, Line, Meter, Kv, Wait, IconBtn, Seg } from "../lib.js";
 import { actType, isRun, DIST_LABEL, ZONES, zoneTimes, SCORE, DYNAMICS, RANK } from "../acts.js";
 
 const EXTRA = [["vo2_max", "VO2max", "ml/kg/min", n1], ["sweat_loss_ml", "Sudore perso", "ml", n0], ["max_cadence", "Cadenza max", "spm", n0],
@@ -8,6 +8,27 @@ const EXTRA = [["vo2_max", "VO2max", "ml/kg/min", n1], ["sweat_loss_ml", "Sudore
   ["aerobic_threshold_bpm", "Soglia aerobica", "bpm", n0], ["anaerobic_threshold_bpm", "Soglia anaerobica", "bpm", n0], ["altitude_loss_m", "Dislivello negativo", "m", n0],
   ["max_altitude_m", "Quota massima", "m", n0], ["min_altitude_m", "Quota minima", "m", n0], ["incline_distance_m", "Tratti in salita", "m", n0],
   ["decline_distance_m", "Tratti in discesa", "m", n0], ["mean_power_w", "Potenza media", "W", n0], ["max_power_w", "Potenza max", "W", n0]];
+
+// ripetute e recuperi, come la tabella «Intervalli» di Samsung Health
+const KIND = { work: "Ripetuta", recovery: "Recupero", warmup: "Riscaldamento", extra: "Extra" };
+function IntervalsPanel({ iv }) {
+  const [f, setF] = useState("all");
+  const rows = iv.items.filter((r) => f === "all" || (f === "work") === (r.kind === "work"));
+  const reps = iv.items.filter((r) => r.kind === "work" && r.pace_s_per_km);
+  const best = reps.length ? Math.min(...reps.map((r) => r.pace_s_per_km)) : null;
+  const mean = (k) => { const v = reps.map((r) => r[k]).filter(Boolean); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const repTime = reps.reduce((a, r) => a + r.duration_s, 0), repDist = reps.reduce((a, r) => a + r.distance_m, 0);
+  return html`<${Panel} title="Ripetute" right=${html`<div style="margin-left:auto"><${Seg} tiny value=${f} onChange=${setF} label="Mostra"
+      options=${[["all", "Tutto"], ["work", "Ripetute"], ["rest", "Recuperi"]]} /></div>`}>
+    <table><thead><tr><th></th><th>Tipo</th><th class="n">Durata</th><th class="n">Distanza</th><th class="n">Ritmo</th><th class="n">FC</th><th class="n">Cadenza</th></tr></thead><tbody>
+      ${rows.map((r) => html`<tr class=${r.kind === "work" ? "" : "muted"}><td class="mono">${r.rep || ""}</td>
+        <td>${KIND[r.kind] || r.kind}${r.kind === "work" && reps.length > 1 && r.pace_s_per_km === best ? html`<span class="tag acc">migliore</span>` : ""}</td>
+        <td class="n">${dur(r.duration_s)}</td><td class="n">${r.distance_m != null ? `${km(r.distance_m)} km` : "–"}</td>
+        <td class="n">${r.kind === "work" ? html`<b>${pace(r.pace_s_per_km)}</b>` : pace(r.pace_s_per_km)}</td>
+        <td class="n">${r.avg_hr ? n0(r.avg_hr) : "–"}</td><td class="n">${r.avg_cadence ? n0(r.avg_cadence) : "–"}</td></tr>`)}</tbody></table>
+    <div class="foot"><span>${reps.length} ripetute · passo medio <b>${repDist ? pace((repTime * 1000) / repDist) : "–"}</b> /km · FC ${mean("avg_hr") ? n0(mean("avg_hr")) : "–"} · cadenza ${mean("avg_cadence") ? n0(mean("avg_cadence")) : "–"}</span>
+      <span style="margin-left:auto">${iv.source === "samsung" ? "da Samsung Health" : "riconosciute dalla velocità · esatte dopo l'import dell'export di Samsung Health"}</span></div><//>`;
+}
 
 function RouteMap({ route }) {
   const ref = useRef();
@@ -53,6 +74,7 @@ export function Run({ params }) {
       ${d.gym_session && html`<${Panel} title=${`Allenamento in palestra: ${d.gym_session.name}`} right=${html`<a class="btn sm" style="margin-left:auto" href="#/gym/history/${d.gym_session.id}">Apri nella Palestra</a>`}>
         <${Kv} style="margin:12px" items=${[["Serie", d.gym_session.sets_done], ["Volume", `${n0(d.gym_session.volume_kg)} kg`]]} /><//>`}
       <div class="cols"><div class="stack">
+        ${d.intervals && html`<${IntervalsPanel} iv=${d.intervals} />`}
         ${d.route.length > 0 && html`<${Panel} title="Percorso"><${RouteMap} route=${d.route} /><//>`}
         ${(d.hr.length || pc.length) && html`<${Panel} title="Andamento" right=${html`<span class="right">passa col mouse per leggere i valori</span>`}><div class="chart-pad" style="display:grid;gap:10px">
           ${d.hr.length > 1 && html`<div><div class="lab-up">Frequenza cardiaca · bande delle zone</div><${Line} series=${[{ points: d.hr, color: "var(--z5)" }]} height=${170} xFmt=${dur} unit=" bpm" yMin=${max * 0.45} yMax=${max}
@@ -61,7 +83,7 @@ export function Run({ params }) {
           ${d.elevation.length > 1 && html`<div><div class="lab-up">Altitudine</div><${Line} series=${[{ points: d.elevation, color: "var(--muted)" }]} height=${110} xFmt=${dur} unit=" m" area /></div>`}
           ${d.cadence?.length > 1 && html`<div><div class="lab-up">Cadenza</div><${Line} series=${[{ points: d.cadence.filter((p) => p[1] > 0), color: "var(--z2)" }]} height=${110} xFmt=${dur} unit=" spm" /></div>`}
         </div><//>`}
-        ${d.splits.length > 0 && html`<${Panel} title="Splits" right=${html`<span class="right">passo per km, il migliore evidenziato</span>`}><div class="pad"><div class="hbars">
+        ${d.splits.length > 0 && !d.intervals && html`<${Panel} title="Splits" right=${html`<span class="right">passo per km, il migliore evidenziato</span>`}><div class="pad"><div class="hbars">
           ${d.splits.map((s) => html`<div class="hbar" style="grid-template-columns:48px 1fr 90px"><span class="lab mono">${s.distance_m < 999 ? n1(s.distance_m / 1000) : s.km}</span>
             <span class="track"><span style="width:${Math.max(8, 100 - ((s.pace_s_per_km - best) / best) * 300)}%;background:${s.pace_s_per_km === best ? "var(--accent)" : "color-mix(in srgb, var(--accent) 45%, var(--rule))"}"></span></span>
             <span class="v">${pace(s.pace_s_per_km)} /km</span></div>`)}</div></div><//>`}

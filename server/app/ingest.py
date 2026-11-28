@@ -51,6 +51,14 @@ class DynamicsIn(BaseModel):
     samples: list[tuple[float, float, int | None]] = []   # (secondi dall'inizio, valore, punteggio)
 
 
+class IntervalIn(BaseModel):
+    """Un intervallo esatto di un allenamento a intervalli (dall'export di Samsung Health)."""
+    start: datetime
+    end: datetime
+    kind: str = Field(pattern="^(work|recovery|warmup|extra)$")
+    distance_m: float | None = Field(None, ge=0)
+
+
 class RouteIn(BaseModel):
     t: datetime
     lat: float = Field(ge=-90, le=90)
@@ -80,6 +88,7 @@ class RunIn(BaseModel):
     route: list[RouteIn] = []
     extra_metrics: dict[str, float] = {}
     dynamics: dict[str, DynamicsIn] = {}
+    intervals: list[IntervalIn] = []         # ripetute e recuperi esatti; senza, si riconoscono dalla velocità
 
     @field_validator("extra_metrics")
     @classmethod
@@ -169,7 +178,7 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
 
 def _put_extra(session: Session, run_id: int, r: RunIn, overwrite: bool):
     """Metriche in più: dalla stessa fonte si aggiornano, da un'altra fonte riempiono solo quelle mancanti."""
-    if not r.extra_metrics and not r.dynamics:
+    if not r.extra_metrics and not r.dynamics and not r.intervals:
         return
     row = session.get(RunExtra, run_id) or RunExtra(run_id=run_id)
     data = json.loads(row.data or "{}")
@@ -178,6 +187,9 @@ def _put_extra(session: Session, run_id: int, r: RunIn, overwrite: bool):
         for k, v in new.items():
             if overwrite or k not in cur:
                 cur[k] = v
+    if r.intervals:                          # dati esatti: prendono il posto di quelli che c'erano
+        data["intervals"] = [{"start": to_utc_naive(i.start).isoformat(), "end": to_utc_naive(i.end).isoformat(),
+                              "kind": i.kind, "distance_m": i.distance_m} for i in r.intervals]
     row.data = json.dumps(data)
     session.add(row)
 
