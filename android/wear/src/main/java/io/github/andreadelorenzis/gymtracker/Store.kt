@@ -13,6 +13,8 @@ import java.io.File
  * - hr/<uuid>.csv: battito durante l'allenamento (ms,bpm): grafico del riepilogo e invio al telefono a fine
  *   allenamento. Si cancella solo quando il server ha salvato la sessione completata (anche dopo un crash resta qui)
  * - summary.json: l'ultimo allenamento terminato, finché non si chiude il riepilogo
+ * - history.json: storico degli ultimi allenamenti completati (dal server, via telefono): si apre anche senza telefono
+ * - offer.json: allenamento in corso sul server da poter continuare qui (home → «Continua»)
  * - preferenze: impostazioni e obiettivi cambiati sull'orologio (per programma)
  */
 class Store(context: Context) {
@@ -72,6 +74,32 @@ class Store(context: Context) {
         if (Plan.sameVersion(JSONObject(version), s)) write(f, s.put("synced", true).toString())
     }
 
+    // ---------- storico ----------
+
+    fun history(): List<JSONObject> = list("history.json")
+
+    /** Un gruppo dello storico dal telefono: il primo sostituisce quello che c'era, gli altri si aggiungono in coda. */
+    fun saveHistoryBatch(o: JSONObject) {
+        val items = o.optJSONArray("items") ?: JSONArray()
+        val keep = if (o.optInt("batch") == 0) emptyList() else history()
+        val seen = keep.map { it.optString("id") }.toSet()
+        val all = JSONArray()
+        keep.forEach { all.put(it) }
+        for (i in 0 until items.length()) items.getJSONObject(i).takeIf { it.optString("id") !in seen }?.let { all.put(it) }
+        write(File(dir, "history.json"), all.toString())
+        bump()
+    }
+
+    /** Revisione confermata dal server: non è una modifica, la sessione non torna «da inviare». */
+    fun setRev(id: String, rev: Int) {
+        val f = File(sessionsDir, "$id.json")
+        if (!f.exists()) return
+        val s = JSONObject(f.readText())
+        if (Plan.rev(s) >= rev) return
+        write(f, s.put("rev", rev).toString())
+        bump()
+    }
+
     /** Sessione come va mandata al telefono: con durata attiva, calorie e (se completata) battito. */
     fun outgoing(s: JSONObject): JSONObject = s.optString("id").let { id -> Plan.outgoing(s, hr(id), calories(id)) }
 
@@ -80,6 +108,22 @@ class Store(context: Context) {
         write(File(sessionsDir, "${s.getString("id")}.json"), s.put("synced", true).toString())
         bump()
     }
+
+    /**
+     * Allenamento in corso sul server che sull'orologio non c'è (es. iniziato dalla dashboard): la home propone
+     * «Continua». Non si adotta da solo: si sceglie dall'orologio.
+     */
+    fun offer(): JSONObject? = read("offer.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun saveOffer(s: JSONObject?) {
+        val f = File(dir, "offer.json")
+        if (s != null) write(f, s.toString()) else if (!f.delete()) return
+        bump()
+    }
+
+    /** Quando si è toccato «Continua»: la risposta del telefono che arriva subito dopo porta la versione aggiornata e si adotta. */
+    var resumeAt: Long
+        get() = sp.getLong("resume_at", 0)
+        set(v) = sp.edit().putLong("resume_at", v).apply()
 
     fun delete(id: String) { File(sessionsDir, "$id.json").delete(); cleanupHr(); bump() }
 

@@ -97,6 +97,12 @@ class SessionDoc(BaseModel):
     rpe: float | None = Field(None, ge=1, le=10)
     source: str = Field("web", max_length=20)
     exercises: list[ExerciseDoc] = Field(default_factory=list, max_length=60)
+    # esercizio corrente (indice in exercises; -1 = finiti): chi riprende l'allenamento su un altro dispositivo
+    # (dashboard ↔ orologio) riparte da qui. Senza, è il primo con serie da fare.
+    cur_ex: int | None = Field(None, ge=-1)
+    # revisione del server su cui il client ha fatto le sue modifiche (SessionDoc.rev ← risposta del PUT). Se nel
+    # frattempo l'altro dispositivo ha salvato, le serie che lì risultano fatte non tornano «da fare».
+    rev: int | None = Field(None, ge=0)
     # dati dell'orologio (app Palestra): battito [[epoch ms, bpm], ...], calorie, durata senza le pause.
     # Non si salvano nella sessione: alla chiusura passano all'attività collegata.
     hr: list[tuple[int, int]] = Field(default_factory=list, max_length=20_000)
@@ -115,4 +121,6 @@ class SessionDoc(BaseModel):
         ids = [s.id for e in self.exercises for s in e.sets]
         if len(ids) != len(set(ids)):
             raise ValueError("id delle serie duplicati")
+        if self.cur_ex is not None and self.cur_ex >= len(self.exercises):
+            self.cur_ex = None
         return self

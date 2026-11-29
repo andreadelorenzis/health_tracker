@@ -19,13 +19,17 @@ import java.util.concurrent.TimeUnit
  *
  * orologio → telefono
  * - /gym/hello: chiede i programmi e l'eventuale allenamento in corso sul server
+ * - /gym/poll: {id, rev}, ogni pochi secondi durante l'allenamento: il telefono risponde con /gym/active solo se
+ *   sul server la sessione è cambiata (es. una serie segnata nella dashboard) o non è più in corso
  * - /gym/session: sessione completa (a ogni modifica), con durata senza pause e calorie; a fine allenamento anche
  *   il battito. Il telefono la inoltra al server appena può. Se il telefono non risponde, la sessione resta
  *   sull'orologio e GymPushWorker riprova finché non arriva (anche dopo un crash o un riavvio dell'orologio)
+ * - /gym/history/get: chiede lo storico degli allenamenti
  * telefono → orologio
  * - /gym/templates: programmi (l'orologio non li modifica: si decidono nella dashboard)
  * - /gym/active: {session, server_ok, pending}: allenamento in corso sul server (es. iniziato dalla dashboard)
- * - /gym/ack: {id, status}: sessione salvata sul server
+ * - /gym/ack: {id, status, rev, base}: sessione salvata sul server, con la revisione nuova e quella di partenza
+ * - /gym/history: {batch, total, items}: storico degli ultimi allenamenti completati, a gruppi
  * - /gym/error: testo da mostrare
  */
 object WearLink {
@@ -35,6 +39,9 @@ object WearLink {
     const val ACTIVE = "/gym/active"
     const val ACK = "/gym/ack"
     const val ERROR = "/gym/error"
+    const val POLL = "/gym/poll"
+    const val HISTORY_GET = "/gym/history/get"
+    const val HISTORY = "/gym/history"
 
     /** Manda ai dispositivi collegati. Da chiamare fuori dal thread principale. Ritorna quanti l'hanno ricevuto. */
     fun send(context: Context, path: String, data: String): Int {
@@ -62,6 +69,13 @@ object WearLink {
             if (send(context, SESSION, text) > 0) store.markSynced(s.getString("id"), text)
         }
         return store.unsynced().size
+    }
+
+    /** Chiede al telefono se l'allenamento in corso è cambiato sul server. Fuori dal thread principale. */
+    fun poll(context: Context, store: Store = Store(context)) {
+        val s = store.active() ?: return
+        if (!s.optBoolean("synced") && pushPending(context, store) > 0) return     // telefono non raggiungibile
+        send(context, POLL, JSONObject().put("id", s.getString("id")).put("rev", Plan.rev(s)).toString())
     }
 
     fun hello(context: Context) {

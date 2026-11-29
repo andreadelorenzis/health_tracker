@@ -25,6 +25,10 @@ import java.util.concurrent.TimeUnit
  * - L'orologio manda la sessione completa a ogni modifica: qui si tiene l'ultima versione di ognuna in
  *   files/gym_pending/<id>.json finché il server non l'ha salvata (anche giorni, se il server non è raggiungibile).
  * - All'avvio dell'app sull'orologio (/gym/hello) risponde con i programmi e l'allenamento in corso.
+ * - Durante l'allenamento l'orologio chiede ogni pochi secondi (/gym/poll, {id, rev}) se sul server è cambiato
+ *   (es. una serie segnata nella dashboard): solo allora gli si manda la sessione aggiornata.
+ * - Storico (/gym/history/get → /gym/history): gli ultimi allenamenti completati, a gruppi di 5 per restare sotto il
+ *   limite di dimensione dei messaggi; si rimanda da solo anche quando l'orologio ha appena salvato un allenamento.
  * - L'orologio non modifica mai i programmi: si decidono nel builder della dashboard.
  */
 object GymRelay {
@@ -35,6 +39,9 @@ object GymRelay {
     const val ACTIVE = "/gym/active"
     const val ACK = "/gym/ack"
     const val ERROR = "/gym/error"
+    const val POLL = "/gym/poll"
+    const val HISTORY_GET = "/gym/history/get"
+    const val HISTORY = "/gym/history"
 
     private val lock = Any()
     private fun pendingDir(ctx: Context) = File(ctx.filesDir, "gym_pending").apply { mkdirs() }
@@ -64,6 +71,7 @@ object GymRelay {
         }
         val api = ApiClient(p.serverUrl, p.token)
         val files = pendingDir(ctx).listFiles { f -> f.name.endsWith(".json") }?.sortedBy { it.lastModified() } ?: return true
+        var finished = false
         for (f in files) {
             val s = runCatching { JSONObject(f.readText()) }.getOrNull()
             if (s == null) { f.delete(); continue }
@@ -72,7 +80,11 @@ object GymRelay {
                 val out = api.putGymSession(id, toServer(s))
                 // cancella solo se nel frattempo non è arrivata una versione più nuova
                 if (f.readText() == s.toString()) f.delete()
-                send(ctx, ACK, JSONObject().put("id", id).put("status", out.optString("status")).toString())
+                // rev: revisione nuova; base: quella su cui l'orologio aveva lavorato. Se rev > base + 1 nel frattempo
+                // aveva salvato anche la dashboard, e l'orologio scarica la versione unita al prossimo /gym/poll
+                if (out.optString("status") == "completed") finished = true
+                send(ctx, ACK, JSONObject().put("id", id).put("status", out.optString("status"))
+                    .put("rev", out.opt("rev") ?: JSONObject.NULL).put("base", s.opt("rev") ?: JSONObject.NULL).toString())
             } catch (e: ApiException) {
                 Log.w(TAG, "sessione $id rifiutata", e)
                 val detail = runCatching { JSONObject(e.message!!.substringAfter(": ")).optString("detail") }.getOrNull()
@@ -83,13 +95,27 @@ object GymRelay {
                 return false
             }
         }
+        if (finished) sendHistory(ctx)                                  // l'allenamento appena finito entra nello storico
         true
+    }
+
+    /** Storico dell'orologio, a gruppi: {batch, total, items}. Il primo gruppo sostituisce quello che c'era. */
+    fun sendHistory(ctx: Context) {
+        val p = Prefs(ctx)
+        if (p.serverUrl.isBlank() || p.token.isBlank()) return
+        val all = runCatching { ApiClient(p.serverUrl, p.token).gymHistory() }
+            .getOrElse { Log.i(TAG, "storico non scaricato: ${it.message}"); return }
+        val items = (0 until all.length()).map { all.getJSONObject(it) }
+        val batches = items.chunked(5).ifEmpty { listOf(emptyList()) }
+        batches.forEachIndexed { i, b ->
+            send(ctx, HISTORY, JSONObject().put("batch", i).put("total", batches.size).put("items", JSONArray(b)).toString())
+        }
     }
 
     /** Documento per il server: senza i campi locali dell'orologio. */
     private fun toServer(s: JSONObject): JSONObject {
         val doc = JSONObject(s.toString())
-        listOf("id", "synced", "cur_ex", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
+        listOf("id", "synced", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
         val ex = doc.optJSONArray("exercises") ?: JSONArray()
         for (i in 0 until ex.length()) listOf("name", "images", "muscles", "volume_kg").forEach { ex.getJSONObject(i).remove(it) }
         if (doc.isNull("template_id") || doc.optInt("template_id", 0) == 0) doc.remove("template_id")
@@ -119,6 +145,25 @@ object GymRelay {
         if (!activeKnown) send(ctx, ERROR, "Server non raggiungibile dal telefono: uso i programmi già scaricati")
     }
 
+    /**
+     * L'orologio chiede se l'allenamento in corso è cambiato sul server. Se ha modifiche non ancora salvate, prima
+     * si salvano quelle; poi, se la revisione è più nuova della sua (o l'allenamento è finito altrove), gli si
+     * manda /gym/active come a /gym/hello.
+     */
+    fun replyPoll(ctx: Context, req: JSONObject) {
+        val id = req.optString("id")
+        if (!flush(ctx)) return                                       // server non raggiungibile: niente da dire
+        if (File(pendingDir(ctx), "$id.json").exists()) return       // c'è già una versione più nuova in arrivo
+        val p = Prefs(ctx)
+        val api = ApiClient(p.serverUrl, p.token)
+        val now = runCatching { api.gymActiveRev() }.getOrElse { return }
+        val known = if (req.isNull("rev")) -1 else req.optInt("rev", -1)
+        if (now.optString("id") == id && !now.isNull("rev") && now.optInt("rev") <= known) return
+        val active = if (now.isNull("id")) null else runCatching { api.gymActive() }.getOrElse { return }
+        send(ctx, ACTIVE, JSONObject().put("session", active ?: JSONObject.NULL).put("server_ok", true)
+            .put("pending", JSONArray()).toString())
+    }
+
     fun send(ctx: Context, path: String, data: String): Int {
         val nodes = runCatching { Tasks.await(Wearable.getNodeClient(ctx).connectedNodes, 5, TimeUnit.SECONDS) }.getOrElse { return 0 }
         var ok = 0
@@ -135,6 +180,9 @@ class GymWearService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         when (event.path) {
             GymRelay.HELLO -> GymRelay.replyHello(this)
+            GymRelay.HISTORY_GET -> GymRelay.sendHistory(this)
+            GymRelay.POLL -> runCatching { GymRelay.replyPoll(this, JSONObject(String(event.data))) }
+                .onFailure { Log.w("GymRelay", "richiesta di aggiornamento non valida", it) }
             GymRelay.SESSION -> runCatching {
                 GymRelay.enqueue(this, JSONObject(String(event.data)))
                 if (!GymRelay.flush(this)) GymSyncWorker.schedule(this)

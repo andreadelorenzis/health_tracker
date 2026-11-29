@@ -82,6 +82,22 @@ class PlanTest {
     }
 
     @Test
+    fun `sessione aggiornata dalla dashboard, tiene la pausa e l'esercizio corrente`() {
+        val local = Plan.start(template).put("rev", 3).put("paused_at", "2026-11-29T10:00:00Z").put("paused_total_ms", 5000)
+        val server = JSONObject(local.toString()).apply { remove("paused_at"); remove("paused_total_ms"); remove("cur_ex") }
+            .put("rev", 4).put("last", JSONObject()).put("template_blocks", org.json.JSONArray())
+        Plan.set(server, 0 to 0).put("status", "done").put("reps", 8)
+        server.put("cur_ex", 1)
+        val s = Plan.fromServer(local, server)
+        assertEquals(4, Plan.rev(s)); assertEquals(1, Plan.cur(s))
+        assertEquals("done", Plan.set(s, 0 to 0).optString("status"))
+        assertEquals(5000, s.optLong("paused_total_ms")); assertFalse(s.has("last")); assertFalse(s.has("template_blocks"))
+        server.put("cur_ex", JSONObject.NULL)                                       // il server non lo sa: resta quello locale
+        assertEquals(Plan.cur(local), Plan.cur(Plan.fromServer(local, server)))
+        assertEquals(-1, Plan.rev(JSONObject()))
+    }
+
+    @Test
     fun `la riga cambia l'obiettivo e la struttura risulta modificata`() {
         val s = Plan.start(template)
         val bench = Plan.ex(s, 0)
@@ -117,7 +133,7 @@ class PlanTest {
         Plan.finish(s, 12, "ok")
         assertEquals("completed", s.getString("status")); assertEquals(10, s.getInt("rpe"))
         val doc = Plan.toServer(s.put("synced", false))
-        assertFalse(doc.has("id")); assertFalse(doc.has("synced")); assertFalse(doc.has("cur_ex"))
+        assertFalse(doc.has("id")); assertFalse(doc.has("synced")); assertTrue(doc.has("cur_ex"))   // per riprendere dalla dashboard
         assertEquals(7, doc.getInt("template_id"))
         assertFalse(doc.getJSONArray("exercises").getJSONObject(0).has("name"))
         assertNull(Plan.value(JSONObject(), "reps"))

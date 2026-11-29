@@ -43,6 +43,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +72,7 @@ class WorkoutService : Service(), SensorEventListener {
     private var lastSaved = 0L
     private var lastAlert = 0L
     private var lastKcalSave = 0L
+    private var polling = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val s = Store(this).active()
@@ -78,6 +81,7 @@ class WorkoutService : Service(), SensorEventListener {
         if (id != sessionId) { sessionId = id; calories.value = Store(this).calories(id) }
         goForeground(s.optString("name", "Allenamento"), Instant.parse(s.getString("started_at")))
         startMeasuring(Plan.paused(s))
+        startPolling()
         return START_STICKY
     }
 
@@ -117,6 +121,20 @@ class WorkoutService : Service(), SensorEventListener {
             }
         } catch (e: Exception) {
             Log.w(TAG, "servizio in primo piano non avviato", e)
+        }
+    }
+
+    /** Ogni 5 s chiede al telefono se l'allenamento è cambiato sul server (dashboard): così si aggiorna da solo. */
+    private fun startPolling() {
+        if (polling) return
+        polling = true
+        scope.launch(Dispatchers.IO) {
+            val store = Store(this@WorkoutService)
+            while (isActive) {
+                delay(5_000)
+                if (store.active() == null) break
+                runCatching { WearLink.poll(this@WorkoutService, store) }.onFailure { Log.w(TAG, "richiesta di aggiornamento non riuscita", it) }
+            }
         }
     }
 

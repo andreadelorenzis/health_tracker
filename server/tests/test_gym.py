@@ -137,6 +137,56 @@ def test_links_overlapping_samsung_workout_and_heart_rate(client):
     assert client.get(f"/api/gym/sessions/{sid2}").json()["last"]["Barbell_Squat"] == "5 × 110 kg"
 
 
+def test_current_exercise_is_kept_for_resuming_on_another_device(client):
+    """La dashboard salva l'esercizio a cui è arrivata (cur_ex): l'orologio riprende da lì, e viceversa."""
+    sid = str(uuid.uuid4())
+    ex = lambda: {"exercise_id": "Barbell_Squat", "sets": [{"id": str(uuid.uuid4())}]}
+    doc = {"started_at": "2026-11-10T18:00:00", "exercises": [ex(), ex(), ex()], "cur_ex": 1}
+    assert client.put(f"/api/gym/sessions/{sid}", json=doc).json()["cur_ex"] == 1
+    assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] == 1
+    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": -1, "source": "wear"})        # tutti finiti
+    assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] == -1
+    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": 7})                           # fuori elenco: ignorato
+    assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] is None
+
+
+def test_revision_and_stale_copy_keeps_sets_done_elsewhere(client):
+    """Dashboard e orologio guardano la revisione; una copia vecchia non riporta «da fare» le serie fatte altrove."""
+    assert client.get("/api/gym/sessions/active/rev").json() == {"id": None, "rev": None}
+    sid, a, b = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    doc = {"started_at": "2026-11-10T18:00:00", "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": a}, {"id": b}]}]}
+    r1 = client.put(f"/api/gym/sessions/{sid}", json=doc).json()["rev"]
+    assert client.get("/api/gym/sessions/active/rev").json() == {"id": sid, "rev": r1}
+    # l'orologio completa la prima serie partendo da r1
+    watch = {**doc, "rev": r1, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
+        {"id": a, "status": "done", "reps": 5, "weight_kg": 100}, {"id": b}]}]}
+    r2 = client.put(f"/api/gym/sessions/{sid}", json=watch).json()["rev"]
+    assert r2 == r1 + 1
+    # la dashboard, ancora su r1, cambia i kg della seconda: la prima resta fatta
+    web = {**doc, "rev": r1, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
+        {"id": a}, {"id": b, "target_weight_kg": 105}]}]}
+    out = client.put(f"/api/gym/sessions/{sid}", json=web).json()
+    sets = out["exercises"][0]["sets"]
+    assert out["rev"] == r2 + 1 and sets[0]["status"] == "done" and sets[0]["weight_kg"] == 100
+    assert sets[1]["target_weight_kg"] == 105
+    # chi è aggiornato può riaprire una serie
+    reopen = {**doc, "rev": out["rev"]}
+    assert client.put(f"/api/gym/sessions/{sid}", json=reopen).json()["exercises"][0]["sets"][0]["status"] == "planned"
+
+
+def test_history_for_the_watch(client):
+    """Storico dell'orologio: solo gli allenamenti completati, con le sole serie fatte."""
+    done = str(uuid.uuid4())
+    sets = [{"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100}, {"id": str(uuid.uuid4()), "target_reps": 5}]
+    client.put(f"/api/gym/sessions/{done}", json={"name": "Gambe", "started_at": "2026-11-10T18:00:00Z", "ended_at": "2026-11-10T19:00:00Z",
+                                                  "status": "completed", "exercises": [{"exercise_id": "Barbell_Squat", "sets": sets}]})
+    client.put(f"/api/gym/sessions/{uuid.uuid4()}", json={"started_at": "2026-11-11T18:00:00Z", "exercises": []})   # in corso
+    h = client.get("/api/gym/sessions/history").json()["sessions"]
+    assert [x["id"] for x in h] == [done]
+    assert h[0]["exercises"] == [{"name": "Squat con bilanciere", "sets": [{"set_type": "normal", "reps": 5, "weight_kg": 100, "status": "done"}]}]
+    assert h[0]["sets_done"] == 1 and h[0]["duration_s"] > 0 and isinstance(h[0]["hr"], list)
+
+
 def test_put_session_validation(client):
     sid = str(uuid.uuid4())
     base = {"started_at": "2026-11-10T18:00:00", "exercises": [{"exercise_id": "Barbell_Squat", "sets": []}]}

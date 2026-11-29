@@ -220,12 +220,16 @@ def put_session(session: Session, session_id: str, doc: SessionDoc, snapshot: st
         raise ServiceError("Alcuni id delle serie appartengono a un'altra sessione")
 
     ws = session.get(WorkoutSession, session_id)
+    if ws is not None and doc.rev is not None and doc.rev < ws.rev:
+        doc = _keep_done(session_doc(session, session_id), doc)
     was_completed = ws is not None and ws.status == "completed"
     if ws is None:
         ws = WorkoutSession(id=session_id, started_at=_utc(doc.started_at),
                             template_snapshot=snapshot or "")
     ws.template_id, ws.name, ws.notes, ws.rpe, ws.source = doc.template_id, doc.name, doc.notes, doc.rpe, doc.source
     ws.started_at, ws.ended_at, ws.status = _utc(doc.started_at), _utc(doc.ended_at), doc.status
+    ws.cur_ex = doc.cur_ex
+    ws.rev = (ws.rev or 0) + 1
     ws.updated_at = utcnow()
     session.add(ws)
     session.flush()
@@ -240,6 +244,16 @@ def put_session(session: Session, session_id: str, doc: SessionDoc, snapshot: st
         _unlink_activity(session, ws)
     session.commit()
     return session_dict(session, ws.id)
+
+
+def _keep_done(stored: SessionDoc, doc: SessionDoc) -> SessionDoc:
+    """Documento scritto su una revisione vecchia: le serie che sul server sono già fatte (dall'altro dispositivo)
+    restano fatte, invece di tornare «da fare» con la copia vecchia. Il resto vince chi salva per ultimo."""
+    done = {s.id: s for e in stored.exercises for s in e.sets if s.status == "done"}
+    doc = doc.model_copy(deep=True)
+    for e in doc.exercises:
+        e.sets = [done.get(s.id, s) if s.status == "planned" else s for s in e.sets]
+    return doc
 
 
 def get_session_row(session: Session, session_id: str) -> WorkoutSession:
@@ -264,7 +278,7 @@ def session_doc(session: Session, session_id: str) -> SessionDoc:
         return dt.replace(tzinfo=timezone.utc) if dt else None
     return SessionDoc(
         template_id=ws.template_id, name=ws.name, started_at=utc_aware(ws.started_at), ended_at=utc_aware(ws.ended_at),
-        status=ws.status, notes=ws.notes, rpe=ws.rpe, source=ws.source,
+        status=ws.status, notes=ws.notes, rpe=ws.rpe, source=ws.source, cur_ex=ws.cur_ex,
         exercises=[ExerciseDoc(exercise_id=e.exercise_id, block_index=e.block_index, block_kind=e.block_kind,
                                block_name=e.block_name or "", rest_s=e.rest_s, notes=e.notes,
                                sets=[SetDoc(id=s.id, started_at=utc_aware(s.started_at),
@@ -296,7 +310,7 @@ def session_dict(session: Session, session_id: str) -> dict:
         "id": ws.id, "name": ws.name, "template_id": ws.template_id, "status": ws.status, "source": ws.source,
         "started_at": iso(ws.started_at), "ended_at": iso(ws.ended_at),
         "local_start": local(ws.started_at).isoformat(), "duration_s": round((end - ws.started_at).total_seconds()),
-        "notes": ws.notes, "rpe": ws.rpe, "run_id": ws.run_id,
+        "notes": ws.notes, "rpe": ws.rpe, "run_id": ws.run_id, "cur_ex": ws.cur_ex, "rev": ws.rev,
         "sets_done": sum(s.status == "done" for s in all_sets), "sets_skipped": sum(s.status == "skipped" for s in all_sets),
         "sets_total": len(all_sets), "volume_kg": round(_volume(all_sets), 1), "exercises": exercises,
     }
@@ -317,6 +331,36 @@ def list_sessions(session: Session, start: date | None = None, end: date | None 
         d["exercises"] = [{"name": e["name"], "exercise_id": e["exercise_id"],
                            "sets_done": sum(s["status"] == "done" for s in e["sets"])} for e in d["exercises"]]
         out.append(d)
+    return out
+
+
+def watch_history(session: Session, limit: int = 15) -> list[dict]:
+    """Ultimi allenamenti completati, in forma compatta per lo storico dell'orologio (i messaggi verso l'orologio
+    hanno un limite di dimensione): solo le serie fatte, il battito dell'attività collegata (al massimo 100 punti,
+    [epoch ms, bpm]) e le sue calorie. Stessa forma di una sessione dell'orologio, per riusarne il riepilogo."""
+    rows = session.exec(select(WorkoutSession).where(WorkoutSession.status == "completed")
+                        .order_by(WorkoutSession.started_at.desc()).limit(limit)).all()
+    out = []
+    for ws in rows:
+        d = session_dict(session, ws.id)
+        run = session.get(Run, ws.run_id) if ws.run_id else None
+        hr = []
+        if run:
+            samples = session.exec(select(HrSample).where(HrSample.run_id == run.id, HrSample.ts >= ws.started_at,
+                                                          HrSample.ts <= (ws.ended_at or utcnow()))
+                                   .order_by(HrSample.ts)).all()
+            step = max(1, -(-len(samples) // 100))
+            hr = [[int(s.ts.replace(tzinfo=timezone.utc).timestamp() * 1000), s.bpm] for s in samples[::step]]
+        exercises = []
+        for e in d["exercises"]:
+            sets = [{k: s[k] for k in ("set_type", "reps", "weight_kg", "duration_s") if s.get(k) is not None} | {"status": "done"}
+                    for s in e["sets"] if s["status"] == "done"]
+            if sets:
+                exercises.append({"name": e["name"], "sets": sets})
+        out.append({"id": ws.id, "name": ws.name, "started_at": d["started_at"], "ended_at": d["ended_at"],
+                    "duration_s": round(run.duration_s) if run and run.duration_s else d["duration_s"],
+                    "calories": round(run.calories) if run and run.calories else None,
+                    "sets_done": d["sets_done"], "volume_kg": d["volume_kg"], "hr": hr, "exercises": exercises})
     return out
 
 

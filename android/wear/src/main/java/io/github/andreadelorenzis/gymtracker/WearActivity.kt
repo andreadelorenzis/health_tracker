@@ -105,6 +105,8 @@ private sealed interface Screen {
     data class Program(val id: Int) : Screen
     data class Goals(val id: Int) : Screen
     data class Settings(val id: Int) : Screen
+    data object History : Screen
+    data class HistoryItem(val id: String) : Screen
 }
 
 /** Schermate sopra le pagine dell'allenamento. */
@@ -147,9 +149,11 @@ private fun WearApp() {
     val store = remember { Store(ctx) }
     val version by Store.version.collectAsState()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    LaunchedEffect(Unit) {
-        launch(Dispatchers.IO) { WearLink.hello(ctx) }
-        if (store.active() != null) WorkoutService.start(ctx)
+    LaunchedEffect(Unit) { if (store.active() != null) WorkoutService.start(ctx) }
+    // a ogni ritorno sull'app (non solo all'avvio) si chiede al telefono se c'è un allenamento in corso sul server
+    LifecycleResumeEffect(Unit) {
+        val job = CoroutineScope(Dispatchers.IO).launch { WearLink.hello(ctx) }
+        onPauseOrDispose { job.cancel() }
     }
     val active = remember(version) { store.active() }
     val summary = remember(version) { store.summary() }
@@ -167,10 +171,17 @@ private fun WearApp() {
         summary != null -> FinishSummary(store, summary) { store.closeSummary(); screen = Screen.Home }
         else -> {
             BackHandler(enabled = screen != Screen.Home) {
-                screen = when (val s = screen) { is Screen.Goals -> Screen.Program(s.id); is Screen.Settings -> Screen.Program(s.id); else -> Screen.Home }
+                screen = when (val s = screen) {
+                    is Screen.Goals -> Screen.Program(s.id); is Screen.Settings -> Screen.Program(s.id)
+                    is Screen.HistoryItem -> Screen.History; else -> Screen.Home
+                }
             }
             when (val s = screen) {
-                Screen.Home -> Home(store, version) { screen = Screen.Program(it) }
+                Screen.Home -> Home(store, version, onHistory = { screen = Screen.History }) { screen = Screen.Program(it) }
+                Screen.History -> History(store, version) { screen = Screen.HistoryItem(it) }
+                is Screen.HistoryItem -> store.history().firstOrNull { it.optString("id") == s.id }?.let { h ->
+                    HistoryDetail(store, h) { screen = Screen.History }
+                } ?: run { screen = Screen.History }
                 is Screen.Program -> store.template(s.id)?.let { t ->
                     ProgramPage(store, t, version,
                         onPlay = {
@@ -228,20 +239,40 @@ private fun WatchList(content: ScalingLazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun Home(store: Store, version: Int, open: (Int) -> Unit) {
+private fun Home(store: Store, version: Int, onHistory: () -> Unit, open: (Int) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val templates = remember(version) { store.templates().filter { templateExercises(it).isNotEmpty() } }
     val pending = remember(version) { store.unsynced().size }
+    val offer = remember(version) { store.offer() }
+    var resuming by remember { mutableStateOf(false) }
     WatchList {
-        item { Text("Si comincia?", fontSize = 13.sp, color = MUTED) }
+        item { Text(if (offer != null) "Allenamento in corso" else "Si comincia?", fontSize = 13.sp, color = MUTED) }
+        offer?.let { o ->
+            item {
+                ProgramCard("▶ Continua", o.optString("name"), if (resuming) "Collegamento al telefono…" else resumeLabel(o), highlight = true) {
+                    if (resuming) return@ProgramCard
+                    resuming = true
+                    scope.launch(Dispatchers.IO) {
+                        // si chiede la versione aggiornata (la dashboard può essere andata avanti); se il telefono non
+                        // risponde entro pochi secondi si riprende dall'ultima copia ricevuta
+                        store.resumeAt = System.currentTimeMillis()
+                        WearLink.hello(ctx)
+                        delay(8000)
+                        if (store.active() == null) store.offer()?.let { resumeFromServer(ctx, store, it) }
+                        resuming = false
+                    }
+                }
+            }
+        }
         templates.forEachIndexed { n, t ->
             item {
                 ProgramCard(t.optString("name"), exercisesLabel(templateExercises(t).size),
-                    templateExercises(t).take(3).joinToString(" · ") { it.optString("name") }, highlight = n == 0) { open(t.optInt("id")) }
+                    templateExercises(t).take(3).joinToString(" · ") { it.optString("name") }, highlight = n == 0 && offer == null) { open(t.optInt("id")) }
             }
         }
         if (templates.isEmpty()) item { Small("Nessun programma: crealo nella dashboard, poi apri l'app con il telefono vicino") }
+        item { SettingRow("Storico allenamenti", "›", onHistory) }
         item {
             Text("↻ Aggiorna dal telefono", fontSize = 12.sp, color = ACCENT,
                 modifier = Modifier.clickable { scope.launch(Dispatchers.IO) { WearLink.hello(ctx) } }.padding(8.dp))
@@ -249,6 +280,13 @@ private fun Home(store: Store, version: Int, open: (Int) -> Unit) {
         if (pending > 0) item { Small("$pending allenamenti da inviare al telefono") }
         if (store.info.isNotBlank()) item { Small(store.info) }
     }
+}
+
+/** "Esercizio 3 di 6 · Panca piana": dove è arrivato l'allenamento da continuare. */
+private fun resumeLabel(s: JSONObject): String {
+    val c = JSONObject(s.toString()).also { Plan.initCur(it) }.let { Plan.cur(it) }
+    val n = Plan.exercises(s).length()
+    return if (c < 0) "Esercizi completati" else "Esercizio ${c + 1} di $n · ${Plan.ex(s, c).optString("name")}"
 }
 
 @Composable
@@ -768,17 +806,64 @@ private fun PauseOverlay(onResume: () -> Unit, onEnd: () -> Unit) {
 /** Dopo «Termina»: tempo, battito (medio, massimo, andamento) ed esercizi fatti con le serie. */
 @Composable
 private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
-    BackHandler(onBack = close)
     val hr = remember(s) { store.hr(s.optString("id")) }
     val endMs = runCatching { Instant.parse(s.getString("ended_at")).toEpochMilli() }.getOrDefault(System.currentTimeMillis())
-    val elapsed = Plan.elapsedMs(s, endMs) / 1000
+    SummaryView("Allenamento finito", s, hr, Plan.elapsedMs(s, endMs) / 1000, remember(s) { store.calories(s.optString("id")) }, store.hrMax, close)
+}
+
+/** Un allenamento dello storico: lo stesso riepilogo di fine allenamento, con i dati arrivati dal server. */
+@Composable
+private fun HistoryDetail(store: Store, h: JSONObject, close: () -> Unit) {
+    val hr = remember(h) {
+        val a = h.optJSONArray("hr") ?: org.json.JSONArray()
+        (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { it.optLong(0) to it.optInt(1) } }
+    }
+    val kcal = if (h.isNull("calories")) null else h.optDouble("calories").takeIf { !it.isNaN() }
+    SummaryView(historyDate(h), h, hr, h.optLong("duration_s"), kcal, store.hrMax, close)
+}
+
+/** Storico: gli ultimi allenamenti completati (anche quelli fatti dalla dashboard), dal più recente. */
+@Composable
+private fun History(store: Store, version: Int, open: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val items = remember(version) { store.history() }
+    var asked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        launch(Dispatchers.IO) { WearLink.send(ctx, WearLink.HISTORY_GET, "{}") }
+        delay(6000)
+        asked = true
+    }
+    WatchList {
+        item { Text("Storico", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        items.forEach { h ->
+            val exercises = h.optJSONArray("exercises")?.length() ?: 0
+            item(key = h.optString("id")) {
+                ProgramCard(h.optString("name"), "${historyDate(h)} · ${clock(h.optLong("duration_s"))}",
+                    "${exercisesLabel(exercises)} · ${h.optInt("sets_done")} serie", highlight = false) { open(h.optString("id")) }
+            }
+        }
+        if (items.isEmpty()) item {
+            Small(if (asked) "Nessun allenamento: il telefono non risponde o non ne hai ancora completati" else "Caricamento dal telefono…")
+        }
+    }
+}
+
+/** "sab 28 nov · 18:05" nell'ora dell'orologio. */
+private fun historyDate(h: JSONObject): String = runCatching {
+    Instant.parse(h.getString("started_at")).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM · HH:mm", java.util.Locale.ITALIAN))
+}.getOrDefault("")
+
+/** Riepilogo di un allenamento: durata, battito, calorie, grafico e zone, serie fatte per esercizio. */
+@Composable
+private fun SummaryView(title: String, s: JSONObject, hr: List<Pair<Long, Int>>, elapsed: Long, kcal: Double?, hrMax: Int, close: () -> Unit) {
+    BackHandler(onBack = close)
     val exercises = (0 until Plan.exercises(s).length()).map { Plan.ex(s, it) }.filter { e -> e.setsList().any { it.optString("status") == "done" } }
     val doneSets = exercises.sumOf { e -> e.setsList().count { it.optString("status") == "done" } }
     val avg = hr.takeIf { it.isNotEmpty() }?.map { it.second }?.average()?.toInt()
     val max = hr.maxOfOrNull { it.second }
-    val kcal = remember(s) { store.calories(s.optString("id")) }
     WatchList {
-        item { Text("Allenamento finito", fontSize = 12.sp, color = MUTED) }
+        item { Text(title, fontSize = 12.sp, color = MUTED) }
         item { Text(s.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         item { Text(clock(elapsed), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = ACCENT) }
         item { Small("${exercisesLabel(exercises.size)} · $doneSets serie") }
@@ -790,7 +875,7 @@ private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
             }
         }
         if (hr.size >= 2) item { HrChart(hr) }
-        if (hr.size >= 2) item { ZoneTimes(hr, store.hrMax) }
+        if (hr.size >= 2) item { ZoneTimes(hr, hrMax) }
         exercises.forEach { e ->
             val sets = e.setsList()
             val numbers = setNumbers(sets)

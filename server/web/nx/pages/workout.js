@@ -1,11 +1,12 @@
 // Modalità allenamento. La sessione vive qui come documento completo e a ogni modifica viene risalvata (PUT idempotente),
-// con una copia nel browser finché il server non conferma. Si passa all'esercizio successivo solo con «Esercizio completato».
+// con una copia nel browser finché il server non conferma. Ogni 3 s si guarda la revisione sul server: se l'orologio
+// ha salvato qualcosa, la pagina si aggiorna da sola (se qui non ci sono modifiche in sospeso). Si passa all'esercizio successivo solo con «Esercizio completato».
 // Le modifiche cambiano la sessione; il programma di partenza cambia solo con «Salva programma».
 import { html, signal, useState, useEffect, ls, cap, n0, dur, hmS, getJson, authFetch, send, notify, fail, ask, go, PageHead, Panel, Kv, Loading, Dialog, Icon, IconBtn } from "../lib.js";
 import { kindLabel, SET_TYPES, kg, setTarget, uuid4, Thumb, Picker, pickExercise } from "./gym.js";
 
 const BACKUP = "workoutBackup";
-const wo = { s: null, cur: null, last: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve() };
+const wo = { s: null, cur: null, last: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve(), polling: false };
 const rev = signal(0);               // cresce a ogni modifica: la pagina si ridisegna
 const syncText = signal({ t: "salvato", err: false });
 const open = signal(new Set());
@@ -16,17 +17,26 @@ const writeBackup = (pending) => ls.set(BACKUP, JSON.stringify({ id: wo.s.id, s:
 
 function doc() {
   const s = wo.s;
-  return { template_id: s.template_id, name: s.name, started_at: s.started_at, ended_at: s.ended_at || null, status: s.status, notes: s.notes || "", rpe: s.rpe ?? null, source: "web",
+  return { template_id: s.template_id, name: s.name, started_at: s.started_at, ended_at: s.ended_at || null, status: s.status, notes: s.notes || "", rpe: s.rpe ?? null, source: "web", cur_ex: wo.cur ?? -1, rev: s.rev ?? null,
     exercises: s.exercises.map((e) => ({ exercise_id: e.exercise_id, block_index: e.block_index, block_kind: e.block_kind, block_name: e.block_name || "", rest_s: e.rest_s ?? null, notes: e.notes || "", sets: e.sets })) };
 }
 // ogni modifica viene salvata subito, in ordine; una copia resta anche nel browser
 function save() {
-  const d = doc(), id = wo.s.id, seq = ++wo.seq;
+  const d = doc(), id = wo.s.id, seq = ++wo.seq, base = d.rev;
   writeBackup(true);
   syncText.value = { t: "salvo…", err: false };
   wo.inflight = true; wo.lastTry = Date.now();
   wo.saving = wo.saving.catch(() => {}).then(() => authFetch(`/api/gym/sessions/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }))
-    .then((r) => r.json()).then((out) => { wo.inflight = false; if (seq === wo.seq && wo.s?.id === id) writeBackup(false); syncText.value = { t: "salvato", err: false }; return out; })
+    .then((r) => r.json()).then((out) => {
+      wo.inflight = false;
+      if (wo.s?.id === id && out.rev != null) {
+        // nel frattempo aveva salvato anche l'orologio: il server ha unito le due versioni, si prende la sua
+        if (seq === wo.seq && base != null && out.rev > base + 1 && out.status === "in_progress") applyServer(out);
+        else if (out.rev > (wo.s.rev ?? -1)) wo.s.rev = out.rev;
+      }
+      if (seq === wo.seq && wo.s?.id === id) writeBackup(false);
+      syncText.value = { t: "salvato", err: false }; return out;
+    })
     .catch((e) => { wo.inflight = false; syncText.value = { t: "modifiche non ancora inviate · salvate nel telefono, riprovo", err: true }; throw e; });
   bump();
   return wo.saving;
@@ -47,10 +57,11 @@ const tplStructure = (blocks) => JSON.stringify((blocks || []).map((b) => ({ kin
 const modified = () => (wo.s.template_id ? structure() !== tplStructure(wo.s.template_blocks) : wo.s.exercises.length > 0);
 
 // ----- esercizio corrente, giri, blocchi -----
-function setCur(i) { wo.cur = i; ls.set(curKey(), String(i ?? -1)); }
+function setCur(i) { wo.cur = i; wo.s.cur_ex = i ?? -1; ls.set(curKey(), String(i ?? -1)); }
+// l'esercizio corrente sta anche sul server (cur_ex): se l'allenamento è andato avanti sull'orologio, si riparte da lì
 function initCur() {
   const ex = wo.s.exercises, first = ex.findIndex((e) => e.sets.some((x) => x.status === "planned"));
-  const n = Number(ls.get(curKey(), "NaN"));
+  const n = Number.isInteger(wo.s.cur_ex) ? wo.s.cur_ex : Number(ls.get(curKey(), "NaN"));
   wo.cur = n >= 0 && n < ex.length ? n : n === -1 && first < 0 ? null : first >= 0 ? first : null;
 }
 // circuito: gli esercizi del blocco si alternano, una serie a testa; il giro N è la serie N di ognuno
@@ -197,10 +208,45 @@ async function load() {
   return true;
 }
 
+// ----- aggiornamenti dall'altro dispositivo (orologio) -----
+// sessione arrivata dal server: prende il posto di quella aperta, tenendo l'esercizio corrente e il recupero
+function applyServer(session) {
+  wo.s = { ...session, last: session.last || wo.s.last, template_blocks: session.template_blocks || wo.s.template_blocks };
+  const n = session.cur_ex, len = wo.s.exercises.length;
+  if (Number.isInteger(n)) setCur(n >= 0 && n < len ? n : null);
+  else if (wo.cur != null && wo.cur >= len) setCur(null);
+  initRest(); writeBackup(false); bump();
+}
+const typing = () => { const a = document.activeElement; return !!a?.closest?.(".wo") && a.matches("input, textarea, select"); };
+async function poll() {
+  if (!wo.s || wo.polling || wo.inflight || document.hidden || readBackup()?.pending || typing()) return;
+  wo.polling = true;
+  try {
+    const { id, rev } = await getJson("/api/gym/sessions/active/rev"), mine = wo.s?.id, seq = wo.seq;
+    if (!mine) return;
+    if (id === mine) {
+      if (rev <= (wo.s.rev ?? -1)) return;
+      const { session } = await getJson("/api/gym/sessions/active");
+      if (session?.id === wo.s?.id && seq === wo.seq && !wo.inflight && !typing()) applyServer(session);
+      return;
+    }
+    // terminato (o scartato) sull'orologio, o ne è partito un altro
+    ls.set(BACKUP, null); ls.set(curKey(), null); ls.set(restKey(), null);
+    if (id) { await load(); return; }
+    let old = null;
+    try { old = await getJson(`/api/gym/sessions/${mine}`); } catch (_) {}
+    wo.s = null; bump();
+    if (old?.status === "completed") { notify("Allenamento terminato sull'altro dispositivo"); go(`#/gym/history/${mine}`); }
+    else { notify("L'allenamento non è più in corso"); go("#/gym"); }
+  } catch (_) { /* server non raggiungibile: si riprova al prossimo giro */ }
+  finally { wo.polling = false; }
+}
+
 function useTick() {
   const [, t] = useState(0);
-  useEffect(() => { const h = setInterval(() => {
+  useEffect(() => { let k = 0; const h = setInterval(() => {
     t((x) => x + 1);
+    if (++k % 3 === 0) poll();
     // modifiche non arrivate al server: si riprova ogni 20 s
     if (wo.s && !wo.inflight && Date.now() - wo.lastTry > 20000 && readBackup()?.pending) save().catch(() => {});
   }, 1000); return () => clearInterval(h); }, []);

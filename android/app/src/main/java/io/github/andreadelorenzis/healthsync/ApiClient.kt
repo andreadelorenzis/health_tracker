@@ -43,6 +43,10 @@ class ApiClient(private val baseUrl: String, private val token: String) {
 
     fun gymTemplates(): JSONArray = JSONObject(request("GET", "/api/gym/templates", null)).getJSONArray("templates")
     fun gymActive(): JSONObject? = JSONObject(request("GET", "/api/gym/sessions/active", null)).optJSONObject("session")
+    /** Solo id e revisione dell'allenamento in corso: ({id, rev} o id null). */
+    fun gymActiveRev(): JSONObject = JSONObject(request("GET", "/api/gym/sessions/active/rev", null))
+    /** Ultimi allenamenti completati, compatti (serie fatte e battito): lo storico dell'orologio. */
+    fun gymHistory(): JSONArray = JSONObject(request("GET", "/api/gym/sessions/history?limit=15", null)).getJSONArray("sessions")
     fun putGymSession(id: String, doc: JSONObject): JSONObject = JSONObject(request("PUT", "/api/gym/sessions/$id", doc.toString()))
     /** FC massima impostata sul server: le zone dell'orologio sono le stesse della dashboard. */
     fun hrMax(): Int = JSONObject(request("GET", "/api/config", null)).optInt("hr_max", 190)

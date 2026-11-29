@@ -8,7 +8,8 @@ import java.util.UUID
 /**
  * Logica della sessione, sugli stessi documenti JSON del server (SessionDoc di server/app/gym/schema.py) e con le
  * stesse regole della modalità allenamento della dashboard (server/web/nx/pages/workout.js):
- * - l'esercizio corrente è in "cur_ex" (campo locale, il server lo ignora); si va avanti solo con completeExercise;
+ * - l'esercizio corrente è in "cur_ex", salvato anche sul server: chi riprende l'allenamento sull'altro dispositivo
+ *   (dashboard ↔ orologio) riparte da lì; si va avanti solo con completeExercise;
  * - la riga di una serie modifica l'obiettivo, e anche il valore fatto se la serie è già completata;
  * - circuito (ogni blocco non a serie classiche, anche «superset»): gli esercizi del blocco si alternano, una serie a
  *   testa, e il giro N è la serie N di ognuno (conta la posizione della serie, non il campo "round"); dopo ogni serie
@@ -299,6 +300,24 @@ object Plan {
         return out
     }
 
+    // ---------- aggiornamenti dalla dashboard ----------
+
+    /** Revisione del server su cui si basa la sessione (-1 se non la si conosce: iniziata qui e mai confermata). */
+    fun rev(s: JSONObject): Int = if (s.isNull("rev")) -1 else s.optInt("rev", -1)
+
+    /**
+     * Sessione aggiornata dal server (es. una serie segnata nella dashboard) al posto di quella dell'orologio, che
+     * non ha modifiche da inviare: tiene i campi solo locali (pausa) e l'esercizio corrente se il server non lo dice.
+     */
+    fun fromServer(local: JSONObject, server: JSONObject): JSONObject {
+        val s = JSONObject(server.toString())
+        s.remove("last"); s.remove("template_blocks")
+        listOf("paused_at", "paused_total_ms").forEach { k -> if (local.has(k)) s.put(k, local.get(k)) }
+        if (s.isNull("cur_ex") || !s.has("cur_ex")) s.put("cur_ex", local.optInt("cur_ex", -1))
+        if (cur(s) < 0) { s.remove("cur_ex"); initCur(s) }
+        return s
+    }
+
     // ---------- fine e invio ----------
 
     fun finish(s: JSONObject, rpe: Int?, notes: String, now: Instant = Instant.now()) {
@@ -309,7 +328,7 @@ object Plan {
     /** Documento da mandare al server (PUT /api/gym/sessions/{id}): senza i campi locali. */
     fun toServer(s: JSONObject): JSONObject {
         val doc = JSONObject(s.toString())
-        listOf("id", "synced", "cur_ex", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
+        listOf("id", "synced", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
         val ex = doc.getJSONArray("exercises")
         for (i in 0 until ex.length()) listOf("name", "images", "muscles", "volume_kg").forEach { ex.getJSONObject(i).remove(it) }
         if (doc.isNull("template_id") || doc.optInt("template_id", 0) == 0) doc.remove("template_id")

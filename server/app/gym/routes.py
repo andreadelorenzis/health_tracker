@@ -125,6 +125,20 @@ def active(session: Session = Depends(get_session)):
     return {"session": d}
 
 
+@router.get("/sessions/history")
+def history(limit: int = Query(15, ge=1, le=50), session: Session = Depends(get_session)):
+    """Storico compatto per l'orologio (via HealthSync): ultimi allenamenti completati con serie fatte e battito."""
+    return {"sessions": service.watch_history(session, limit)}
+
+
+@router.get("/sessions/active/rev")
+def active_rev(session: Session = Depends(get_session)):
+    """Solo id e revisione dell'allenamento in corso: dashboard e orologio la chiedono ogni pochi secondi e
+    scaricano la sessione intera solo se è cambiata."""
+    a = service.active_session(session)
+    return {"id": a.id, "rev": a.rev} if a else {"id": None, "rev": None}
+
+
 @router.get("/sessions/{session_id}")
 def get_session_detail(session_id: str, session: Session = Depends(get_session)):
     d = service.session_dict(session, session_id)

@@ -49,6 +49,8 @@ class WorkoutSession(SQLModel, table=True):
     rpe: float | None = None                 # fatica percepita 1-10
     source: str = "web"                      # web | android | wear | assistant
     run_id: int | None = Field(default=None, index=True)
+    cur_ex: int | None = None                # esercizio corrente (SessionDoc.cur_ex): per riprendere su un altro dispositivo
+    rev: int = 0                             # cresce a ogni salvataggio: dashboard e orologio vedono se è cambiata
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
