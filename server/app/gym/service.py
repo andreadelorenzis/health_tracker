@@ -353,10 +353,11 @@ def watch_history(session: Session, limit: int = 15) -> list[dict]:
             hr = [[int(s.ts.replace(tzinfo=timezone.utc).timestamp() * 1000), s.bpm] for s in samples[::step]]
         exercises = []
         for e in d["exercises"]:
-            sets = [{k: s[k] for k in ("set_type", "reps", "weight_kg", "duration_s") if s.get(k) is not None} | {"status": "done"}
-                    for s in e["sets"] if s["status"] == "done"]
+            # n: posizione della serie nell'esercizio (nei circuiti il giro N è la serie N di ognuno)
+            sets = [{k: s[k] for k in ("set_type", "reps", "weight_kg", "duration_s") if s.get(k) is not None} | {"status": "done", "n": n}
+                    for n, s in enumerate(e["sets"]) if s["status"] == "done"]
             if sets:
-                exercises.append({"name": e["name"], "sets": sets})
+                exercises.append({"name": e["name"], "block_index": e["block_index"], "block_kind": e["block_kind"], "sets": sets})
         out.append({"id": ws.id, "name": ws.name, "started_at": d["started_at"], "ended_at": d["ended_at"],
                     "duration_s": round(run.duration_s) if run and run.duration_s else d["duration_s"],
                     "calories": round(run.calories) if run and run.calories else None,

@@ -183,7 +183,8 @@ def test_history_for_the_watch(client):
     client.put(f"/api/gym/sessions/{uuid.uuid4()}", json={"started_at": "2026-11-11T18:00:00Z", "exercises": []})   # in corso
     h = client.get("/api/gym/sessions/history").json()["sessions"]
     assert [x["id"] for x in h] == [done]
-    assert h[0]["exercises"] == [{"name": "Squat con bilanciere", "sets": [{"set_type": "normal", "reps": 5, "weight_kg": 100, "status": "done"}]}]
+    assert h[0]["exercises"] == [{"name": "Squat con bilanciere", "block_index": 0, "block_kind": "straight",
+                                  "sets": [{"set_type": "normal", "reps": 5, "weight_kg": 100, "status": "done", "n": 0}]}]
     assert h[0]["sets_done"] == 1 and h[0]["duration_s"] > 0 and isinstance(h[0]["hr"], list)
 
 

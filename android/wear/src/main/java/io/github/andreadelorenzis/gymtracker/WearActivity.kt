@@ -684,6 +684,19 @@ private fun SetRow(st: JSONObject, number: Int, onClick: (() -> Unit)? = null) {
 }
 
 /** Numeri delle serie: le serie di riscaldamento non contano. */
+/** Serie fatta di un circuito nel riepilogo: esercizio e valori sulla stessa riga. */
+@Composable
+private fun CircuitRow(name: String, st: JSONObject) {
+    Row(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(20.dp).background(DONE, CircleShape), contentAlignment = Alignment.Center) {
+            Text("✓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Text(name, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(setText(st), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
 private fun setNumbers(sets: List<JSONObject>): List<Int> {
     var n = 0
     return sets.map { if (it.optString("set_type") != "warmup") ++n else 0 }
@@ -876,11 +889,26 @@ private fun SummaryView(title: String, s: JSONObject, hr: List<Pair<Long, Int>>,
         }
         if (hr.size >= 2) item { HrChart(hr) }
         if (hr.size >= 2) item { ZoneTimes(hr, hrMax) }
-        exercises.forEach { e ->
-            val sets = e.setsList()
-            val numbers = setNumbers(sets)
-            item { Text(e.optString("name"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
-            sets.forEachIndexed { j, st -> if (st.optString("status") == "done") item { SetRow(st, numbers[j]) } }
+        // blocchi nell'ordine dell'allenamento: i circuiti divisi per giro, gli altri esercizio per esercizio
+        exercises.groupBy { it.optInt("block_index") }.values.forEach { block ->
+            if (Plan.grouped(block.first())) {
+                val giri = sortedMapOf<Int, MutableList<Pair<String, JSONObject>>>()
+                block.forEach { e ->
+                    e.setsList().forEachIndexed { j, st ->
+                        if (st.optString("status") == "done") giri.getOrPut(st.optInt("n", j)) { mutableListOf() } += e.optString("name") to st
+                    }
+                }
+                item { Text("CIRCUITO · ${giri.size} ${if (giri.size == 1) "GIRO" else "GIRI"}", fontSize = 10.sp, color = ACCENT, letterSpacing = 1.sp, modifier = Modifier.padding(top = 8.dp)) }
+                giri.entries.forEachIndexed { k, (_, rows) ->
+                    item { Text("Giro ${k + 1}", fontSize = 11.sp, color = MUTED, modifier = Modifier.padding(top = 2.dp)) }
+                    rows.forEach { (name, st) -> item { CircuitRow(name, st) } }
+                }
+            } else block.forEach { e ->
+                val sets = e.setsList()
+                val numbers = setNumbers(sets)
+                item { Text(e.optString("name"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+                sets.forEachIndexed { j, st -> if (st.optString("status") == "done") item { SetRow(st, numbers[j]) } }
+            }
         }
         item { Box(Modifier.padding(top = 8.dp)) { RoundIcon("✓", 46, ACCENT, onClick = close) } }
     }
