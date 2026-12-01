@@ -1,0 +1,46 @@
+# AI assistant, reports and MCP
+
+The **Assistente** button at the bottom right of every page opens a chat with your data. It keeps the conversation while you move between pages.
+
+- **Questions** are answered with tools: activities, run summaries, records, sleep, metrics, meals, daily totals, gym progress, food search, and `query_sql` for anything else. Each answer shows the steps taken and the tokens used.
+- **Edits** (meals, catalog, activities, gym programs and workouts, measurements, goals, modules) appear as a card with a preview: **nothing happens until you press Confirm**, and every confirmed edit can be undone.
+- **Safety**: `query_sql` runs on a read-only SQLite connection, one SELECT at a time, no `ATTACH`/`PRAGMA`/extensions, 3 s timeout, 200 rows max. Write tools touch one record per call, at most 5 per message, validated with the same limits as the API. On confirm the server runs the arguments it stored (the ones shown in the card), not anything sent by the browser. Every edit is logged in `agentaction` with the previous state.
+- **Privacy**: questions and the data read by tools go to the model provider.
+
+## Models
+Out of the box: Gemini (`GEMINI_API_KEY`, model `AGENT_MODEL`), **Claude Opus 5.5** and **Claude Sonnet 5.5** (`ANTHROPIC_API_KEY`). Models without a key show as unavailable. To choose others, create `data/agent_models.json`:
+
+```json
+[
+  {"id": "gemini", "label": "Gemini Flash Lite", "provider": "gemini", "model": "gemini-3.5-flash-lite",
+   "api_key_env": "GEMINI_API_KEY"},
+  {"id": "claude", "label": "Claude Sonnet 5.5", "provider": "anthropic", "model": "claude-sonnet-5-5",
+   "api_key_env": "ANTHROPIC_API_KEY", "options": {"max_tokens": 8000}}
+]
+```
+
+- `api_key_env`: the **name** of the `.env` variable holding the key; keys never go in the JSON.
+- `allow_write: false`: the model gets no write tools. `tool_set: "simple"`: no SQL, only specific tools (for small models).
+- `options`: provider parameters (`temperature`, `max_tokens`, `thinking`, `timeout`). The Anthropic provider uses prompt caching.
+
+## Local models and other providers
+The `openai_compat` provider talks to any OpenAI-compatible server: Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, OpenAI, OpenRouter.
+
+```json
+{"id": "qwen", "label": "Qwen3 (Ollama)", "provider": "openai_compat", "model": "qwen3:1.7b",
+ "base_url": "http://host.docker.internal:11434/v1", "allow_write": false, "tool_set": "simple",
+ "options": {"timeout": 300}}
+```
+
+From the container the host is `host.docker.internal`; on Linux, Ollama must listen on all interfaces (`OLLAMA_HOST=0.0.0.0`). Small models answer simple questions well but get SQL and edits wrong easily: give them `tool_set: "simple"` and `allow_write: false`. Meal analysis currently needs Gemini.
+
+## Weekly reports
+Every week the assistant writes a **coach report** (running, other training, recovery, three tips) and a **nutrition report** (score, calories and macros against goals, weakest and strongest components, supplements, three tips), using read-only tools. They appear on the dashboard and in Meals → Analysis. The server is not always on, so they are written at the first start after Monday 06:00, then checked hourly. `COACH_MODEL_ID` picks the model; `COACH_AUTO=false` and `NUTRITION_REPORT_AUTO=false` turn them off.
+
+## MCP server
+`http://<pc-ip>:8090/mcp` is a **read-only** [MCP](https://modelcontextprotocol.io) server with the assistant's read tools, for clients like Claude Code, Claude Desktop or LM Studio.
+
+1. Set `MCP_TOKEN` in `.env` (different from `INGEST_TOKEN`) and restart. Without it the MCP server is off.
+2. Register it: `claude mcp add --transport http health http://<pc-ip>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`, or in `mcp.json`: `{"mcpServers": {"health": {"url": "http://<pc-ip>:8090/mcp", "headers": {"Authorization": "Bearer <MCP_TOKEN>"}}}}` (for clients that only run local servers: `npx mcp-remote http://<pc-ip>:8090/mcp --header "Authorization: Bearer <MCP_TOKEN>"`).
+
+With `MCP_PROPOSALS=true` the MCP also exposes write tools, but **calling them changes nothing**: they create pending proposals that you approve or reject in the dashboard (at most `MCP_PROPOSALS_MAX`). No MCP tool can approve.
