@@ -594,10 +594,12 @@ table.sess tr.blk .tag { margin-left: 8px; text-transform: none; letter-spacing:
 /* menu a tendina delle impostazioni (personalità dell'IA) */
 .picker { position: relative; }
 .picker-btn { min-width: 170px; display: flex; justify-content: space-between; gap: 8px; cursor: pointer; text-align: left; }
-.picker-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; width: min(280px, 80vw); max-height: 216px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
+.picker-list { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; width: min(280px, 80vw); max-height: 320px; overflow-y: auto; margin: 0; padding: 4px; list-style: none;
   background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 8px 24px #0003; }
 .picker-list.right { left: auto; right: 0; }
 .picker-list li { padding: 8px 10px; border-radius: 7px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
 .picker-list li:hover { background: var(--rule-soft); }
 .picker-list li.on { background: var(--rule); }
 .picker-list li small { color: var(--muted); font-size: .78rem; }
+.picker-list li.picker-sep { height: 0; padding: 0; margin: 5px 6px; border-top: 1px solid var(--rule); border-radius: 0; cursor: default; pointer-events: none; }
+.picker-list li.picker-head { padding: 6px 10px 3px; cursor: default; pointer-events: none; color: var(--muted); font-size: .7rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }

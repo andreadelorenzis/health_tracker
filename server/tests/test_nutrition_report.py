@@ -37,7 +37,10 @@ def test_personality_is_saved_and_added_to_reports_and_chat(client, agent):
     from app import personality
     from app.agent import loop
     assert client.get("/api/personality").json()["personality"] == "standard"
-    assert len(client.get("/api/personality").json()["personalities"]) == 16
+    listed = client.get("/api/personality").json()["personalities"]
+    assert len(listed) == 18
+    assert [p["id"] for p in listed if p["group"] == "main"] == ["standard", "motivatore", "critico"]
+    assert [p["id"] for p in listed[:3]] == ["standard", "motivatore", "critico"]
     assert client.put("/api/personality", json={"personality": "boh"}).status_code >= 400
     standard_chat = loop.system_prompt()
     p = agent(call("nutrition_score", weeks=2), Turn(text="## In breve\nNormale."))

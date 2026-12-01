@@ -33,12 +33,14 @@ function Profile() {
     <${Row} title="Obiettivi nutrizionali" hint="Calorie, proteine, carboidrati, grassi e fibre."><a class="btn sm" href="#/food">Apri nei Pasti</a><//>
   </div><//>`;
 }
-// menu a tendina con voce e descrizione, alto al massimo ~4 voci (si scorre)
+// menu a tendina con voce e descrizione (si scorre); le voci con group "special" vanno sotto un divisore e «Speciali»
 function Picker({ value, options, onChange, label }) {
+  const item = (o) => html`<li role="option" aria-selected=${o.id === value} class=${o.id === value ? "on" : ""} onClick=${() => { setOpen(false); if (o.id !== value) onChange(o.id); }}><b>${o.label}</b><small>${o.hint}</small></li>`;
+  const main = options.filter((o) => o.group !== "special"), special = options.filter((o) => o.group === "special");
   const [open, setOpen] = useState(false), [right, setRight] = useState(false), cur = options.find((o) => o.id === value) || options[0];
   useEffect(() => { if (!open) return; const close = (e) => { if (!e.target.closest?.(".picker")) setOpen(false); }; document.addEventListener("pointerdown", close); return () => document.removeEventListener("pointerdown", close); }, [open]);
   return html`<div class="picker"><button type="button" class="field picker-btn" aria-haspopup="listbox" aria-expanded=${open} aria-label=${label} onClick=${(e) => { const r = e.currentTarget.getBoundingClientRect(), box = e.currentTarget.closest(".panel")?.getBoundingClientRect(); setRight(r.left + 288 > Math.min(innerWidth, box?.right ?? innerWidth)); setOpen(!open); }}>${cur.label} <span class="muted">▾</span></button>
-    ${open && html`<ul class="picker-list ${right ? "right" : ""}" role="listbox" aria-label=${label}>${options.map((o) => html`<li role="option" aria-selected=${o.id === value} class=${o.id === value ? "on" : ""} onClick=${() => { setOpen(false); if (o.id !== value) onChange(o.id); }}><b>${o.label}</b><small>${o.hint}</small></li>`)}</ul>`}</div>`;
+    ${open && html`<ul class="picker-list ${right ? "right" : ""}" role="listbox" aria-label=${label}>${main.map(item)}${special.length > 0 && html`${main.length > 0 && html`<li class="picker-sep" role="separator"></li>`}<li class="picker-head" role="presentation">Speciali</li>${special.map(item)}`}</ul>`}</div>`;
 }
 function Assistant() {
   const [models, setModels] = useState(null), [model, setModel] = useState(ls.get("nxAgentModel", "")), [pers, setPers] = useState(null);
