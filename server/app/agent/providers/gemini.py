@@ -1,4 +1,4 @@
-"""Adapter Gemini (google-genai), con function calling manuale: il loop decide quando eseguire i tool."""
+"""Gemini adapter (google-genai), with manual function calling: the loop decides when to run the tools."""
 import base64
 import uuid
 
@@ -14,13 +14,19 @@ def _unb64(s: str | None) -> bytes | None:
 
 
 class GeminiProvider:
+    schema_with_tools = True
+
     def __init__(self, model: str, api_key: str, temperature: float = 0.2, **_):
         from google import genai
+        from google.genai import types
         self.model = model
         self.temperature = temperature
-        self.client = genai.Client(api_key=api_key)
+        # free tier: 15 requests per minute; with several meals together it overflows, so retry with a wait
+        retry = types.HttpRetryOptions(attempts=6, initial_delay=4, max_delay=30, exp_base=2,
+                                       http_status_codes=[429, 500, 502, 503, 504])
+        self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(retry_options=retry))
 
-    # ---------- formato neutro -> Gemini ----------
+    # ---------- neutral format -> Gemini ----------
 
     def _contents(self, messages: list[Msg]):
         from google.genai import types
@@ -33,7 +39,7 @@ class GeminiProvider:
                 if m.text:
                     parts.append(types.Part(text=m.text, thought_signature=_unb64(m.meta.get("thought_signature"))))
                 for c in m.tool_calls:
-                    # Gemini 3 vuole indietro la thought_signature delle chiamate, altrimenti dà errore
+                    # Gemini 3 wants the thought_signature of the calls back, otherwise it errors
                     parts.append(types.Part(
                         function_call=types.FunctionCall(name=c.name, args=c.args, id=c.meta.get("gemini_id")),
                         thought_signature=_unb64(c.meta.get("thought_signature"))))
@@ -43,16 +49,18 @@ class GeminiProvider:
                 result = m.result if isinstance(m.result, dict) else {"result": m.result}
                 part = types.Part(function_response=types.FunctionResponse(
                     name=m.name, response=result, id=m.meta.get("gemini_id")))
-                # le risposte consecutive ai tool vanno raggruppate in un solo turno "user"
+                # consecutive tool responses must be grouped in a single "user" turn
                 if contents and contents[-1].role == "user" and contents[-1].parts[0].function_response:
                     contents[-1].parts.append(part)
                 else:
                     contents.append(types.Content(role="user", parts=[part]))
         return contents
 
-    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec]) -> Turn:
+    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec], schema: dict | None = None) -> Turn:
         from google.genai import errors, types
         config = types.GenerateContentConfig(
+            response_mime_type="application/json" if schema else None,
+            response_json_schema=schema,
             system_instruction=system,
             temperature=self.temperature,
             tools=[types.Tool(function_declarations=[
@@ -64,7 +72,7 @@ class GeminiProvider:
             resp = self.client.models.generate_content(model=self.model, contents=self._contents(messages),
                                                        config=config)
         except errors.APIError as e:
-            raise ProviderError(f"Gemini: {e.message or e}") from e
+            raise ProviderError(f"Gemini: {e.message or e}", status=e.code) from e
 
         turn = Turn()
         cand = (resp.candidates or [None])[0]

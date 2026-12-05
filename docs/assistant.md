@@ -32,7 +32,12 @@ The `openai_compat` provider talks to any OpenAI-compatible server: Ollama, LM S
  "options": {"timeout": 300}}
 ```
 
-From the container the host is `host.docker.internal`; on Linux, Ollama must listen on all interfaces (`OLLAMA_HOST=0.0.0.0`). Small models answer simple questions well but get SQL and edits wrong easily: give them `tool_set: "simple"` and `allow_write: false`. Meal analysis currently needs Gemini.
+From the container the host is `host.docker.internal`; on Linux, Ollama must listen on all interfaces (`OLLAMA_HOST=0.0.0.0`). Small models answer simple questions well but get SQL and edits wrong easily: give them `tool_set: "simple"` and `allow_write: false`.
+
+### Meals with another model
+Meal analysis, the split into meals, food groups and fibre estimates use Gemini `FOOD_LLM_MODEL` by default. To use any model of `agent_models.json` instead (Claude, or a local model on Ollama), put its `id` in `FOOD_MODEL_ID`. The model must handle tool calls and JSON output: on a 12 GB GPU, `qwen3-vl:8b` is a good start (try it on your usual meals before relying on it).
+
+Voice notes are transcribed by Gemini unless `TRANSCRIBE_BASE_URL` points to an OpenAI-compatible transcription server, e.g. [Speaches](https://speaches.ai) running faster-whisper (`TRANSCRIBE_MODEL=Systran/faster-whisper-small`; `medium` is more accurate).
 
 ## Weekly reports
 Every week the assistant writes a **coach report** (running, other training, recovery, three tips) and a **nutrition report** (score, calories and macros against goals, weakest and strongest components, supplements, three tips), using read-only tools. They appear on the dashboard and in Meals → Analysis. The server is not always on, so they are written at the first start after Monday 06:00, then checked hourly. `COACH_MODEL_ID` picks the model; `COACH_AUTO=false` and `NUTRITION_REPORT_AUTO=false` turn them off.

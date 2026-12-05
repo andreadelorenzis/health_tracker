@@ -10,7 +10,7 @@ from app.food import llm
 @pytest.fixture()
 def food_on(monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr("app.food.db_ready", lambda: True)
 
 
 def fake_item(**kw):
@@ -68,9 +68,9 @@ def test_analyze_split_divides_meals_and_fills_times(client, food_on, monkeypatc
     events = [json.loads(line) for line in client.post("/api/food/analyze", json={"query": "ieri yogurt, mela, pizza", "split": True}).text.splitlines()]
     meals = events[-1]["meals"]
     assert events[-1]["type"] == "result" and sorted(seen) == ["pizza", "una mela", "yogurt"]
-    assert [m["meal_type"] for m in meals] == ["colazione", "spuntino pomeriggio", "cena"]       # tipo sconosciuto: dall'ora
+    assert [m["meal_type"] for m in meals] == ["colazione", "spuntino pomeriggio", "cena"]       # unknown type: from the time
     assert meals[0]["eaten_at"] == f"{yesterday}T08:00" and meals[2]["eaten_at"] == f"{yesterday}T21:00"
-    assert meals[1]["eaten_at"] == f"{now.date().isoformat()}T17:15"                     # data assurda: oggi
+    assert meals[1]["eaten_at"] == f"{now.date().isoformat()}T17:15"                     # absurd date: today
     assert meals[2]["foods"][0]["name"] == "pizza"
     assert any(e.get("text", "").startswith("cena: Cerco") for e in events)
 
@@ -86,28 +86,28 @@ def test_split_falls_back_to_one_meal_now(monkeypatch):
 
 
 def test_split_stops_when_model_unavailable(monkeypatch):
-    from google.genai.errors import ServerError
+    from app.agent.types import ProviderError
     from app.food import day, llm
     def busy(text, now):
-        raise ServerError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+        raise ProviderError("Gemini: high demand", status=503)
     monkeypatch.setattr(day, "_ask_split", busy)
     called = []
     monkeypatch.setattr(llm, "analyze_meal", lambda *a: called.append(a))
     steps = []
     with pytest.raises(llm.ModelUnavailable, match="sovraccarico"):
         day.plan_meals("pasta e mela", lambda icon, msg, level="info": steps.append(level))
-    assert not called and steps[-1] == "error"           # nessuna analisi di ripiego
+    assert not called and steps[-1] == "error"           # no fallback analysis
 
 
 def test_meal_datetime_rules():
     from app.food import day
     now = datetime(2026, 11, 16, 13, 20)
-    assert day.meal_datetime("pranzo", None, None, now) == datetime(2026, 11, 16, 13, 0)  # anche se è il pasto di quest'ora
+    assert day.meal_datetime("pranzo", None, None, now) == datetime(2026, 11, 16, 13, 0)  # even if it is this hour's meal
     assert day.meal_datetime("cena", None, None, datetime(2026, 11, 16, 22, 36)) == datetime(2026, 11, 16, 21, 0)
     assert day.meal_datetime("colazione", None, None, now) == datetime(2026, 11, 16, 8, 0)
     assert day.meal_datetime("cena", date(2026, 11, 15), None, now) == datetime(2026, 11, 15, 21, 0)
     assert day.meal_datetime("cena", None, "21:30", now) == datetime(2026, 11, 16, 21, 30)
-    assert day.meal_datetime("colazione", None, None, datetime(2026, 11, 16, 3, 4)) == datetime(2026, 11, 16, 8, 0)  # di notte
+    assert day.meal_datetime("colazione", None, None, datetime(2026, 11, 16, 3, 4)) == datetime(2026, 11, 16, 8, 0)  # at night
 
 
 def test_post_meal_adds_to_same_type_same_day(client):
@@ -116,7 +116,7 @@ def test_post_meal_adds_to_same_type_same_day(client):
     again = client.post("/api/meals", json={"eaten_at": "2026-11-19T22:47", "meal_type": "cena", "raw_text": "olio",
                                             "items": [fake_item(name="Olio")]}).json()
     assert again["id"] == first["id"] and [i["name"] for i in again["items"]] == ["Nuggets", "Olio"]
-    assert again["raw_text"] == "nuggets\nolio" and again["local_time"].startswith("2026-11-19T21:00")   # tiene il suo orario
+    assert again["raw_text"] == "nuggets\nolio" and again["local_time"].startswith("2026-11-19T21:00")   # keeps its time
     other = client.post("/api/meals", json={"eaten_at": "2026-11-19T13:00", "meal_type": "pranzo",
                                             "items": [fake_item()]}).json()
     next_day = client.post("/api/meals", json={"eaten_at": "2026-11-20T21:00", "meal_type": "cena",
@@ -127,9 +127,9 @@ def test_post_meal_adds_to_same_type_same_day(client):
 
 def test_food_requires_token_and_config(client, monkeypatch):
     r = client.post("/api/food/analyze", json={"query": "pasta"})
-    assert r.status_code == 503                      # GEMINI/TIDB non configurati
+    assert r.status_code == 503                      # no Gemini key and no food DB
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr("app.food.db_ready", lambda: True)
     assert client.post("/api/food/analyze", json={"query": "pasta"},
                        headers={"Authorization": "Bearer sbagliato"}).status_code == 401
     assert client.post("/api/meals", json={"items": [fake_item()]},
@@ -151,9 +151,9 @@ def test_save_meal_recomputes_and_lists(client):
     r = client.post("/api/meals", json=payload)
     assert r.status_code == 200, r.text
     meal = r.json()
-    assert meal["eaten_at"] == "2026-11-07T12:30:00Z"   # 13:30 a Roma = 12:30 UTC
+    assert meal["eaten_at"] == "2026-11-07T12:30:00Z"   # 13:30 in Rome = 12:30 UTC
     banana = meal["items"][0]
-    assert banana["calories"] == pytest.approx(105.02)  # 89 * 118 / 100, non 5000
+    assert banana["calories"] == pytest.approx(105.02)  # 89 * 118 / 100, not 5000
     assert meal["totals"]["calories"] == pytest.approx(105.0)
     assert meal["items"][1]["kind"] == "supplement" and meal["items"][1]["calories"] == 0
 
@@ -221,8 +221,8 @@ def test_ground_fixes_miscopied_barcode_and_values():
     assert f["base_fiber_100g"] == 0.0
     unknown = fake_item(ref_id="nessuno", name="Sconosciuto")
     assert llm._ground(unknown, seen) is False
-    assert unknown["source"] == "ai" and unknown["ref_id"] is None        # non dal DB: stima del modello, segnalata
-    assert unknown["base_calories_100g"] == 89                           # i valori del modello restano
+    assert unknown["source"] == "ai" and unknown["ref_id"] is None        # not from the DB: model estimate, flagged
+    assert unknown["base_calories_100g"] == 89                           # the model's values stay
 
 
 def test_log_meal_compat_shape(client, food_on, monkeypatch):
@@ -247,20 +247,20 @@ def test_fill_fiber_only_for_db_foods_with_zero_fiber(monkeypatch):
     foods = [
         fake_item(name="Mela", amount_g=180, base_carbs_100g=14, base_fiber_100g=0),
         fake_item(name="Yogurt da bere", amount_g=200, base_fiber_100g=0),
-        fake_item(name="Banana", base_fiber_100g=2.7),                                   # c'è già: non si tocca
-        fake_item(name="Fiocchi", source="catalog", base_fiber_100g=0),                  # catalogo: valori dell'utente
+        fake_item(name="Banana", base_fiber_100g=2.7),                                   # already there: not touched
+        fake_item(name="Fiocchi", source="catalog", base_fiber_100g=0),                  # catalog: the user's values
         fake_item(name="Creatina", kind="supplement", base_fiber_100g=0),
         fake_item(name="Strano", amount_g=100, base_protein_100g=20, base_carbs_100g=40, base_fat_100g=30,
                   base_fiber_100g=0),
     ]
     assert llm._fill_fiber(foods) == 2
     assert [x["name"] for x in asked] == ["Mela", "Yogurt da bere", "Strano"]
-    assert "fiber_100g" not in asked[0]                     # al modello non si passa lo zero del DB
+    assert "fiber_100g" not in asked[0]                     # the DB zero is not passed to the model
     assert foods[0]["base_fiber_100g"] == 2.4 and foods[0]["final_fiber"] == 4.32
-    assert foods[0]["base_carbs_100g"] == 14                # gli altri valori restano quelli del DB
-    assert foods[1]["base_fiber_100g"] == 0                 # lo yogurt resta senza fibre
+    assert foods[0]["base_carbs_100g"] == 14                # the other values stay the DB ones
+    assert foods[1]["base_fiber_100g"] == 0                 # the yogurt stays without fiber
     assert foods[2]["base_fiber_100g"] == 2.7
-    assert foods[5]["base_fiber_100g"] == 10                # tetto: 100 - 20 - 40 - 30
+    assert foods[5]["base_fiber_100g"] == 10                # cap: 100 - 20 - 40 - 30
 
 
 def test_fill_fiber_keeps_zero_when_the_model_fails(monkeypatch):
@@ -284,7 +284,7 @@ def test_patch_item_per100_values(client):
 
 
 def test_patch_item_amount_scales_grams(client):
-    """«2 pz» di una voce da «1 pz (≈25 g)»: i grammi, e le calorie, raddoppiano."""
+    """«2 pz» of an item of «1 pz (≈25 g)»: grams, and calories, double."""
     meal = client.post("/api/meals", json={"items": [fake_item(name="Stick", amount=1, unit="pz", amount_g=25)]}).json()
     iid = meal["items"][0]["id"]
     it = client.patch(f"/api/meal-items/{iid}", json={"amount": 2}).json()["items"][0]
@@ -295,10 +295,10 @@ def test_patch_item_amount_scales_grams(client):
     assert it["amount_g"] == 30
 
 def test_counted_food_saved_as_g_becomes_pieces(client):
-    """«1 banana» salvata come «1 g (≈118 g)» diventa «1 pz»; i grammi stimati veri restano in g."""
+    """«1 banana» saved as «1 g (≈118 g)» becomes «1 pz»; real estimated grams stay in g."""
     meal = client.post("/api/meals", json={"items": [
-        fake_item(unit="g"),                                                  # errore del modello
-        fake_item(name="Burro di arachidi", amount=30, unit="g", amount_g=30),  # 2 cucchiai -> 30 g stimati
+        fake_item(unit="g"),                                                  # model error
+        fake_item(name="Burro di arachidi", amount=30, unit="g", amount_g=30),  # 2 cucchiai -> 30 g estimated
         fake_item(name="Pasta", amount=80, unit="g", amount_g=80, estimated_amount=False),
         fake_item(kind="supplement", name="Omega 3", amount=2, unit="g", amount_g=2.5),
     ]}).json()
@@ -318,7 +318,7 @@ def test_data_fix_turns_old_counted_items_into_pieces(client):
         s.add(MealItem(meal_id=meal.id, name="Riso", amount=70, unit="g", amount_g=70, estimated_amount=True))
         s.commit()
     db._fix_data(engine)
-    db._fix_data(engine)                                                      # idempotente
+    db._fix_data(engine)                                                      # idempotent
     with Session(engine) as s:
         assert [i.unit for i in s.exec(select(MealItem).order_by(MealItem.id))] == ["pz", "g"]
 
@@ -331,7 +331,7 @@ def test_analyze_result_normalizes_units(client, food_on, monkeypatch):
     assert foods[0]["unit"] == "pz"
 
 
-# ---------- analisi in background ----------
+# ---------- background analysis ----------
 
 def _wait(client, aid, status="done", tries=200):
     import time
@@ -350,13 +350,13 @@ def test_background_analysis_survives_reload(client, food_on, monkeypatch):
 
     def fake_plan(text, emit):
         emit("🔎", "Cerco «banana»")
-        gate.wait(5)                                         # resta «running» finché il test non lo sblocca
+        gate.wait(5)                                         # stays «running» until the test unblocks it
         emit("📊", "3 risultati")
         return [{"meal_type": "colazione", "eaten_at": "2026-11-18T08:00", "text": text, "foods": [fake_item()]}]
     monkeypatch.setattr(day, "plan_meals", fake_plan)
 
     aid = client.post("/api/food/analyses", json={"query": "una banana"}).json()["id"]
-    cur = client.get("/api/food/analyses/current").json()["analysis"]      # «ricarica»: la ritrova
+    cur = client.get("/api/food/analyses/current").json()["analysis"]      # «reload»: finds it again
     assert cur["id"] == aid and cur["status"] == "running" and cur["query"] == "una banana"
     gate.set()
     a = _wait(client, aid)
@@ -382,7 +382,7 @@ def test_background_analysis_error_and_replacement(client, food_on, monkeypatch)
     first = client.post("/api/food/analyses", json={"query": "pasta"}).json()["id"]
     assert _wait(client, first, "error")["error"] == "modello in crisi"
     second = client.post("/api/food/analyses", json={"query": "riso"}).json()["id"]
-    assert client.get(f"/api/food/analyses/{first}").json()["status"] == "closed"   # sostituita
+    assert client.get(f"/api/food/analyses/{first}").json()["status"] == "closed"   # replaced
     _wait(client, second, "error")
     assert client.post("/api/food/analyses", json={"query": "x"}).status_code == 400
     assert client.get("/api/food/analyses/current", headers={"Authorization": ""}).status_code == 401
@@ -402,7 +402,7 @@ def test_running_analysis_marked_interrupted_on_restart(client):
 
 
 def test_analysis_stream_ends_even_if_console_cannot_print(client, food_on, monkeypatch):
-    """Su una console senza UTF-8 la print delle emoji fallisce: l'analisi deve finire lo stesso."""
+    """On a console without UTF-8 printing emoji fails: the analysis must finish anyway."""
     import builtins
     real_print = builtins.print
 
@@ -428,9 +428,9 @@ def test_snack_types_by_time(client):
     assert [guess_meal_type(at(h)) for h in (2, 8, 11, 13, 17, 20, 23)] == [
         "spuntino sera", "colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"]
     assert normalize_meal_type("spuntino", at(10, 30)) == "spuntino mattina"
-    assert normalize_meal_type("spuntino", at(13)) == "spuntino pomeriggio"      # ora di un pasto principale
+    assert normalize_meal_type("spuntino", at(13)) == "spuntino pomeriggio"      # time of a main meal
     assert normalize_meal_type("spuntino") == "spuntino pomeriggio" and normalize_meal_type("cena") == "cena"
-    # il vecchio «spuntino» dalle API diventa quello della sua fascia
+    # the old «spuntino» from the APIs becomes the one of its time slot
     meal = client.post("/api/meals", json={"eaten_at": "2026-11-18T23:15", "meal_type": "spuntino",
                                            "items": [fake_item()]}).json()
     assert meal["meal_type"] == "spuntino sera"

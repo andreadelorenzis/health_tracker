@@ -1,8 +1,8 @@
-"""Gruppi alimentari delle voci dei pasti: la base del punteggio dell'alimentazione e delle analisi.
+"""Food groups of meal items: the basis of the nutrition score and of the analyses.
 
-Il gruppo lo assegna il modello durante l'analisi del pasto (campo `food_group` di FoodLog). Per lo storico e per
-le voci arrivate senza gruppo c'è il backfill: una chiamata a Gemini classifica in blocchi i nomi distinti.
-Gli integratori sono sempre «integratore», senza chiedere al modello.
+The group is assigned by the model during meal analysis (`food_group` field of FoodLog). For the history and for
+items that arrived without a group there is the backfill: one Gemini call classifies the distinct names in batches.
+Supplements are always «integratore», without asking the model.
 """
 import json
 import threading
@@ -82,19 +82,13 @@ status = {"running": False, "done": 0, "todo": 0, "error": None}
 
 
 def _classify(foods: list[dict]) -> dict[int, str]:
-    from google.genai import types
-
-    from .llm import get_client
-    resp = get_client().models.generate_content(
-        model=config.FOOD_LLM_MODEL,
-        contents=_PROMPT.format(description=DESCRIPTION, foods=json.dumps(foods, ensure_ascii=False)),
-        config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json", response_schema=_Items),
-    )
-    return {x["i"]: x["food_group"] for x in json.loads(resp.text or "{}").get("items", [])}
+    from . import model
+    out = model.ask_json(_PROMPT.format(description=DESCRIPTION, foods=json.dumps(foods, ensure_ascii=False)), _Items)
+    return {x["i"]: x["food_group"] for x in out.get("items", []) if isinstance(x, dict) and "i" in x}
 
 
 def _missing(session: Session) -> list[tuple]:
-    """(nome, marca, kcal, P, C, G) distinti delle voci senza gruppo (pasti, pasti salvati, catalogo alimenti)."""
+    """Distinct (name, brand, kcal, P, C, F) of items without a group (meals, saved meals, food catalog)."""
     keys = {}
     for model in (MealItem, SavedMealItem):
         for r in session.exec(select(model).where(model.food_group == "", model.kind == "food")).all():
@@ -119,7 +113,7 @@ def _apply(session: Session, name: str, brand: str, group: str) -> None:
 
 
 def backfill(session: Session, classify=None) -> dict:
-    """Assegna il gruppo alle voci che non ce l'hanno. Gli integratori subito, gli alimenti col modello a blocchi."""
+    """Assigns the group to items that have none. Supplements right away, foods with the model in batches."""
     classify = classify or _classify
     for model in (MealItem, SavedMealItem):
         for r in session.exec(select(model).where(model.kind == "supplement", model.food_group != "integratore")).all():
@@ -146,7 +140,7 @@ def backfill(session: Session, classify=None) -> dict:
 
 
 def start_backfill() -> bool:
-    """Backfill in un thread (all'avvio o dalle Impostazioni). False se è già in corso o manca Gemini."""
+    """Backfill in a thread (at startup or from Settings). False if already running or Gemini is missing."""
     from .. import food
     from ..db import get_engine
     if not food.enabled() or not _lock.acquire(blocking=False):

@@ -1,4 +1,4 @@
-"""Agent loop con un provider finto: nessuna rete, turni scritti a mano."""
+"""Agent loop with a fake provider: no network, hand-written turns."""
 import json
 
 import pytest
@@ -13,13 +13,13 @@ from .test_food import fake_item
 
 
 class FakeProvider:
-    """Restituisce i turni in ordine e registra cosa ha ricevuto."""
+    """Returns the turns in order and records what it received."""
 
     def __init__(self, turns):
         self.turns = list(turns)
         self.calls = []
 
-    def complete(self, system, messages, tools):
+    def complete(self, system, messages, tools, schema=None):
         self.calls.append({"system": system, "messages": list(messages), "tools": [t.name for t in tools]})
         return self.turns.pop(0) if self.turns else Turn(text="fine")
 
@@ -30,7 +30,7 @@ def call(tool_name, /, **args):
 
 @pytest.fixture()
 def agent(client, tmp_path, monkeypatch):
-    """Configura due modelli finti e restituisce una funzione per impostare i turni."""
+    """Configures two fake models and returns a function to set the turns."""
     models = [
         {"id": "fake", "label": "Fake", "provider": "fake", "model": "x"},
         {"id": "small", "label": "Small", "provider": "fake", "model": "y", "allow_write": False,
@@ -65,7 +65,7 @@ def add_run(client, **kw):
     return client.get("/api/activities").json()["activities"][0]["id"]
 
 
-# ---------- lettura ----------
+# ---------- read ----------
 
 def test_read_tool_then_answer(client, agent):
     add_run(client)
@@ -79,7 +79,7 @@ def test_read_tool_then_answer(client, agent):
     assert tool_msg.result["activities"][0]["distance_m"] == 5000
     assert "Oggi è" in p.calls[0]["system"]
 
-    # la conversazione è salvata e continua
+    # the conversation is saved and continues
     conv_id = ev[0]["conversation_id"]
     p2 = agent(Turn(text="ok"))
     chat(client, "e poi?", conversation_id=conv_id)
@@ -132,7 +132,7 @@ def test_provider_error_becomes_event(client, agent, monkeypatch):
     assert ev[-1] == {"type": "error", "detail": "quota"}
 
 
-# ---------- SQL in sola lettura ----------
+# ---------- read-only SQL ----------
 
 def test_query_sql_reads(client, agent):
     add_run(client)
@@ -176,7 +176,7 @@ def test_query_sql_timeout(client, monkeypatch):
                              "SELECT count(*) FROM n")
 
 
-# ---------- scritture con conferma ----------
+# ---------- writes with confirmation ----------
 
 def confirm(client, conv_id, action_id, approve=True):
     return events(client.post("/api/agent/confirm", json={"conversation_id": conv_id, "action_id": action_id,
@@ -190,8 +190,8 @@ def test_write_needs_confirmation_then_undo(client, agent):
     pending = next(e for e in ev if e["type"] == "pending")["action"]
     assert pending["status"] == "pending" and "Elimina l'attività" in pending["title"]
     assert ev[-1]["awaiting"] == [pending["id"]]
-    assert len(client.get("/api/activities").json()["activities"]) == 1      # niente è cambiato
-    assert len(p.calls) == 1                                                # il loop si è fermato
+    assert len(client.get("/api/activities").json()["activities"]) == 1      # nothing changed
+    assert len(p.calls) == 1                                                # the loop stopped
 
     p.turns.append(Turn(text="Eliminata."))
     ev2 = confirm(client, ev[0]["conversation_id"], pending["id"])
@@ -201,7 +201,7 @@ def test_write_needs_confirmation_then_undo(client, agent):
     assert client.get("/api/activities").json()["activities"] == []
     assert p.calls[1]["messages"][-1].result == {"deleted": run_id}
 
-    # una seconda conferma non riesegue
+    # a second confirmation does not re-run
     assert confirm(client, ev[0]["conversation_id"], pending["id"])[-1]["type"] == "error"
 
     undone = client.post(f"/api/agent/actions/{pending['id']}/undo").json()
@@ -210,7 +210,7 @@ def test_write_needs_confirmation_then_undo(client, agent):
     assert len(acts) == 1 and acts[0]["distance_m"] == 5000
     detail = client.get(f"/api/runs/{acts[0]['id']}").json()
     assert detail["hr"] and detail["route"] and detail["best_efforts"]
-    # la fonte è stata ripristinata: una nuova sync della stessa corsa non la duplica
+    # the source was restored: a new sync of the same run does not duplicate it
     client.post("/api/ingest/runs", json={"runs": [make_run()]})
     assert len(client.get("/api/activities").json()["activities"]) == 1
 
@@ -234,7 +234,7 @@ def test_new_message_rejects_pending(client, agent):
     p = agent(Turn(text="ok, niente"))
     chat(client, "no aspetta", conversation_id=conv_id)
     roles = [m.role for m in p.calls[0]["messages"]]
-    assert roles == ["user", "assistant", "tool", "user"]                   # la chiamata ha la sua risposta
+    assert roles == ["user", "assistant", "tool", "user"]                   # the call has its response
     assert client.get("/api/agent/actions").json()["actions"][0]["status"] == "rejected"
     assert len(client.get("/api/activities").json()["activities"]) == 1
 
@@ -250,9 +250,9 @@ BANANA = {"ref_id": "123", "name": "Banana", "amount": 1, "unit": "pz", "amount_
 
 
 def test_analyze_then_log_meal(client, agent, monkeypatch):
-    """analyze_meal_text non scrive niente; log_meal riceve le sue voci e i valori li prende il server."""
+    """analyze_meal_text writes nothing; log_meal receives its items and the server takes the values."""
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr("app.food.db_ready", lambda: True)
     calls = []
 
     def fake_analyze(text, emit):
@@ -270,7 +270,7 @@ def test_analyze_then_log_meal(client, agent, monkeypatch):
     assert client.get("/api/meals").json()["meals"] == []
 
     confirm(client, ev[0]["conversation_id"], pending["id"])
-    assert calls == ["una banana"]                                           # niente seconda analisi
+    assert calls == ["una banana"]                                           # no second analysis
     meal = client.get("/api/meals").json()["meals"][0]
     assert meal["meal_type"] == "spuntino pomeriggio" and meal["source"] == "assistant" and meal["raw_text"] == "Banana 1 pz"
     assert meal["local_time"].startswith("2026-11-10T16:00")
@@ -281,10 +281,10 @@ def test_analyze_then_log_meal(client, agent, monkeypatch):
 
 
 def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypatch):
-    """items scelti con search_food; i valori vengono dalla riga originale, non da quelli del modello."""
+    """items chosen with search_food; the values come from the original row, not from the model's."""
     from app.food import lookup, search
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
-    monkeypatch.setattr(config, "TIDB_HOST", "fake")
+    monkeypatch.setattr("app.food.db_ready", lambda: True)
     monkeypatch.setattr(llm, "analyze_meal", lambda *a: pytest.fail("non deve analizzare"))
     row = {"id": "8001234", "source": "db", "kind": "food", "name": "Yogurt greco proteico", "brand": "Marca",
            "calories_100g": 60.0, "protein_100g": 10.0, "carbs_100g": 4.0, "fat_100g": 0.2, "fiber_100g": 0.0}
@@ -298,21 +298,21 @@ def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypa
     agent(call("save_meal_template", name="Post-allenamento", meal_type="colazione", items=items))
     ev = chat(client, "salva la colazione")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    assert searched == ["Yogurt greco proteico"]                 # server ripartito: ricerca ripetuta per nome
+    assert searched == ["Yogurt greco proteico"]                 # server restarted: search repeated by name
     confirm(client, ev[0]["conversation_id"], pending["id"])
     saved_ = client.get("/api/food/saved").json()["meals"][0]
     yog = next(i for i in saved_["items"] if i["ref_id"] == "8001234")
     assert yog["brand"] == "Marca" and yog["base_protein_100g"] == 10.0 and yog["amount_g"] == 150
     assert any(i["source"] == "catalog" for i in saved_["items"])
 
-    # id inventato: errore al modello, nessuna proposta
+    # made-up id: error to the model, no proposal
     agent(call("log_meal", items=[{"ref_id": "999", "name": "Boh", "amount": 1, "amount_g": 50}]), Turn(text="ok"))
     ev = chat(client, "registra")
     assert not any(e["type"] == "pending" for e in ev)
 
 
 def test_ai_estimates_are_marked(client, agent, monkeypatch):
-    """Una voce non trovata nel DB: dall'analisi riceve un id «ai:», oppure l'assistente la dichiara con i valori."""
+    """An item not found in the DB: from the analysis it gets an «ai:» id, or the assistant declares it with the values."""
     from app.food import lookup
     foods = [fake_item(ref_id=None, name="Torta della nonna", base_calories_100g=380)]
     lookup.remember_foods(foods)
@@ -329,7 +329,7 @@ def test_ai_estimates_are_marked(client, agent, monkeypatch):
     assert [(i["source"], i["ref_id"]) for i in items] == [("ai", None), ("ai", None)]
     assert items[0]["calories"] == pytest.approx(380) and items[1]["calories"] == pytest.approx(360)
 
-    # senza ref_id servono i valori
+    # without ref_id the values are needed
     agent(call("log_meal", items=[{"name": "Boh", "amount": 1, "amount_g": 50}]), Turn(text="ok"))
     ev = chat(client, "registra")
     assert not any(e["type"] == "pending" for e in ev)
@@ -383,13 +383,13 @@ def test_meal_item_update_and_undo(client, agent):
     agent(call("update_meal_item", item_id=item_id, amount_g=200))
     ev = chat(client, "erano 200 g di banana")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    prima, dopo = pending["details"][:2]
-    assert prima["label"] == "Prima" and prima["items"][0].startswith("Banana — 1 pz (118 g)")
-    assert dopo["label"] == "Dopo" and dopo["items"][0].startswith("Banana — 200 g")
+    old, new = pending["details"][:2]
+    assert old["label"] == "Prima" and old["items"][0].startswith("Banana — 1 pz (118 g)")
+    assert new["label"] == "Dopo" and new["items"][0].startswith("Banana — 200 g")
     confirm(client, ev[0]["conversation_id"], pending["id"])
     after = client.get(f"/api/meals/{meal['id']}").json()
     assert after["items"][0]["amount_g"] == 200 and after["items"][0]["calories"] == pytest.approx(178)
-    assert after["items"][0]["unit"] == "g" and after["items"][0]["amount"] == 200        # da «1 pz» a «200 g»
+    assert after["items"][0]["unit"] == "g" and after["items"][0]["amount"] == 200        # from «1 pz» to «200 g»
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     restored = client.get(f"/api/meals/{meal['id']}").json()
@@ -402,15 +402,15 @@ def test_meal_item_per100_values_and_undo(client, agent):
     agent(call("update_meal_item", item_id=item_id, base_fiber_100g=2.4))
     ev = chat(client, "metti le fibre alla mela")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    prima, dopo = pending["details"][:2]
-    assert [prima["label"], dopo["label"]] == ["Prima", "Dopo"] and len(prima["items"]) == len(dopo["items"]) == 2
-    assert prima["items"][0] == dopo["items"][0]                                          # stessa quantità
-    assert "fibre 0" in prima["items"][1] and "fibre 2.4" in dopo["items"][1]             # stessa posizione
-    assert " del " in pending["title"] and f"pasto {meal['id']}" not in pending["title"]    # descrizione, non l'id
+    old, new = pending["details"][:2]
+    assert [old["label"], new["label"]] == ["Prima", "Dopo"] and len(old["items"]) == len(new["items"]) == 2
+    assert old["items"][0] == new["items"][0]                                          # same amount
+    assert "fibre 0" in old["items"][1] and "fibre 2.4" in new["items"][1]             # same position
+    assert " del " in pending["title"] and f"pasto {meal['id']}" not in pending["title"]    # description, not the id
     confirm(client, ev[0]["conversation_id"], pending["id"])
     it = client.get(f"/api/meals/{meal['id']}").json()["items"][0]
     assert it["base_fiber_100g"] == 2.4 and it["fiber"] == pytest.approx(4.8)
-    assert it["base_calories_100g"] == 89 and it["amount_g"] == 200        # il resto non cambia
+    assert it["base_calories_100g"] == 89 and it["amount_g"] == 200        # the rest does not change
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["base_fiber_100g"] == 0
@@ -422,11 +422,11 @@ def test_meal_item_rename_and_undo(client, agent):
     agent(call("update_meal_item", **{"item_id": item_id, "name": "  Fettine di  manzo "}))
     ev = chat(client, "chiamala fettine di manzo")
     pending = next(e for e in ev if e["type"] == "pending")["action"]
-    prima, dopo = pending["details"][:2]
-    assert prima["items"][0].startswith("Beef, ground —") and dopo["items"][0].startswith("Fettine di manzo —")
+    old, new = pending["details"][:2]
+    assert old["items"][0].startswith("Beef, ground —") and new["items"][0].startswith("Fettine di manzo —")
     confirm(client, ev[0]["conversation_id"], pending["id"])
     it = client.get(f"/api/meals/{meal['id']}").json()["items"][0]
-    assert it["name"] == "Fettine di manzo" and it["amount_g"] == 150          # solo il nome cambia
+    assert it["name"] == "Fettine di manzo" and it["amount_g"] == 150          # only the name changes
 
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["name"] == "Beef, ground"
@@ -449,7 +449,7 @@ def test_write_limit_per_message(client, agent):
     assert sum(e["type"] == "pending" for e in ev) == 5
 
 
-# ---------- nuove route REST ----------
+# ---------- new REST routes ----------
 
 def test_activity_and_meal_rest_routes(client):
     r = client.post("/api/activities", json={"exercise_type": "strength", "start_time": "2026-11-10T18:00",
@@ -475,7 +475,7 @@ def test_activity_and_meal_rest_routes(client):
     assert client.get(f"/api/meals/{meal['id']}").status_code == 404
 
 
-# ---------- adapter Gemini (senza rete) ----------
+# ---------- Gemini adapter (no network) ----------
 
 def test_gemini_adapter_roundtrip(monkeypatch):
     from google.genai import types
@@ -508,13 +508,13 @@ def test_gemini_adapter_roundtrip(monkeypatch):
 
     contents = sent["contents"]
     assert [c.role for c in contents] == ["user", "model", "user"]
-    assert contents[1].parts[0].thought_signature == b"sig"               # rimandata indietro
-    assert [p.function_response.name for p in contents[2].parts] == ["a", "b"]   # risposte raggruppate
+    assert contents[1].parts[0].thought_signature == b"sig"               # sent back
+    assert [p.function_response.name for p in contents[2].parts] == ["a", "b"]   # grouped responses
     assert contents[2].parts[0].function_response.response == {"result": [1, 2]}
     assert sent["config"].automatic_function_calling.disable is True
     assert sent["config"].tools[0].function_declarations[0].name == "now"
 
-    assert turn.text == ""                                                # il "pensiero" non è testo
+    assert turn.text == ""                                                # the "thought" is not text
     assert turn.tool_calls[0].name == "now" and turn.tool_calls[0].meta["thought_signature"] == "c2ln"
     assert turn.usage == {"input": 10, "output": 3}
 
@@ -562,7 +562,7 @@ def test_move_meal_item_api_and_agent_undo(client, agent):
     p.turns.append(Turn(text="Spostata."))
     confirm(client, ev[0]["conversation_id"], pending["id"])
     meals_now = client.get(f"/api/meals?start={day}&end={day}").json()["meals"]
-    assert len(meals_now) == 1 and len(meals_now[0]["items"]) == 3              # il pranzo vuoto è sparito
+    assert len(meals_now) == 1 and len(meals_now[0]["items"]) == 3              # the empty lunch is gone
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     meals_now = {m["meal_type"]: {i["name"] for i in m["items"]} for m in client.get(f"/api/meals?start={day}&end={day}").json()["meals"]}
     assert meals_now == {"pranzo": {"Pasta"}, "cena": {"Pane", "Mela"}}

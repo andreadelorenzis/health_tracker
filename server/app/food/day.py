@@ -1,11 +1,11 @@
-"""Più pasti in un solo testo: «a colazione yogurt, a pranzo pasta, ieri sera pizza».
+"""Several meals in a single text: «a colazione yogurt, a pranzo pasta, ieri sera pizza».
 
-1. `split_meals`: una chiamata a Gemini divide il testo in pasti, ciascuno con tipo, giorno ed eventuale ora
-   (le parole relative come «ieri» le risolve il modello, che riceve data e ora correnti).
-2. `analyze_parts`: il motore dei pasti (`llm.analyze_meal`) analizza ogni pasto, in parallelo.
-3. `meal_datetime`: senza ora, l'orario tipico del tipo di pasto.
+1. `split_meals`: one Gemini call splits the text into meals, each with type, day and optional time
+   (relative words like «ieri» are resolved by the model, which receives the current date and time).
+2. `analyze_parts`: the meal engine (`llm.analyze_meal`) analyzes each meal, in parallel.
+3. `meal_datetime`: without a time, the typical time of the meal type.
 
-Lo usano la pagina Pasti (`POST /api/food/analyze` con `split: true`) e il tool `log_day_meals` dell'assistente.
+Used by the Meals page (`POST /api/food/analyze` with `split: true`) and by the assistant's `log_day_meals` tool.
 """
 import json
 import threading
@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from .. import config
 
 MEAL_TYPES = ("colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera")
-# orario usato quando l'utente non lo dice
+# time used when the user does not say it
 MEAL_TIMES = {"colazione": time(8, 0), "spuntino mattina": time(10, 30), "pranzo": time(13, 0),
               "spuntino pomeriggio": time(16, 30), "cena": time(21, 0), "spuntino sera": time(22, 30)}
 MAX_MEALS = 8
@@ -39,7 +39,7 @@ def guess_meal_type(t: datetime) -> str:
 
 
 def normalize_meal_type(meal_type: str | None, at: datetime | None = None) -> str | None:
-    """Il vecchio «spuntino» generico diventa lo spuntino della fascia oraria del pasto (pomeriggio se non si sa)."""
+    """The old generic «spuntino» becomes the snack of the meal's time slot (afternoon if unknown)."""
     if meal_type != "spuntino":
         return meal_type
     guess = guess_meal_type(at) if at else ""
@@ -48,14 +48,14 @@ def normalize_meal_type(meal_type: str | None, at: datetime | None = None) -> st
 
 def meal_datetime(meal_type: str, day: date | None = None, at: str | None = None,
                   now: datetime | None = None) -> datetime:
-    """Ora locale (naive) del pasto: l'ora detta dall'utente, altrimenti l'orario tipico del pasto."""
+    """Local (naive) time of the meal: the time the user said, otherwise the typical time of the meal."""
     now = now or now_local()
     day = day or now.date()
     if at:
         return datetime.combine(day, time.fromisoformat(at))
     return datetime.combine(day, MEAL_TIMES.get(meal_type, now.time()))
 
-# ---------- 1. divisione del testo in pasti ----------
+# ---------- 1. splitting the text into meals ----------
 
 class _Part(BaseModel):
     meal_type: str = Field(description="colazione | spuntino mattina | pranzo | spuntino pomeriggio | cena | spuntino sera, "
@@ -90,20 +90,14 @@ _WEEKDAYS = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabat
 
 
 def _ask_split(text: str, now: datetime) -> list[dict]:
-    from google.genai import types
-    from .llm import get_client
-    resp = get_client().models.generate_content(
-        model=config.FOOD_LLM_MODEL,
-        contents=_SPLIT_PROMPT.format(weekday=_WEEKDAYS[now.weekday()], now=now, text=text),
-        config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
-                                           response_schema=_Split),
-    )
-    return json.loads(resp.text or "{}").get("meals") or []
+    from . import model
+    out = model.ask_json(_SPLIT_PROMPT.format(weekday=_WEEKDAYS[now.weekday()], now=now, text=text), _Split)
+    return [m for m in out.get("meals") or [] if isinstance(m, dict)]
 
 
 def split_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict]:
-    """[{meal_type, eaten_at (datetime locale naive), text}]. Se la divisione non riesce, il testo resta un pasto solo;
-    se Gemini non può servire la richiesta (sovraccarico, limiti) l'analisi si ferma con ModelUnavailable."""
+    """[{meal_type, eaten_at (naive local datetime), text}]. If the split fails, the text stays a single meal;
+    if the model cannot serve the request (overload, limits) the analysis stops with ModelUnavailable."""
     from .llm import unavailable
     now = now or now_local()
     single = [{"meal_type": guess_meal_type(now), "eaten_at": now, "text": text}]
@@ -126,7 +120,7 @@ def split_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict
         except ValueError:
             day = now.date()
         if not now.date() - timedelta(days=60) <= day <= now.date() + timedelta(days=1):
-            day = now.date()                                   # data assurda: meglio oggi
+            day = now.date()                                   # absurd date: today is better
         at = (p.get("time") or "").strip()
         try:
             at = time.fromisoformat(at).strftime("%H:%M") if at else None
@@ -144,10 +138,10 @@ def split_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict
     return out
 
 
-# ---------- 2. analisi degli alimenti di ogni pasto ----------
+# ---------- 2. analysis of the foods of each meal ----------
 
 def analyze_parts(texts: list[str], emit: Emit, labels: list[str] | None = None) -> list[list[dict]]:
-    """Esegue `llm.analyze_meal` su ogni testo, 2 alla volta (limite di richieste al minuto di Gemini). Gli errori vengono rilanciati."""
+    """Runs `llm.analyze_meal` on each text, 2 at a time (Gemini requests-per-minute limit). Errors are re-raised."""
     from . import llm
     if len(texts) == 1:
         return [llm.analyze_meal(texts[0], emit)]
@@ -164,7 +158,7 @@ def analyze_parts(texts: list[str], emit: Emit, labels: list[str] | None = None)
 
 
 def plan_meals(text: str, emit: Emit, now: datetime | None = None) -> list[dict]:
-    """Testo libero → [{meal_type, eaten_at (ISO locale), text, foods}]."""
+    """Free text → [{meal_type, eaten_at (local ISO), text, foods}]."""
     parts = split_meals(text, emit, now)
     foods = analyze_parts([p["text"] for p in parts], emit, [p["meal_type"] for p in parts])
     return [{**p, "eaten_at": p["eaten_at"].isoformat(timespec="minutes"), "foods": f} for p, f in zip(parts, foods)]

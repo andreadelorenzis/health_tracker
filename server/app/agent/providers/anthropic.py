@@ -1,7 +1,7 @@
-"""Adapter Claude (Anthropic Messages API, tool use manuale: il loop decide quando eseguire i tool).
+"""Claude adapter (Anthropic Messages API, manual tool use: the loop decides when to run the tools).
 
-Chiamate dirette con httpx, come l'adapter OpenAI-compatibile: nessuna dipendenza in più.
-Opzioni dal registro (`options` in agent_models.json) passate così come sono nel body, es.
+Direct calls with httpx, like the OpenAI-compatible adapter: no extra dependency.
+Options from the registry (`options` in agent_models.json) passed as they are in the body, e.g.
 {"max_tokens": 8000, "thinking": {"type": "adaptive"}}.
 """
 import json
@@ -20,11 +20,25 @@ _CACHE = {"type": "ephemeral"}
 
 
 def _tool_id(call_id: str | None) -> str:
-    """Claude accetta solo [a-zA-Z0-9_-] negli id (le chat iniziate con un altro modello possono averne altri)."""
+    """Claude accepts only [a-zA-Z0-9_-] in ids (chats started with another model may have others)."""
     return _ID_OK.sub("_", call_id or "") or "call"
 
 
+def _closed(schema):
+    """Structured outputs want every object closed (additionalProperties: false)."""
+    if isinstance(schema, dict):
+        out = {k: _closed(v) for k, v in schema.items()}
+        if out.get("type") == "object":
+            out.setdefault("additionalProperties", False)
+        return out
+    if isinstance(schema, list):
+        return [_closed(v) for v in schema]
+    return schema
+
+
 class AnthropicProvider:
+    schema_with_tools = True
+
     def __init__(self, model: str, api_key: str, base_url: str | None = None, max_tokens: int = 8192,
                  timeout: float = 300.0, transport: httpx.BaseTransport | None = None, retries: int = 2, **options):
         self.model = model
@@ -35,7 +49,7 @@ class AnthropicProvider:
         self.client = httpx.Client(timeout=timeout, transport=transport, headers={
             "x-api-key": api_key, "anthropic-version": API_VERSION, "content-type": "application/json"})
 
-    # ---------- formato neutro -> Messages API ----------
+    # ---------- neutral format -> Messages API ----------
 
     def _messages(self, messages: list[Msg]) -> list[dict]:
         out: list[dict] = []
@@ -43,7 +57,7 @@ class AnthropicProvider:
         def add(role: str, blocks: list[dict]):
             if not blocks:
                 return
-            # i ruoli devono alternarsi: risultati dei tool consecutivi (e un eventuale testo dopo) in un solo turno
+            # roles must alternate: consecutive tool results (and any text after them) in a single turn
             if out and out[-1]["role"] == role:
                 out[-1]["content"].extend(blocks)
             else:
@@ -54,7 +68,7 @@ class AnthropicProvider:
                 add("user", [{"type": "text", "text": m.text or "…"}])
             elif m.role == "assistant":
                 blocks = []
-                # con il thinking attivo, i blocchi di ragionamento vanno restituiti insieme alle chiamate ai tool
+                # with thinking on, reasoning blocks must be returned together with the tool calls
                 if m.meta.get("claude_model") == self.model:
                     blocks += m.meta.get("claude_thinking") or []
                 if m.text:
@@ -68,16 +82,19 @@ class AnthropicProvider:
                 if isinstance(m.result, dict) and "error" in m.result:
                     block["is_error"] = True
                 add("user", [block])
-        if out and out[0]["role"] != "user":          # la conversazione deve iniziare dall'utente
+        if out and out[0]["role"] != "user":          # the conversation must start from the user
             out.insert(0, {"role": "user", "content": [{"type": "text", "text": "…"}]})
-        if out:                                       # cache della conversazione tra un passaggio e l'altro del loop
+        if out:                                       # conversation cache between one loop step and the next
             out[-1]["content"][-1] = {**out[-1]["content"][-1], "cache_control": _CACHE}
         return out
 
-    def _body(self, system: str, messages: list[Msg], tools: list[ToolSpec]) -> dict:
+    def _body(self, system: str, messages: list[Msg], tools: list[ToolSpec], schema: dict | None = None) -> dict:
         body = {"model": self.model, "max_tokens": self.max_tokens,
                 "system": [{"type": "text", "text": system, "cache_control": _CACHE}],
                 "messages": self._messages(messages), **self.options}
+        if schema:
+            body["output_config"] = {**(body.get("output_config") or {}),
+                                     "format": {"type": "json_schema", "schema": _closed(schema)}}
         if tools:
             body["tools"] = [{"name": t.name, "description": t.description,
                               "input_schema": {"type": "object", **t.parameters}} for t in tools]
@@ -92,7 +109,7 @@ class AnthropicProvider:
                 if attempt < self.retries:
                     time.sleep(2 * (attempt + 1))
                     continue
-                raise ProviderError(f"Claude: API non raggiungibile ({e})") from e
+                raise ProviderError(f"Claude: API non raggiungibile ({e})", status=None) from e
             if resp.status_code in RETRY_STATUS and attempt < self.retries:
                 try:
                     wait = min(float(resp.headers.get("retry-after", "")), 20)
@@ -101,15 +118,16 @@ class AnthropicProvider:
                 time.sleep(wait)
                 continue
             if resp.status_code >= 400:
-                raise ProviderError(f"Claude: errore {resp.status_code} — {self._error_text(resp)}")
+                raise ProviderError(f"Claude: errore {resp.status_code} — {self._error_text(resp)}",
+                                    status=resp.status_code)
             try:
                 return resp.json()
             except ValueError as e:
                 raise ProviderError("Claude: risposta non valida") from e
-        raise ProviderError("Claude: nessuna risposta")   # non raggiungibile
+        raise ProviderError("Claude: nessuna risposta")   # unreachable
 
-    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec]) -> Turn:
-        data = self._post(self._body(system, messages, tools))
+    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec], schema: dict | None = None) -> Turn:
+        data = self._post(self._body(system, messages, tools, schema))
         turn, texts, thinking = Turn(), [], []
         for b in data.get("content") or []:
             kind = b.get("type")

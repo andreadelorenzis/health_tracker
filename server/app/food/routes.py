@@ -22,16 +22,17 @@ MAX_AUDIO_BYTES = 15 * 1024 * 1024
 
 def require_food():
     if not food.enabled():
-        if not food.db_ready() and food.backend() == "local":
+        if not food.db_ready():
             raise HTTPException(503, "DB alimenti non ancora disponibile: si scarica al primo avvio (FOOD_DB_URL nel file .env)")
-        raise HTTPException(503, "Analisi pasti non configurata: imposta GEMINI_API_KEY nel file .env")
+        from .model import problem
+        raise HTTPException(503, f"Analisi pasti non configurata: {problem()}")
 
 
-# ---------- analisi con l'AI ----------
+# ---------- AI analysis ----------
 
 class AnalyzeIn(BaseModel):
     query: str
-    # true = il testo può contenere più pasti: il risultato è {"meals": [{meal_type, eaten_at, text, foods}]}
+    # true = the text can contain several meals: the result is {"meals": [{meal_type, eaten_at, text, foods}]}
     split: bool = False
 
 
@@ -42,7 +43,7 @@ def _check_query(q: str):
 
 @router.post("/api/food/analyze", dependencies=[Depends(require_dashboard), Depends(require_food)])
 def analyze(payload: AnalyzeIn):
-    """Stream NDJSON: una riga {"type":"step"} per ogni passo del motore, poi "result" o "error"."""
+    """NDJSON stream: one {"type":"step"} line for each engine step, then "result" or "error"."""
     _check_query(payload.query)
     from .llm import analyze_meal
 
@@ -67,7 +68,7 @@ def analyze(payload: AnalyzeIn):
             food.log(f"[food] ❌ {e}")
             events.put({"type": "error", "detail": str(e), "t": round(time.monotonic() - t0, 2)})
         finally:
-            events.put(None)                    # lo stream si chiude sempre, anche se qualcosa va storto qui sopra
+            events.put(None)                    # the stream always closes, even if something goes wrong above
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -79,7 +80,7 @@ def analyze(payload: AnalyzeIn):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-# ---------- analisi in background (pagina Pasti): sopravvive a ricarica e cambio scheda ----------
+# ---------- background analysis (Meals page): survives reload and tab switch ----------
 
 class AnalysisIn(BaseModel):
     query: str = Field(max_length=4000)
@@ -131,6 +132,9 @@ def transcribe_audio(file: UploadFile):
     if mime in ("audio/x-m4a", "audio/m4a"):
         mime = "audio/mp4"
     from .llm import transcribe
+    from .model import transcription_problem
+    if (p := transcription_problem()) is not None:
+        raise HTTPException(503, p.capitalize())
     try:
         return {"text": transcribe(data, mime)}
     except Exception as e:
@@ -139,7 +143,7 @@ def transcribe_audio(file: UploadFile):
 
 @router.post("/api/log_meal", dependencies=[Depends(require_food)])
 def log_meal_compat(payload: AnalyzeIn):
-    """Compatibilità con l'app Android di test del vecchio food_tracker: stessa risposta, nessun salvataggio."""
+    """Compatibility with the old food_tracker test Android app: same response, nothing saved."""
     _check_query(payload.query)
     from .llm import analyze_meal
     try:
@@ -151,11 +155,11 @@ def log_meal_compat(payload: AnalyzeIn):
     return {"foods": [{"db_id": f.get("ref_id"), **{k: f.get(k) for k in keys}} for f in foods]}
 
 
-# ---------- pasti salvati ----------
+# ---------- saved meals ----------
 
 @router.post("/api/meals", dependencies=[Depends(require_dashboard)])
 def create_meal(payload: MealIn, session: Session = Depends(get_session)):
-    """Se quel giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello."""
+    """If that day already has a meal of the same type, the items are added to it."""
     return service.log_meal(session, payload)["meal"]
 
 
@@ -227,7 +231,7 @@ def delete_meal_item(item_id: int, session: Session = Depends(get_session)):
     return service.delete_meal_item(session, item_id)
 
 
-# ---------- catalogo personale ----------
+# ---------- personal catalog ----------
 
 @router.get("/api/food/catalog")
 def list_catalog(session: Session = Depends(get_session)):
@@ -258,7 +262,7 @@ def apply_catalog(item_id: int, payload: saved.ApplyIn, session: Session = Depen
 
 @router.get("/api/food/search", dependencies=[Depends(require_dashboard)])
 def search_food(q: str = Query(min_length=2, max_length=100), session: Session = Depends(get_session)):
-    """Ricerca per il form dei pasti salvati: prima il catalogo personale, poi il DB alimenti (se disponibile)."""
+    """Search for the saved meals form: first the personal catalog, then the food DB (if available)."""
     from .catalog import search_catalog
     rows, errors = search_catalog(session, q), []
     if food.enabled():
@@ -268,7 +272,7 @@ def search_food(q: str = Query(min_length=2, max_length=100), session: Session =
     return {"results": rows, "errors": [str(e) for e in errors]}
 
 
-# ---------- gruppi alimentari ----------
+# ---------- food groups ----------
 
 @router.get("/api/food/groups")
 def food_groups_status(session: Session = Depends(get_session)):
@@ -287,7 +291,7 @@ def food_groups_backfill():
     return {"started": groups.start_backfill(), "status": groups.status}
 
 
-# ---------- I miei pasti ----------
+# ---------- My meals ----------
 
 @router.get("/api/food/saved")
 def list_saved(session: Session = Depends(get_session)):
@@ -332,7 +336,7 @@ def save_meal_as(meal_id: int, payload: SaveAsIn, session: Session = Depends(get
 
 @router.post("/api/meals/items/{item_id}/log", dependencies=[Depends(require_dashboard)])
 def log_meal_item(item_id: int, payload: saved.ApplyIn, session: Session = Depends(get_session)):
-    """Registra di nuovo una voce dello storico (stessa quantità, o `amount` nella sua unità)."""
+    """Logs a history item again (same amount, or `amount` in its unit)."""
     out = saved.log_item(session, item_id, payload)
     return {"meal": out["meal"], "created": out["created"]}
 
@@ -346,7 +350,7 @@ def meal_item_to_catalog(item_id: int, payload: ToCatalogIn, session: Session = 
     return saved.item_to_catalog(session, item_id, payload.name)
 
 
-# ---------- analisi ----------
+# ---------- analysis ----------
 
 @router.get("/api/food/stats/trends")
 def stats_trends(period: str = Query("week", pattern="^(week|month)$"), n: int = Query(12, ge=2, le=36),

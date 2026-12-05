@@ -1,7 +1,7 @@
-"""Adapter per le API "OpenAI-compatibili" (Chat Completions con tools).
+"""Adapter for "OpenAI-compatible" APIs (Chat Completions with tools).
 
-Copre Ollama, LM Studio, llama.cpp server, vLLM, DeepSeek, OpenAI, OpenRouter: cambiano solo
-`base_url` (es. http://host.docker.internal:11434/v1) e la chiave, che è facoltativa.
+Covers Ollama, LM Studio, llama.cpp server, vLLM, DeepSeek, OpenAI, OpenRouter: only
+`base_url` (e.g. http://host.docker.internal:11434/v1) and the key, which is optional, change.
 """
 import json
 import re
@@ -11,20 +11,23 @@ import httpx
 
 from ..types import Msg, ProviderError, ToolCall, ToolSpec, Turn
 
-# i modelli "che ragionano" a volte lasciano il ragionamento nel testo
+# "reasoning" models sometimes leave the reasoning in the text
 _THINK = re.compile(r"<think>.*?</think>|^.*?</think>", re.S)
 
 
 class OpenAICompatProvider:
+    # Ollama and others do not always honor response_format together with tools: schema only in the final call
+    schema_with_tools = False
+
     def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120.0,
                  transport: httpx.BaseTransport | None = None, **options):
         self.model = model
         self.url = base_url.rstrip("/") + "/chat/completions"
-        self.options = options                    # passate così come sono nel body (temperature, ...)
+        self.options = options                    # passed as they are in the body (temperature, ...)
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.client = httpx.Client(timeout=timeout, headers=headers, transport=transport)
 
-    # ---------- formato neutro -> Chat Completions ----------
+    # ---------- neutral format -> Chat Completions ----------
 
     @staticmethod
     def _messages(system: str, messages: list[Msg]) -> list[dict]:
@@ -45,17 +48,20 @@ class OpenAICompatProvider:
                             "content": json.dumps(m.result, ensure_ascii=False, default=str)})
         return out
 
-    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec]) -> Turn:
+    def complete(self, system: str, messages: list[Msg], tools: list[ToolSpec], schema: dict | None = None) -> Turn:
         body = {"model": self.model, "messages": self._messages(system, messages), **self.options}
+        if schema:
+            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}
         if tools:
             body["tools"] = [{"type": "function", "function": {
                 "name": t.name, "description": t.description, "parameters": t.parameters}} for t in tools]
         try:
             resp = self.client.post(self.url, json=body)
         except httpx.HTTPError as e:
-            raise ProviderError(f"{self.model}: server non raggiungibile su {self.url} ({e})") from e
+            raise ProviderError(f"{self.model}: server non raggiungibile su {self.url} ({e})", status=None) from e
         if resp.status_code >= 400:
-            raise ProviderError(f"{self.model}: errore {resp.status_code} — {self._error_text(resp)}")
+            raise ProviderError(f"{self.model}: errore {resp.status_code} — {self._error_text(resp)}",
+                                status=resp.status_code)
         try:
             data = resp.json()
             message = data["choices"][0]["message"]
@@ -70,7 +76,7 @@ class OpenAICompatProvider:
                 try:
                     args = json.loads(args) if args.strip() else {}
                 except ValueError:
-                    # il loop restituisce l'errore al modello invece di eseguire il tool
+                    # the loop returns the error to the model instead of running the tool
                     meta["args_error"] = f"Argomenti non in JSON valido: {args[:200]}"
                     args = {}
             if not isinstance(args, dict):

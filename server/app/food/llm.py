@@ -1,65 +1,29 @@
-"""Parsing dei pasti con Gemini (function calling su search_food_db) e trascrizione audio.
+"""Meal parsing with the meals model (food/model.py): tool calls on search_food_db, then a JSON log.
 
-`analyze_meal` riceve una callback `emit(icon, text, level)` chiamata a ogni passo del motore:
-la dashboard la mostra in streaming, e ogni passo viene anche stampato nei log del container.
+`analyze_meal` receives a callback `emit(icon, text, level)` called at every step of the engine:
+the dashboard streams it, and every step is also printed in the container logs.
 """
 import json
-import threading
 import time
 from typing import Callable
 
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
-from .. import config
+from ..agent.types import Msg, ToolSpec
 from ..db import get_engine
+from . import model
 from .catalog import search_catalog
 from .lookup import remember
 from .search import search_foods
 from .groups import DESCRIPTION as FOOD_GROUP_DESCRIPTION
 from .groups import normalize as normalize_group
 from .service import normalize_unit
+from .model import ModelUnavailable, unavailable  # noqa: F401  (raised to the callers)
 
 Emit = Callable[..., None]
-
-_client = None
-_client_lock = threading.Lock()
-
-
-def get_client():
-    """Client condiviso. Il lock serve ai pasti analizzati in parallelo: due client creati insieme farebbero
-    chiudere al garbage collector la connessione di quello scartato mentre è ancora in uso."""
-    global _client
-    with _client_lock:
-        if _client is None:
-            from google import genai
-            from google.genai import types
-            # piano gratuito: 15 richieste al minuto; con più pasti insieme si sfora, quindi si riprova con attesa
-            retry = types.HttpRetryOptions(attempts=6, initial_delay=4, max_delay=30, exp_base=2,
-                                           http_status_codes=[429, 500, 502, 503, 504])
-            _client = genai.Client(api_key=config.GEMINI_API_KEY, http_options=types.HttpOptions(retry_options=retry))
-        return _client
-
-
-class ModelUnavailable(RuntimeError):
-    """Gemini non può servire la richiesta (sovraccarico, limite di richieste, errore del server), già dopo i tentativi
-    del client: l'analisi si ferma invece di proseguire con passi di ripiego."""
-
-
-def unavailable(e: Exception) -> ModelUnavailable | None:
-    """L'errore tradotto in ModelUnavailable se viene dal servizio (429 o 5xx), altrimenti None."""
-    from google.genai.errors import APIError
-    if isinstance(e, ModelUnavailable):
-        return e
-    if not isinstance(e, APIError) or not (e.code == 429 or e.code >= 500):
-        return None
-    if e.code == 503:
-        msg = "Gemini è sovraccarico in questo momento. Riprova tra qualche minuto."
-    elif e.code == 429:
-        msg = "Raggiunto il limite di richieste a Gemini. Riprova tra qualche minuto."
-    else:
-        msg = f"Gemini non risponde (errore {e.code}). Riprova più tardi."
-    return ModelUnavailable(msg)
+# model calls of one analysis: the searches (usually all in the first one) and the final answer
+MAX_STEPS = 5
 
 
 class FoodLog(BaseModel):
@@ -121,9 +85,22 @@ SYSTEM_INSTRUCTION = (
 )
 
 
+SEARCH_TOOL = ToolSpec(
+    name="search_food_db",
+    description="Search the user's personal catalog and the food database for nutritional values (per 100g) of a "
+                "specific food, brand or supplement.",
+    parameters={"type": "object", "required": ["food_name"], "properties": {"food_name": {
+        "type": "string",
+        "description": "The clean name and/or brand of the item (e.g., 'banana', 'bonduelle cereali', 'creatina'). "
+                       "DO NOT include quantities, units, weight queries, or serving sizes in this parameter."}}})
+
+FINALIZE = ("Stop searching. Using ONLY the database items already retrieved in this conversation, "
+            "output the final MealLog JSON now.")
+
+
 def analyze_meal(text: str, emit: Emit) -> list[dict]:
-    """Restituisce la lista di FoodLog (dict). Solleva RuntimeError se il modello non conclude,
-    ModelUnavailable se Gemini non può servire la richiesta."""
+    """Returns the list of FoodLog (dicts). Raises RuntimeError if the model does not finish,
+    ModelUnavailable if the model cannot serve the request."""
     try:
         return _analyze_meal(text, emit)
     except Exception as e:
@@ -134,21 +111,12 @@ def analyze_meal(text: str, emit: Emit) -> list[dict]:
 
 
 def _analyze_meal(text: str, emit: Emit) -> list[dict]:
-    from google.genai import types
-
-    seen: dict[str, dict] = {}        # id -> riga restituita al modello in questa richiesta
-    cache: dict[str, list] = {}       # ricerca normalizzata -> risultati
+    seen: dict[str, dict] = {}        # id -> row returned to the model in this request
+    cache: dict[str, list] = {}       # normalized query -> results
 
     def search_food_db(food_name: str) -> list[dict]:
-        """
-        Search the user's personal catalog and the food database for nutritional values (per 100g) of a specific food, brand or supplement.
-
-        Args:
-            food_name: The clean name and/or brand of the item (e.g., 'banana', 'bonduelle cereali', 'creatina').
-                       DO NOT include quantities, units, weight queries, or serving sizes in this parameter.
-        """
         key = food_name.strip().casefold()
-        # il modello a volte ripete la ricerca col nome esatto di un risultato: rispondiamo senza DB
+        # the model sometimes repeats the search with a result's exact name: answer without the DB
         reuse = cache.get(key) or [r for r in seen.values()
                                    if key in (r["name"].casefold(), f"{r.get('brand') or ''} {r['name']}".strip().casefold())]
         if reuse:
@@ -176,41 +144,42 @@ def _analyze_meal(text: str, emit: Emit) -> list[dict]:
             emit("❌", f"Errore DB: {e}", "error")
             return [{"error": str(e)}]
 
-    emit("🧠", f"Analizzo «{text}» con {config.FOOD_LLM_MODEL}")
-    config_ = types.GenerateContentConfig(
-        tools=[search_food_db],
-        temperature=0.0,
-        response_mime_type="application/json",
-        response_schema=MealLog,
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(maximum_remote_calls=4),
-        system_instruction=SYSTEM_INSTRUCTION,
-    )
-    chat = get_client().chats.create(model=config.FOOD_LLM_MODEL, config=config_)
-    response = chat.send_message(text)
-
-    if not response.text:
+    emit("🧠", f"Analizzo «{text}» con {model.label()}")
+    messages = [Msg(role="user", text=text)]
+    log = None
+    for step in range(MAX_STEPS):
+        tools = [SEARCH_TOOL] if step < MAX_STEPS - 1 else []
+        if not tools:
+            emit("⚠️", "Il modello non ha concluso: forzo la risposta con i risultati già trovati", "warn")
+            messages.append(Msg(role="user", text=FINALIZE))
+        turn = model.complete(SYSTEM_INSTRUCTION, messages, tools, MealLog)
+        messages.append(Msg(role="assistant", text=turn.text, tool_calls=turn.tool_calls, meta=turn.meta))
+        if turn.tool_calls and tools:
+            for c in turn.tool_calls:
+                if c.name != SEARCH_TOOL.name or c.meta.get("args_error") or not str(c.args.get("food_name") or "").strip():
+                    result = {"error": c.meta.get("args_error") or "Usa search_food_db con food_name"}
+                else:
+                    result = {"results": search_food_db(str(c.args["food_name"]))}
+                messages.append(Msg(role="tool", tool_call_id=c.id, name=c.name, result=result, meta=c.meta))
+            continue
+        log = model.parse_json(turn.text)
+        if log is not None and isinstance(log.get("foods"), list):
+            break
+        if not tools:
+            break
+        # text without JSON: one last call that must give the JSON, without tools
         emit("⚠️", "Il modello non ha concluso: forzo la risposta con i risultati già trovati", "warn")
-        finalize_config = types.GenerateContentConfig(
-            temperature=0.0,
-            response_mime_type="application/json",
-            response_schema=MealLog,
-        )
-        response = chat.send_message(
-            "Stop searching. Using ONLY the database items already retrieved in this conversation, "
-            "output the final MealLog JSON now.",
-            config=finalize_config,
-        )
+        messages.append(Msg(role="user", text=FINALIZE))
+        turn = model.complete(SYSTEM_INSTRUCTION, messages, [], MealLog)
+        log = model.parse_json(turn.text)
+        break
 
-    if not response.text:
-        finish_reason = None
-        try:
-            finish_reason = response.candidates[0].finish_reason
-        except Exception:
-            pass
-        raise RuntimeError(f"Il modello non è riuscito a concludere (finish_reason={finish_reason}). "
+    if log is None or not isinstance(log.get("foods"), list):
+        reason = turn.meta.get("finish_reason") if turn else None
+        raise RuntimeError(f"Il modello non è riuscito a concludere (finish_reason={reason}). "
                            "Prova a riformulare o semplificare la frase.")
 
-    foods = json.loads(response.text).get("foods", [])
+    foods = [f for f in log["foods"] if isinstance(f, dict)]
     fixed = sum(_ground(f, seen) for f in foods)
     if fixed:
         emit("🔗", f"Corretti id o valori di {fixed} voci con i dati originali del DB", "warn")
@@ -225,11 +194,11 @@ def _analyze_meal(text: str, emit: Emit) -> list[dict]:
     return foods
 
 
-# ---------- fibre mancanti ----------
-# Nel DB le fibre mancano spesso (in UE sono facoltative in etichetta) e il caricamento su TiDB le ha messe a 0:
-# «sconosciuto» e «zero» non si distinguono. Per le voci del DB con fibre a 0 il modello stima un valore tipico,
-# senza ricerca. Solo le fibre: gli altri valori del DB sono affidabili e non si toccano. Silenzioso per l'utente,
-# solo nei log del container.
+# ---------- missing fiber ----------
+# In the DB fiber is often missing (in the EU it is optional on labels) and the data load stored it as 0:
+# «unknown» and «zero» cannot be told apart. For DB items with 0 fiber the model estimates a typical value,
+# without searching. Fiber only: the other DB values are reliable and are not touched. Silent for the user,
+# only in the container logs.
 
 class _Fiber(BaseModel):
     i: int
@@ -250,19 +219,13 @@ Foods (JSON):
 
 
 def _estimate_fiber(items: list[dict]) -> dict[int, float]:
-    """{indice: fibre per 100 g} stimate dal modello, senza strumenti."""
-    from google.genai import types
-    resp = get_client().models.generate_content(
-        model=config.FOOD_LLM_MODEL,
-        contents=_FIBER_PROMPT.format(foods=json.dumps(items, ensure_ascii=False)),
-        config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json",
-                                           response_schema=_FiberList),
-    )
-    return {x["i"]: x["fiber_100g"] for x in json.loads(resp.text or "{}").get("items", [])}
+    """{index: fiber per 100 g} estimated by the model, without tools."""
+    out = model.ask_json(_FIBER_PROMPT.format(foods=json.dumps(items, ensure_ascii=False)), _FiberList)
+    return {x["i"]: x["fiber_100g"] for x in out.get("items", []) if isinstance(x, dict) and "i" in x}
 
 
 def _fill_fiber(foods: list[dict]) -> int:
-    """Stima le fibre delle voci del DB che le hanno a 0. Restituisce quante voci ha corretto."""
+    """Estimates the fiber of DB items that have it at 0. Returns how many items it corrected."""
     todo = [(n, f) for n, f in enumerate(foods)
             if f.get("source") == "db" and f.get("kind") != "supplement"
             and not f.get("base_fiber_100g") and (f.get("amount_g") or 0) > 0]
@@ -281,7 +244,7 @@ def _fill_fiber(foods: list[dict]) -> int:
         v = est.get(n)
         if not isinstance(v, (int, float)) or v <= 0:
             continue
-        # tetto fisico: proteine + carboidrati + grassi + fibre non superano 100 g, e mai oltre 50 g
+        # physical cap: protein + carbs + fat + fiber do not exceed 100 g, and never above 50 g
         room = 100 - sum(f.get(f"base_{m}_100g") or 0 for m in ("protein", "carbs", "fat"))
         v = round(min(float(v), 50.0, max(room, 0.0)), 1)
         if v <= 0:
@@ -297,11 +260,11 @@ MACROS = ("calories", "protein", "carbs", "fat", "fiber")
 
 
 def _ground(food: dict, seen: dict[str, dict]) -> bool:
-    """Riallinea id, fonte e valori per 100 g alla riga davvero restituita dalla ricerca.
+    """Realigns id, source and values per 100 g to the row actually returned by the search.
 
-    Il modello a volte ricopia male i barcode o i numeri: ci fidiamo solo di quantità e scelta.
-    Una voce che non corrisponde a nessun risultato diventa una stima dell'IA (`source: "ai"`), segnalata nelle pagine.
-    Restituisce True se ha dovuto correggere qualcosa.
+    The model sometimes miscopies barcodes or numbers: we trust only amount and choice.
+    An item that matches no result becomes an AI estimate (`source: "ai"`), flagged in the pages.
+    Returns True if it had to correct something.
     """
     row = seen.get(food.get("ref_id"))
     if row is None:
@@ -309,7 +272,7 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
         candidates = [r for r in seen.values() if r["name"].casefold() == name]
         row = next((r for r in candidates if (r.get("brand") or "").casefold() == brand), None) or \
             (candidates[0] if candidates else None)
-    if row is None:                       # non viene dalla ricerca: valori scritti dal modello, cioè una stima
+    if row is None:                       # not from the search: values written by the model, i.e. an estimate
         food.update(source="ai", ref_id=None)
         return False
     changed = food.get("ref_id") != row["id"]
@@ -319,7 +282,7 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
         if row["source"] == "catalog":
             food["unit"] = catalog_unit(food.get("unit"), row.get("default_unit"))
     elif row.get("food_group"):
-        food["food_group"] = row["food_group"]          # alimento del catalogo: il gruppo scelto dall'utente
+        food["food_group"] = row["food_group"]          # catalog food: the group chosen by the user
     for m in MACROS:
         true = row.get(f"{m}_100g") or 0.0
         if abs((food.get(f"base_{m}_100g") or 0) - true) > 0.05:
@@ -329,14 +292,14 @@ def _ground(food: dict, seen: dict[str, dict]) -> bool:
     return changed
 
 
-# sinonimi di «un pezzo» per gli integratori: «2 pillole» di un integratore in capsule sono 2 capsule
+# synonyms of «one piece» for supplements: «2 pillole» of a capsule supplement are 2 capsules
 COUNT_UNITS = {"capsula", "capsule", "cps", "pillola", "pillole", "pastiglia", "pastiglie", "compressa", "compresse",
                "softgel", "perla", "perle", "pz", "pezzo", "pezzi", "tavoletta", "tavolette"}
 
 
 def catalog_unit(unit: str | None, default_unit: str | None) -> str:
-    """Unità di un integratore del catalogo: quella del catalogo se è la stessa (a meno di maiuscole e spazi)
-    o un sinonimo di conteggio, altrimenti quella detta dall'utente (es. mg invece di g)."""
+    """Unit of a catalog supplement: the catalog's one if it is the same (case and spaces aside)
+    or a counting synonym, otherwise the one the user said (e.g. mg instead of g)."""
     u, d = (unit or "").strip(), (default_unit or "").strip()
     if not d:
         return u or "g"
@@ -346,14 +309,4 @@ def catalog_unit(unit: str | None, default_unit: str | None) -> str:
 
 
 def transcribe(audio: bytes, mime_type: str) -> str:
-    from google.genai import types
-    response = get_client().models.generate_content(
-        model=config.FOOD_LLM_MODEL,
-        contents=[
-            types.Part.from_bytes(data=audio, mime_type=mime_type),
-            "Trascrivi fedelmente questo audio in italiano. È la descrizione di un pasto: "
-            "rispondi solo con il testo trascritto, senza commenti.",
-        ],
-        config=types.GenerateContentConfig(temperature=0.0),
-    )
-    return (response.text or "").strip()
+    return model.transcribe(audio, mime_type)
