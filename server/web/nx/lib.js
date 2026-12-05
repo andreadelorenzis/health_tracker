@@ -1,4 +1,4 @@
-// Libreria condivisa del frontend nuovo: API, formati, stato globale e componenti.
+// Shared library of the new frontend: API, formats, global state and components.
 import { h, render } from "preact";
 import { useState, useEffect, useRef, useMemo, useCallback } from "preact/hooks";
 import { signal, computed, effect, batch } from "@preact/signals";
@@ -6,7 +6,7 @@ import htm from "htm";
 
 export const html = htm.bind(h);
 export { h, render, useState, useEffect, useRef, useMemo, useCallback, signal, computed, effect, batch };
-// con @preact/signals un componente si iscrive da solo ai signal che legge; useSig resta per leggibilità
+// with @preact/signals a component subscribes by itself to the signals it reads; useSig stays for readability
 export const useSig = (read) => read();
 
 export const ls = {
@@ -19,7 +19,7 @@ export const ss = {
   set(k, v) { try { sessionStorage.setItem(k, v); } catch (_) {} },
 };
 
-// ---------- date e formati ----------
+// ---------- dates and formats ----------
 const pad = (x) => String(x).padStart(2, "0");
 export const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const todayKey = () => keyOf(new Date());
@@ -53,13 +53,13 @@ export function dur(s) {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 export const pace = (s) => (s == null || !isFinite(s) ? "–" : dur(s));
-// minuti arrotondati prima di dividere: 119,6 min = 2 h 00, non 1 h 60
+// minutes rounded before dividing: 119.6 min = 2 h 00, not 1 h 60
 export const hmin = (min) => { if (min == null || !isFinite(min)) return "–"; const m = Math.round(min); return `${Math.floor(m / 60)} h ${pad(m % 60)}`; };
 export const hmS = (s) => { const m = Math.round((s || 0) / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)}`; };
 export const km = (m) => (m == null ? "–" : (m / 1000).toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const localInput = (d = new Date()) => `${keyOf(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-// ---------- notifiche, salvataggio e azioni annullabili ----------
+// ---------- notifications, saving and undoable actions ----------
 export const sync = signal({ state: "idle", text: "" });
 export const toast = signal(null);
 let syncTimer;
@@ -70,10 +70,10 @@ export function syncState(state, text) {
 }
 export const notify = (text, bad = false) => { toast.value = { text, bad, key: Date.now() }; };
 export const fail = (what, e) => notify(`${what}: ${e?.message || e}`, true);
-// dettaglio di un errore dell'API: testo, oppure l'elenco di FastAPI con i campi non validi
+// detail of an API error: text, or the FastAPI list with the invalid fields
 const detailOf = (d, fallback) => (typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => `${(x.loc || []).slice(1).join(".")}: ${x.msg}`).join("; ") : d ? JSON.stringify(d) : fallback);
 
-// Eliminazione annullabile: toglie subito dalla pagina, manda la richiesta dopo 5 secondi; «annulla» la ferma.
+// Undoable deletion: removes from the page right away, sends the request after 5 seconds; «undo» stops it.
 const pending = new Set();
 export function later(text, { apply, revert, commit }) {
   apply();
@@ -90,15 +90,15 @@ export function later(text, { apply, revert, commit }) {
   pending.add(job);
   toast.value = { text, key: Date.now(), undo: () => { if (job.done) return; job.done = true; clearTimeout(job.timer); pending.delete(job); revert(); toast.value = null; } };
 }
-// chiudendo la pagina le eliminazioni in attesa partono subito
+// closing the page, pending deletions are sent right away
 addEventListener("pagehide", () => { for (const j of [...pending]) { clearTimeout(j.timer); j.run(); } });
 
 // ---------- API ----------
-// version cresce dopo ogni scrittura: le pagine aperte ricaricano i dati senza «Caricamento…»
+// version grows after every write: open pages reload the data without «Caricamento…»
 export const version = signal(0);
 export const invalidate = () => { version.value++; };
 
-// più componenti che chiedono lo stesso indirizzo nello stesso momento (es. le card della Dashboard) fanno una sola richiesta
+// several components asking for the same address at the same time (e.g. the Dashboard cards) make a single request
 const inflight = new Map();
 export function getJson(path) {
   if (inflight.has(path)) return inflight.get(path);
@@ -111,11 +111,11 @@ export function getJson(path) {
   return p;
 }
 
-// token per le scritture, salvato nel browser
+// token for writes, saved in the browser
 const TOKEN_KEY = "ingestToken";
 export const getToken = () => ls.get(TOKEN_KEY, "");
 export const setToken = (t) => ls.set(TOKEN_KEY, t || null);
-export const tokenAsk = signal(null);           // { wrong, resolve } mentre la finestra è aperta
+export const tokenAsk = signal(null);           // { wrong, resolve } while the dialog is open
 let tokenPromise = null;
 const askToken = (wrong) => (tokenPromise ||= new Promise((resolve) => { tokenAsk.value = { wrong, resolve }; }).finally(() => { tokenPromise = null; tokenAsk.value = null; }));
 let configPromise = null;
@@ -142,7 +142,7 @@ export async function authFetch(path, opts = {}, retry = true) {
   return r;
 }
 export const authJson = async (path) => (await authFetch(path)).json();
-// scrittura JSON con stato del salvataggio; invalidate=false quando la pagina aggiorna da sola
+// JSON write with saving status; invalidate=false when the page updates by itself
 export async function send(method, path, body, { refresh = true } = {}) {
   syncState("saving", "salvataggio…");
   try {
@@ -153,7 +153,7 @@ export async function send(method, path, body, { refresh = true } = {}) {
     return out;
   } catch (e) { syncState("error", "non salvato"); throw e; }
 }
-// legge una risposta NDJSON (una riga JSON per evento) man mano che arriva
+// reads an NDJSON response (one JSON line per event) as it arrives
 export async function readNdjson(response, handle) {
   const reader = response.body.getReader(), dec = new TextDecoder();
   let buf = "";
@@ -166,8 +166,8 @@ export async function readNdjson(response, handle) {
   }
 }
 
-// dati di uno o più indirizzi; si ricaricano da soli dopo ogni scrittura (version), tenendo quelli vecchi nel frattempo
-// keep: mentre cambia indirizzo (es. periodo di un grafico) tiene i dati vecchi invece di mostrare «Caricamento…»
+// data of one or more addresses; they reload by themselves after every write (version), keeping the old ones meanwhile
+// keep: while the address changes (e.g. a chart's period) keeps the old data instead of showing «Caricamento…»
 export function useApi(paths, { auth = false, keep = false } = {}) {
   const list = Array.isArray(paths) ? paths : [paths];
   const key = list.join("|"), v = version.value;
@@ -185,26 +185,34 @@ export function useApi(paths, { auth = false, keep = false } = {}) {
 }
 
 
-// ---------- sezioni, moduli, tema ----------
+// ---------- sections, modules, theme ----------
 export const MODULES = ["runs", "food", "sleep", "gym", "activities"];
-// la scelta è salvata sul server (vale per tutti i dispositivi, l'assistente e l'MCP); la copia locale serve solo
-// a disegnare subito il menu giusto prima che arrivi la risposta
+// the choice is saved on the server (applies to all devices, the assistant and the MCP); the local copy only serves
+// to draw the right menu right away before the response arrives
 export const enabled = signal(ls.json("nxModules", MODULES));
 effect(() => ls.set("nxModules", JSON.stringify(enabled.value)));
 const takeModules = (list) => { if (Array.isArray(list) && list.join() !== enabled.peek().join()) enabled.value = list; };
 appConfig().then((c) => takeModules(c.modules));
-let modulesV = version.peek();   // dopo una scrittura (anche una proposta dell'assistente approvata) si rileggono
+let modulesV = version.peek();   // after a write (including an approved assistant proposal) they are re-read
 effect(() => { const v = version.value; if (v !== modulesV) { modulesV = v; getJson("/api/modules").then((r) => takeModules(r.enabled)).catch(() => {}); } });
 export async function setModules(list) { const r = await send("PUT", "/api/modules", { enabled: list }); takeModules(r?.enabled); return r; }
 export const isOn = (id) => !MODULES.includes(id) || enabled.value.includes(id);
 export const theme = signal(ls.get("nxTheme", "system"));
 effect(() => { ls.set("nxTheme", theme.value); const r = document.documentElement; if (theme.value === "system") delete r.dataset.theme; else r.dataset.theme = theme.value; });
 export const go = (hash) => { location.hash = hash; };
-// FC massima scelta su questo dispositivo (0 = quella del server)
+// max HR chosen on this device (0 = the server's)
 export const hrMaxPref = signal(Number(ls.get("hrMax", 0)) || 0);
 effect(() => ls.set("hrMax", hrMaxPref.value ? String(hrMaxPref.value) : null));
+// heart rate zones: "max" = % of max HR, "karvonen" = % of heart rate reserve (max − resting, from the server)
+export const zoneModePref = signal(ls.get("hrZones", "max"));
+effect(() => ls.set("hrZones", zoneModePref.value === "karvonen" ? "karvonen" : null));
+/** Zone scale on this device: max and resting HR (0 if % of max), and the bpm of a fraction of the zone scale. */
+export function zoneScale(cfg) {
+  const max = hrMaxPref.value || cfg?.hr_max || 190, rest = zoneModePref.value === "karvonen" && cfg?.hr_rest ? cfg.hr_rest : 0;
+  return { max, rest, bpm: (f) => rest + f * (max - rest) };
+}
 
-// ---------- icone (tracciati in stile Lucide, ISC) ----------
+// ---------- icons (Lucide-style paths, ISC) ----------
 const ICONS = {
   log: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/>',
   edit: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
@@ -230,7 +238,7 @@ const ICONS = {
 export const Icon = ({ name, size = 16 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" dangerouslySetInnerHTML=${{ __html: ICONS[name] || "" }}></svg>`;
 export const IconBtn = ({ icon, tip, onClick, kind = "", type = "button", disabled = false }) => html`<button type=${type} class="ib ${kind}" data-tip=${tip} aria-label=${tip} disabled=${disabled} onClick=${onClick}><${Icon} name=${icon} /></button>`;
 
-// ---------- componenti ----------
+// ---------- components ----------
 export function PageHead({ title, tabs = [], current, sub, right }) {
   const s = sync.value;
   return html`<div class="page-head"><h1>${title}</h1>
@@ -245,7 +253,7 @@ export const Seg = ({ value, options, onChange, tiny = false, label }) => html`<
   ${options.map(([k, l]) => html`<button type="button" aria-pressed=${value === k} onClick=${() => onChange(k)}>${l}</button>`)}</div>`;
 export const Loading = ({ text = "Caricamento…" }) => html`<div class="panel empty">${text}</div>`;
 export const ErrorBox = ({ error }) => html`<div class="panel empty">Errore nel caricamento: ${error?.message || String(error)}</div>`;
-// stato di caricamento comune: { data, error } → contenuto, «Caricamento…» o errore
+// common loading state: { data, error } → content, «Caricamento…» or error
 export const Wait = ({ r, children }) => (r.data ? children(r.data) : r.error ? html`<${ErrorBox} error=${r.error} />` : html`<${Loading} />`);
 export const Kv = ({ items, wide = false, style = "" }) => html`<div class="kv ${wide ? "kv-wide" : ""}" style=${style}>${items.filter(Boolean).map(([k, v]) => html`<div><span>${k}</span><b class="mono">${v}</b></div>`)}</div>`;
 
@@ -261,7 +269,7 @@ export const Meter = ({ label, value, max, text, color = "var(--accent)", cols }
   <span class="lab">${label}</span><span class="track"><span style="width:${max ? Math.max(0, Math.min(100, ((value || 0) / max) * 100)) : 0}%;background:${color}"></span></span>
   <span class="v">${text}</span></div>`;
 
-// riquadro del tooltip dentro un grafico SVG: righe di testo, tenuto dentro i bordi
+// tooltip box inside an SVG chart: lines of text, kept inside the edges
 export function SvgTip({ x, y, lines, W }) {
   const w = Math.max(...lines.map((l) => l.length)) * 6.2 + 16, h = lines.length * 14 + 8;
   const tx = Math.min(W - w - 2, Math.max(2, x - w / 2)), ty = Math.max(2, y - h - 8);
@@ -269,7 +277,7 @@ export function SvgTip({ x, y, lines, W }) {
     ${lines.map((l, i) => html`<text x="8" y=${15 + i * 14} class=${i === 0 ? "tip tip-h" : "tip"}>${l}</text>`)}</g>`;
 }
 
-// larghezza vera del contenitore: i grafici disegnano in pixel reali, senza deformarsi e riempiendo il pannello
+// real width of the container: charts draw in real pixels, without distortion and filling the panel
 export function useWidth(def) {
   const ref = useRef(), [w, setW] = useState(def);
   useEffect(() => {
@@ -281,7 +289,7 @@ export function useWidth(def) {
   return [ref, w];
 }
 
-// area + linea; data = [{ key, v, label }]
+// area + line; data = [{ key, v, label }]
 export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, unit = "", min0 = true }) {
   const [ref, W] = useWidth(300);
   const [hov, setHov] = useState(null);
@@ -307,7 +315,7 @@ export function Spark({ data, goal, selected, onPick, height = 100, fmt = n0, un
     ${hov != null && html`<${SvgTip} x=${hov * step} y=${data[hov].v == null ? base : y(data[hov].v)} W=${W} lines=${[data[hov].label, `${data[hov].v == null ? "–" : fmt(data[hov].v)}${unit}`]} />`}</svg></div>`;
 }
 
-// barre verticali, anche impilate; series = [{ label, color, values }]
+// vertical bars, stacked too; series = [{ label, color, values }]
 export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", every = 1, highlightLast = false, onPick, selected, tickFmt, colors }) {
   const [ref, W] = useWidth(600);
   const [hov, setHov] = useState(null);
@@ -331,7 +339,7 @@ export function Bars({ labels, series, height = 200, goal, fmt = n0, unit = "", 
       : [...series.filter((se) => se.values[hov]).map((se) => `${se.label}: ${fmt(se.values[hov])}${unit}`), `totale ${fmt(totals[hov])}${unit}`])]} />`}</svg></div>`;
 }
 
-// linea su asse numerico, con bande colorate, area e lettura al passaggio del mouse; series = [{ points: [[x, y]], color }]
+// line on a numeric axis, with colored bands, area and hover readout; series = [{ points: [[x, y]], color }]
 export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", reverse = false, bands = [], area = false, yMin, yMax }) {
   const [hover, setHover] = useState(null);
   const [ref, W] = useWidth(600);
@@ -368,7 +376,7 @@ export function Line({ series, height = 180, xFmt = n0, yFmt = n0, unit = "", re
 export const HBars = ({ rows, fmt = n0, color = "var(--accent)" }) => { const hi = Math.max(...rows.map((r) => r.value)) || 1; return html`<div class="hbars">
   ${rows.map((r) => html`<div class="hbar"><span class="lab" title=${r.label}>${r.label}</span><span class="track"><span style="width:${(r.value / hi) * 100}%;background:${r.color || color}"></span></span><span class="v">${fmt(r.value)}${r.hint ? html` <small>${r.hint}</small>` : ""}</span></div>`)}</div>`; };
 
-// paginazione per gli elenchi che crescono: const { part, pager } = usePage(lista, 15)
+// pagination for growing lists: const { part, pager } = usePage(list, 15)
 export function usePage(list, per, labels = ["‹ Più recenti", "Meno recenti ›"]) {
   const [p, setP] = useState(0);
   const pages = Math.max(1, Math.ceil(list.length / per)), pg = Math.min(p, pages - 1);
@@ -383,7 +391,7 @@ export function Dialog({ title, onClose, onSubmit, children, wide = false }) {
   return html`<div class="scrim" onClick=${(e) => e.target === e.currentTarget && onClose()}>
     <form class="dialog ${wide ? "wide" : ""}" onSubmit=${(e) => { e.preventDefault(); onSubmit && onSubmit(e); }}><h3>${title}</h3>${children}</form></div>`;
 }
-// finestra di conferma o di testo, aperta da codice: await ask({ title, text, ok, input })
+// confirmation or text dialog, opened from code: await ask({ title, text, ok, input })
 export const askState = signal(null);
 export const ask = (opts) => new Promise((resolve) => { askState.value = { ...opts, resolve }; });
 export function AskDialog() {

@@ -1,4 +1,4 @@
-"""Catalogo delle metriche: etichetta, unità, categoria e come aggregarle per giorno."""
+"""Metric catalog: label, unit, category and how to aggregate them per day."""
 from dataclasses import dataclass
 
 
@@ -8,15 +8,16 @@ class MetricInfo:
     label: str
     unit: str
     category: str
-    agg: str = "avg"            # aggregazione giornaliera: avg | sum | last | max | min
-    daily: bool = False         # un valore al giorno: ts è già il giorno locale
+    agg: str = "avg"            # daily aggregation: avg | sum | last | max | min
+    daily: bool = False         # one value per day: ts is already the local day
     decimals: int = 0
 
 
 _M = MetricInfo
 CATALOG: dict[str, MetricInfo] = {m.key: m for m in [
-    # cuore
+    # heart
     _M("heart_rate", "Frequenza cardiaca", "bpm", "Cuore"),
+    _M("resting_hr", "FC a riposo", "bpm", "Cuore", "last", True, 1),
     _M("sleeping_hr", "FC media nel sonno", "bpm", "Cuore", "last", True),
     _M("hrv_rmssd", "Variabilità cardiaca (RMSSD)", "ms", "Cuore"),
     _M("hrv_sdnn", "Variabilità cardiaca (SDNN)", "ms", "Cuore"),
@@ -26,7 +27,7 @@ CATALOG: dict[str, MetricInfo] = {m.key: m for m in [
     _M("blood_oxygen", "Ossigeno nel sangue", "%", "Cuore", decimals=1),
     _M("blood_pressure_systolic", "Pressione sistolica", "mmHg", "Cuore"),
     _M("blood_pressure_diastolic", "Pressione diastolica", "mmHg", "Cuore"),
-    # attività
+    # activity
     _M("steps", "Passi", "passi", "Attività", "sum", True),
     _M("steps_10min", "Passi (ogni 10 minuti)", "passi", "Attività", "sum"),
     _M("distance_day", "Distanza giornaliera", "m", "Attività", "sum", True),
@@ -37,7 +38,7 @@ CATALOG: dict[str, MetricInfo] = {m.key: m for m in [
     _M("rest_calories", "Calorie a riposo", "kcal", "Attività", "sum", True),
     _M("activity_score", "Punteggio attività giornaliera", "", "Attività", "last", True),
     _M("movement", "Livello di movimento", "", "Attività", decimals=1),
-    # corpo
+    # body
     _M("weight", "Peso", "kg", "Corpo", "last", decimals=1),
     _M("height", "Altezza", "cm", "Corpo", "last", decimals=1),
     _M("body_fat", "Grasso corporeo", "%", "Corpo", "last", decimals=1),
@@ -52,7 +53,7 @@ CATALOG: dict[str, MetricInfo] = {m.key: m for m in [
     _M("body_temperature", "Temperatura corporea", "°C", "Corpo", decimals=1),
     _M("blood_glucose", "Glicemia", "mg/dL", "Corpo"),
     _M("water_intake", "Acqua bevuta", "ml", "Corpo", "sum"),
-    # sonno e recupero
+    # sleep and recovery
     _M("respiratory_rate", "Frequenza respiratoria nel sonno", "atti/min", "Sonno e recupero", decimals=1),
     _M("energy_score", "Punteggio energia", "", "Sonno e recupero", "last", True),
     _M("energy_activity_score", "Energia: componente attività", "", "Sonno e recupero", "last", True),

@@ -1,5 +1,5 @@
-// Dettaglio di una corsa o di un'altra attività: dati principali, mappa, grafici, split, zone, tecnica, metriche.
-import { html, signal, useState, useEffect, useRef, ls, ss, hrMaxPref, dateOf, cap, n0, n1, F, dur, pace, km, useApi, appConfig, go, send, notify, fail, ask,
+// Detail of a run or another activity: main data, map, charts, splits, zones, technique, metrics.
+import { html, signal, useState, useEffect, useRef, ls, ss, hrMaxPref, zoneScale, dateOf, cap, n0, n1, F, dur, pace, km, useApi, appConfig, go, send, notify, fail, ask,
   PageHead, Panel, Line, Meter, Kv, Wait, IconBtn, Seg } from "../lib.js";
 import { actType, isRun, DIST_LABEL, ZONES, zoneTimes, SCORE, DYNAMICS, RANK } from "../acts.js";
 
@@ -9,7 +9,7 @@ const EXTRA = [["vo2_max", "VO2max", "ml/kg/min", n1], ["sweat_loss_ml", "Sudore
   ["max_altitude_m", "Quota massima", "m", n0], ["min_altitude_m", "Quota minima", "m", n0], ["incline_distance_m", "Tratti in salita", "m", n0],
   ["decline_distance_m", "Tratti in discesa", "m", n0], ["mean_power_w", "Potenza media", "W", n0], ["max_power_w", "Potenza max", "W", n0]];
 
-// ripetute e recuperi, come la tabella «Intervalli» di Samsung Health
+// intervals and recoveries, like the «Intervals» table of Samsung Health
 const KIND = { work: "Ripetuta", recovery: "Recupero", warmup: "Riscaldamento", extra: "Extra" };
 function IntervalsPanel({ iv }) {
   const [f, setF] = useState("all");
@@ -54,10 +54,10 @@ export function Run({ params }) {
   useEffect(() => { appConfig().then(setCfg); }, []);
   return html`<${Wait} r=${r}>${([d, list]) => {
     const ids = (list.runs || list.activities).map((x) => x.id), i = ids.indexOf(d.id), newer = ids[i - 1], older = ids[i + 1];
-    const max = hrMaxPref.value || cfg?.hr_max || 190;
+    const zs = zoneScale(cfg), max = zs.max;
     const t = actType(d.exercise_type), run = isRun(d.exercise_type);
     const title = d.title || (d.exercise_type === "treadmill" ? "Corsa su tapis roulant" : t.label);
-    const zt = d.hr.length ? zoneTimes(d.hr, max) : null, ztTot = zt ? zt.reduce((a, b) => a + b, 0) || 1 : 1;
+    const zt = d.hr.length ? zoneTimes(d.hr, max, zs.rest) : null, ztTot = zt ? zt.reduce((a, b) => a + b, 0) || 1 : 1;
     const minSpeed = run ? 1.2 : 0.4, pc = d.speed.filter(([, v]) => v > minSpeed).map(([x, v]) => [x, 1000 / v]);
     const full = d.splits.filter((s) => s.distance_m >= 999), best = Math.min(...(full.length ? full : d.splits).map((s) => s.pace_s_per_km));
     const dyn = Object.keys(DYNAMICS).filter((k) => d.dynamics?.[k]);
@@ -77,8 +77,8 @@ export function Run({ params }) {
         ${d.intervals && html`<${IntervalsPanel} iv=${d.intervals} />`}
         ${d.route.length > 0 && html`<${Panel} title="Percorso"><${RouteMap} route=${d.route} /><//>`}
         ${(d.hr.length || pc.length) && html`<${Panel} title="Andamento" right=${html`<span class="right">passa col mouse per leggere i valori</span>`}><div class="chart-pad" style="display:grid;gap:10px">
-          ${d.hr.length > 1 && html`<div><div class="lab-up">Frequenza cardiaca · bande delle zone</div><${Line} series=${[{ points: d.hr, color: "var(--z5)" }]} height=${170} xFmt=${dur} unit=" bpm" yMin=${max * 0.45} yMax=${max}
-            bands=${ZONES.map((z) => ({ from: z.from * max, to: Math.min(z.to, 1) * max, color: z.color }))} /></div>`}
+          ${d.hr.length > 1 && html`<div><div class="lab-up">Frequenza cardiaca · bande delle zone</div><${Line} series=${[{ points: d.hr, color: "var(--z5)" }]} height=${170} xFmt=${dur} unit=" bpm" yMin=${zs.bpm(0.45)} yMax=${max}
+            bands=${ZONES.map((z) => ({ from: zs.bpm(z.from), to: zs.bpm(Math.min(z.to, 1)), color: z.color }))} /></div>`}
           ${pc.length > 1 && html`<div><div class="lab-up">Passo · più in alto è più veloce</div><${Line} series=${[{ points: pc, color: "var(--accent)" }]} height=${150} xFmt=${dur} yFmt=${pace} unit=" /km" reverse /></div>`}
           ${d.elevation.length > 1 && html`<div><div class="lab-up">Altitudine</div><${Line} series=${[{ points: d.elevation, color: "var(--muted)" }]} height=${110} xFmt=${dur} unit=" m" area /></div>`}
           ${d.cadence?.length > 1 && html`<div><div class="lab-up">Cadenza</div><${Line} series=${[{ points: d.cadence.filter((p) => p[1] > 0), color: "var(--z2)" }]} height=${110} xFmt=${dur} unit=" spm" /></div>`}
@@ -98,7 +98,7 @@ export function Run({ params }) {
         ${zt && html`<${Panel} title="Tempo nelle zone" right=${html`<label class="right" style="display:flex;gap:6px;align-items:center">FC max <input class="field numin" type="number" min="120" max="230" value=${max} style="width:64px"
             onChange=${(e) => { hrMaxPref.value = Number(e.target.value) || 0; }} /></label>`}>
           <div class="meters">${ZONES.map((z, j) => html`<${Meter} label=${html`<b>${z.name}</b> <span class="muted">${z.label}</span>`} value=${zt[j]} max=${ztTot} color=${z.color} cols="110px 1fr auto" text=${html`<b>${dur(zt[j])}</b> ${n0((zt[j] / ztTot) * 100)}%`} />`)}</div>
-          <div class="foot"><span>Z2 ${n0(max * 0.6)}–${n0(max * 0.7)} bpm · cambiando la FC max si ricalcolano zone e bande</span></div><//>`}
+          <div class="foot"><span>Z2 ${n0(zs.bpm(0.6))}–${n0(zs.bpm(0.7))} bpm${zs.rest ? ` · Karvonen, FC a riposo ${n0(zs.rest)}` : ""} · cambiando la FC max si ricalcolano zone e bande</span></div><//>`}
         ${d.best_efforts.length > 0 && html`<${Panel} title="Migliori tempi in questa corsa"><table><tbody>${d.best_efforts.map((e) => html`<tr><td>${DIST_LABEL[e.distance_m] || `${e.distance_m} m`}</td><td class="n"><b>${dur(e.time_s)}</b></td>
           <td class="n muted">${e.estimated ? "stimato" : `${pace((e.time_s * 1000) / e.distance_m)} /km`}</td><td class="n">${RANK[e.rank] ? html`<span class="tag ${e.rank === 1 ? "acc" : ""}">${RANK[e.rank]}</span>` : ""}</td></tr>`)}</tbody></table><//>`}
         ${extra.length > 0 && html`<${Panel} title="Altre metriche"><table><tbody>${extra.map(([k, l, u, f]) => html`<tr><td>${l}</td><td class="n"><b>${f(d.extra_metrics[k])}</b> <span class="muted">${u}</span></td></tr>`)}</tbody></table><//>`}

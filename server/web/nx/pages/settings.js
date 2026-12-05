@@ -1,6 +1,6 @@
-// Impostazioni: aspetto, moduli, profilo, assistente, accesso, backup, gruppi alimentari, dati.
+// Settings: appearance, modules, profile, assistant, access, backups, food groups, data.
 import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
-  MODULES, enabled, setModules, theme, hrMaxPref, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
+  MODULES, enabled, setModules, theme, hrMaxPref, zoneModePref, zoneScale, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
 
 const MOD_INFO = { runs: ["Corse", "var(--a-runs)"], food: ["Pasti", "var(--a-food)"], sleep: ["Sonno", "var(--a-sleep)"], gym: ["Palestra", "var(--a-gym)"], activities: ["Attività", "var(--a-act)"] };
 const Toggle = ({ on, onChange, label }) => html`<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label} onClick=${() => onChange(!on)}><span></span></button>`;
@@ -25,15 +25,17 @@ function Modules() {
 function Profile() {
   const [cfg, setCfg] = useState(null), g = useApi("/api/food/goals?days=1");
   useEffect(() => { appConfig().then(setCfg); }, []);
-  const max = hrMaxPref.value || cfg?.hr_max || 190;
+  const zs = zoneScale(cfg);
   return html`<${Panel} title="Profilo"><div class="pad set-rows">
-    <${Row} title="FC massima" hint="Per zone cardiache e bande dei grafici, su questo dispositivo. Vuoto = valore del server (${cfg?.hr_max ?? "–"}). Z2 = ${n0(max * 0.6)}–${n0(max * 0.7)} bpm.">
+    <${Row} title="FC massima" hint="Per zone cardiache e bande dei grafici, su questo dispositivo. Vuoto = valore del server (${cfg?.hr_max ?? "–"}). Z2 = ${n0(zs.bpm(0.6))}–${n0(zs.bpm(0.7))} bpm.">
       <span class="qty"><input class="field numin" type="number" min="120" max="230" placeholder=${cfg?.hr_max ?? ""} value=${hrMaxPref.value || ""} onChange=${(e) => { hrMaxPref.value = Number(e.target.value) || 0; notify("FC massima aggiornata"); }} /> <span class="u">bpm</span></span><//>
+    <${Row} title="Zone cardiache" hint=${`% della FC massima, oppure Karvonen: % della riserva cardiaca (FC max − FC a riposo). FC a riposo: ${cfg?.hr_rest ? `${cfg.hr_rest} bpm (mediana degli ultimi 14 giorni, calcolata dalla FC dell'orologio)` : "non ancora disponibile, servono almeno 3 giorni di dati"}.`}>
+      <${Seg} value=${zoneModePref.value} options=${[["max", "% FC max"], ["karvonen", "Karvonen"]]} label="Zone cardiache" onChange=${(v) => { zoneModePref.value = v; }} /><//>
     <${Row} title="Peso" hint="Dall'ultima pesata, per le proteine in g/kg."><b class="mono">${g.data?.weight_kg ? `${n1(g.data.weight_kg)} kg` : "–"}</b><//>
     <${Row} title="Obiettivi nutrizionali" hint="Calorie, proteine, carboidrati, grassi e fibre."><a class="btn sm" href="#/food">Apri nei Pasti</a><//>
   </div><//>`;
 }
-// menu a tendina con voce e descrizione (si scorre); le voci con group "special" vanno sotto un divisore e «Speciali»
+// dropdown menu with label and description (scrollable); items with group "special" go under a divider and «Speciali»
 function Picker({ value, options, onChange, label }) {
   const item = (o) => html`<li role="option" aria-selected=${o.id === value} class=${o.id === value ? "on" : ""} onClick=${() => { setOpen(false); if (o.id !== value) onChange(o.id); }}><b>${o.label}</b><small>${o.hint}</small></li>`;
   const main = options.filter((o) => o.group !== "special"), special = options.filter((o) => o.group === "special");
@@ -105,7 +107,7 @@ function Groups() {
     <div class="pad"><p class="note">Ogni alimento dei pasti ha un gruppo (frutta, verdura, cereali integrali, carne rossa…) per il punteggio e le analisi. L'IA lo assegna analizzando il pasto; quelli senza gruppo si classificano all'avvio del server o da qui.</p>
       ${r.data && html`<p style="margin:8px 0 0">${r.data.missing ? html`<b>${r.data.missing}</b> alimenti senza gruppo.` : "✓ Tutti gli alimenti hanno un gruppo."}${st?.error && html` <span style="color:var(--danger)">Ultimo tentativo non riuscito: ${st.error}</span>`}</p>`}</div><//>`;
 }
-// risorse scaricate al primo avvio (DB alimenti, immagini esercizi): solo stato, nessun avviso automatico
+// resources downloaded on first start (food DB, exercise images): status only, no automatic warning
 const DL_TEXT = { ready: "pronto", not_configured: "download non configurato", idle: "in attesa del riavvio", waiting: "in coda", verifying: "verifica del checksum…", installing: "installazione…" };
 const mb = (b) => `${(b / 1048576).toFixed(0)} MB`;
 function dlText(d) {
@@ -119,7 +121,7 @@ function Downloads() {
   const busy = list.some((d) => !["ready", "not_configured", "error", "idle"].includes(d.status));
   useEffect(() => { if (busy) { const t = setTimeout(invalidate, 2000); return () => clearTimeout(t); } }, [busy, r.data]);
   return html`<${Panel} title="Dati scaricati"><div class="pad set-rows">
-    ${list.map((d) => html`<${Row} title=${d.label} hint=${d.name === "foods_db" ? `Ricerca alimenti: ${r.data.food_db === "tidb" ? "TiDB" : "DB locale"}` : "In data/exercises/"}><span class="muted small">${dlText(d)}</span><//>`)}
+    ${list.map((d) => html`<${Row} title=${d.label} hint=${d.name === "foods_db" ? "Ricerca alimenti" : "In data/exercises/"}><span class="muted small">${dlText(d)}</span><//>`)}
     <p class="note">Si scaricano da soli al primo avvio del server, se mancano (indirizzi in <code>FOOD_DB_URL</code> ed <code>EXERCISE_IMAGES_URL</code> nel file <code>.env</code>).</p>
   </div><//>`;
 }

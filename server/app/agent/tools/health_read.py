@@ -1,4 +1,4 @@
-"""Tool di lettura per sonno, metriche di salute e dati grezzi."""
+"""Read tools for sleep, health metrics and raw data."""
 from datetime import date
 from typing import Literal
 
@@ -16,9 +16,9 @@ class SleepDaysIn(BaseModel):
 
 @tool("read")
 def sleep_summary(session: Session, args: SleepDaysIn):
-    """Sonno notte per notte (data = giorno del risveglio): durata in minuti, ora di addormentamento e di
-    risveglio, minuti per fase (profondo, leggero, REM, sveglio), punteggio, pisolini. Include le medie delle
-    ultime 7 e 30 notti e la regolarità degli orari (deviazione in minuti: più bassa = più regolare)."""
+    """Sleep night by night (date = wake-up day): duration in minutes, time fallen asleep and
+    woken up, minutes per stage (deep, light, REM, awake), score, naps. Includes the averages of the
+    last 7 and 30 nights and schedule regularity (deviation in minutes: lower = more regular)."""
     return service.sleep_summary(session, args.days)
 
 
@@ -31,20 +31,20 @@ class SleepRangeIn(BaseModel):
 
 @tool("read")
 def list_sleep(session: Session, args: SleepRangeIn):
-    """Elenco dei singoli sonni (notti e pisolini) in un intervallo, con orari, durata, fasi e punteggio."""
+    """List of single sleeps (nights and naps) in a range, with times, duration, stages and score."""
     rows = service.list_sleep(session, args.start, args.end, args.include_naps, args.limit)
     return {"count": len(rows), "sleep": rows}
 
 
 @tool("read")
 def list_metrics(session: Session, args: NoArgs):
-    """Metriche di salute disponibili (frequenza cardiaca, HRV, passi, peso, punteggio energia...) con unità,
-    numero di valori, intervallo di date e ultimo valore. Usalo per sapere quali nomi passare a metric_series."""
+    """Available health metrics (heart rate, HRV, steps, weight, energy score...) with unit,
+    number of values, date range and last value. Use it to know which names to pass to metric_series."""
     return {"metrics": service.metrics_overview(session)}
 
 
 class SeriesIn(BaseModel):
-    metric: str = Field(description="Nome della metrica, da list_metrics (es. heart_rate, steps, hrv_rmssd)")
+    metric: str = Field(description="Nome della metrica, da list_metrics (es. heart_rate, resting_hr, steps, hrv_rmssd)")
     start: date | None = Field(None, description="Primo giorno locale incluso. Default: 30 giorni fa")
     end: date | None = Field(None, description="Ultimo giorno locale incluso. Default: oggi")
     aggregate: Literal["auto", "day", "hour", "raw"] = Field(
@@ -55,8 +55,8 @@ class SeriesIn(BaseModel):
 
 @tool("read")
 def metric_series(session: Session, args: SeriesIn):
-    """Serie di una metrica di salute in un intervallo di giorni, aggregata per giorno o per ora, con minimo,
-    massimo e media dell'intervallo."""
+    """Series of a health metric over a range of days, aggregated by day or by hour, with min,
+    max and average of the range."""
     out = service.metric_series(session, args.metric, args.start, args.end, args.aggregate, args.fn)
     if len(out["points"]) > 400:
         out["points"] = out["points"][-400:]
@@ -66,6 +66,6 @@ def metric_series(session: Session, args: SeriesIn):
 
 @tool("read", simple=False)
 def list_raw_datasets(session: Session, args: NoArgs):
-    """Dataset grezzi importati da Samsung Health (tabella rawrecord), con il numero di righe. Le righe si
-    leggono con query_sql: la colonna data contiene il JSON originale (usa json_extract)."""
+    """Raw datasets imported from Samsung Health (rawrecord table), with the row count. Rows are
+    read with query_sql: the data column contains the original JSON (use json_extract)."""
     return {"datasets": service.raw_datasets(session)}

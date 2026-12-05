@@ -1,4 +1,4 @@
-"""Schema dei payload e logica di upsert/dedup, condivisa da API e importer."""
+"""Payload schemas and upsert/dedup logic, shared by API and importers."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -34,25 +34,25 @@ class CadenceIn(BaseModel):
     spm: float = Field(ge=0, lt=300)
 
 
-# metriche singole accettate in RunIn.extra_metrics (unità nel nome)
+# single metrics accepted in RunIn.extra_metrics (unit in the name)
 EXTRA_KEYS = {
     "vo2_max", "sweat_loss_ml", "max_cadence", "max_speed_mps", "min_hr",
     "aerobic_threshold_bpm", "anaerobic_threshold_bpm", "resting_hr_bpm",
     "altitude_loss_m", "max_altitude_m", "min_altitude_m", "incline_distance_m", "decline_distance_m",
     "mean_power_w", "max_power_w",
 }
-# tecnica di corsa (Myotest sull'orologio Samsung)
+# running technique (Myotest on the Samsung watch)
 DYNAMICS_KEYS = {"asymmetry", "regularity", "stiffness", "undulation", "effective_contact_time", "effective_flight_time"}
 
 
 class DynamicsIn(BaseModel):
     overall_score: int | None = None
-    score_ratio: list[float] = []            # % del tempo per punteggio 0, 1, 2
-    samples: list[tuple[float, float, int | None]] = []   # (secondi dall'inizio, valore, punteggio)
+    score_ratio: list[float] = []            # % of time per score 0, 1, 2
+    samples: list[tuple[float, float, int | None]] = []   # (seconds from start, value, score)
 
 
 class IntervalIn(BaseModel):
-    """Un intervallo esatto di un allenamento a intervalli (dall'export di Samsung Health)."""
+    """An exact interval of an interval workout (from the Samsung Health export)."""
     start: datetime
     end: datetime
     kind: str = Field(pattern="^(work|recovery|warmup|extra)$")
@@ -78,9 +78,9 @@ class RunIn(BaseModel):
     calories: float | None = None
     elevation_gain_m: float | None = None
     steps: int | None = None
-    avg_cadence: float | None = None         # passi/min come lo calcola la fonte; se manca, dai passi
-    duration_s: float | None = None          # tempo attivo, se la fonte lo conosce
-    avg_hr: float | None = None              # se mancano i campioni
+    avg_cadence: float | None = None         # steps/min as computed by the source; if missing, from the steps
+    duration_s: float | None = None          # active time, if the source knows it
+    avg_hr: float | None = None              # if the samples are missing
     max_hr: float | None = None
     hr: list[HrIn] = []
     speed: list[SpeedIn] = []
@@ -88,7 +88,7 @@ class RunIn(BaseModel):
     route: list[RouteIn] = []
     extra_metrics: dict[str, float] = {}
     dynamics: dict[str, DynamicsIn] = {}
-    intervals: list[IntervalIn] = []         # ripetute e recuperi esatti; senza, si riconoscono dalla velocità
+    intervals: list[IntervalIn] = []         # exact intervals and recoveries; without them, they are detected from speed
 
     @field_validator("extra_metrics")
     @classmethod
@@ -113,8 +113,8 @@ def _find_existing(session: Session, r: RunIn, start: datetime, end: datetime) -
     src = session.exec(select(RunSource).where(RunSource.external_id == r.external_id)).first()
     if src:
         return session.get(Run, src.run_id)
-    # stesso allenamento arrivato da un'altra fonte? Devono coincidere inizio E fine: una sessione
-    # avviata e annullata dopo pochi secondi non va fusa con quella vera che parte subito dopo.
+    # same workout arrived from another source? Start AND end must match: a session
+    # started and cancelled after a few seconds must not be merged with the real one starting right after.
     return session.exec(
         select(Run).where(Run.start_time >= start - DEDUP_WINDOW, Run.start_time <= start + DEDUP_WINDOW,
                           Run.end_time >= end - DEDUP_WINDOW, Run.end_time <= end + DEDUP_WINDOW)
@@ -126,7 +126,7 @@ def _has(session, model, run_id) -> bool:
 
 
 def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
-    """Inserisce o aggiorna una corsa. Ritorna (run, 'created'|'updated'|'merged')."""
+    """Inserts or updates a run. Returns (run, 'created'|'updated'|'merged')."""
     start, end = to_utc_naive(r.start_time), to_utc_naive(r.end_time)
     run = _find_existing(session, r, start, end)
     same_source_id = run is not None and session.exec(
@@ -139,13 +139,13 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
     else:
         status = "updated" if same_source_id else "merged"
 
-    # scalari: aggiornamento dalla stessa fonte => sovrascrive; merge => riempie solo i vuoti
+    # scalars: update from the same source => overwrites; merge => fills only the gaps
     for f in SCALARS:
         v = getattr(r, f)
         if f == "exercise_type" and status != "created" and (
                 (v == "other" and run.exercise_type not in (None, "other"))
                 or (v == "strength" and run.exercise_type == "workout")):
-            continue        # l'orologio dice solo "altro"/"pesi": resta il tipo più preciso (es. palestra collegata)
+            continue        # the watch only says "other"/"weights": the more precise type stays (e.g. linked gym session)
         if v is not None and (same_source_id or status == "created" or getattr(run, f) is None):
             setattr(run, f, v)
     if status != "merged":
@@ -154,7 +154,7 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
     if not same_source_id:
         session.add(RunSource(run_id=run.id, source=r.source, external_id=r.external_id))
 
-    # stream: stessa fonte => sostituisce; merge => aggiunge solo se mancava quel tipo
+    # streams: same source => replaces; merge => adds only if that type was missing
     def put(model, items, build):
         if not items:
             return
@@ -177,7 +177,7 @@ def upsert_run(session: Session, r: RunIn) -> tuple[Run, str]:
 
 
 def _put_extra(session: Session, run_id: int, r: RunIn, overwrite: bool):
-    """Metriche in più: dalla stessa fonte si aggiornano, da un'altra fonte riempiono solo quelle mancanti."""
+    """Extra metrics: from the same source they are updated, from another source they fill only the missing ones."""
     if not r.extra_metrics and not r.dynamics and not r.intervals:
         return
     row = session.get(RunExtra, run_id) or RunExtra(run_id=run_id)
@@ -187,7 +187,7 @@ def _put_extra(session: Session, run_id: int, r: RunIn, overwrite: bool):
         for k, v in new.items():
             if overwrite or k not in cur:
                 cur[k] = v
-    if r.intervals:                          # dati esatti: prendono il posto di quelli che c'erano
+    if r.intervals:                          # exact data: replaces what was there
         data["intervals"] = [{"start": to_utc_naive(i.start).isoformat(), "end": to_utc_naive(i.end).isoformat(),
                               "kind": i.kind, "distance_m": i.distance_m} for i in r.intervals]
     row.data = json.dumps(data)
@@ -200,7 +200,7 @@ def run_extra(session: Session, run_id: int) -> dict:
 
 
 def recompute(session: Session, run: Run):
-    """Ricalcola i campi derivati e i best effort a partire dagli stream salvati."""
+    """Recomputes the derived fields and the best efforts from the saved streams."""
     hr = session.exec(select(HrSample).where(HrSample.run_id == run.id)).all()
     if hr:
         run.avg_hr = sum(h.bpm for h in hr) / len(hr)
@@ -220,11 +220,11 @@ def recompute(session: Session, run: Run):
 
     session.exec(delete(BestEffort).where(BestEffort.run_id == run.id))
     if run.exercise_type not in RUN_TYPES:
-        return                                   # niente best effort per camminate & co.
+        return                                   # no best efforts for walks & co.
     efforts = analysis.best_efforts(pts)
     for d, t in efforts.items():
         session.add(BestEffort(run_id=run.id, distance_m=d, time_s=t))
-    # senza stream: stima dal passo medio
+    # without streams: estimate from the average pace
     if not pts and run.distance_m and run.duration_s:
         for d in analysis.BEST_EFFORT_DISTANCES:
             if run.distance_m >= d:
@@ -241,8 +241,12 @@ def ingest(session: Session, payload: IngestIn) -> dict:
         if status == "created":
             created.append(run)
     if created:
-        # un allenamento dell'orologio arrivato dopo la fine di una sessione di palestra: si collegano
+        # a watch workout that arrived after the end of a gym session: they get linked
         from .gym.service import relink_new_runs
         relink_new_runs(session, created)
+        # the resting heart rate of those days leaves out the activity
+        from .healthdata import resting
+        session.flush()
+        resting.recompute(session, resting.days_of([t for r in created for t in (r.start_time, r.end_time)]))
     session.commit()
     return counts

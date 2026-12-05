@@ -45,7 +45,9 @@ async def lifespan(_app):
         if config.FOOD_GROUPS_AUTO:
             from .food.groups import start_backfill
             start_backfill()
-    assets.start()                               # DB alimenti e immagini esercizi, se mancano in data/
+    from .healthdata import resting
+    resting.start_backfill()                     # daily resting heart rate of the days still without it
+    assets.start()                               # food DB and exercise images, if missing in data/
     coach.start_scheduler()
     backup.start_scheduler()
     async with mcp_server.endpoint.lifespan():
@@ -70,7 +72,7 @@ async def service_error(_request: Request, exc: ServiceError):
     return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
 
 
-# ---------- ingest (app Android) ----------
+# ---------- ingest (Android app) ----------
 
 @app.post("/api/ingest/runs", dependencies=[Depends(require_token)])
 def ingest_runs(payload: IngestIn, session: Session = Depends(get_session)):
@@ -79,7 +81,7 @@ def ingest_runs(payload: IngestIn, session: Session = Depends(get_session)):
 
 @app.get("/api/ingest/last-sync", dependencies=[Depends(require_token)])
 def last_sync(source: str = "health_connect", session: Session = Depends(get_session)):
-    """Fine dell'ultima corsa ricevuta da quella fonte: l'app legge da qui in poi."""
+    """End of the last run received from that source: the app reads from here onwards."""
     last = session.exec(
         select(func.max(Run.end_time)).join(RunSource, RunSource.run_id == Run.id)
         .where(RunSource.source == source)
@@ -87,7 +89,7 @@ def last_sync(source: str = "health_connect", session: Session = Depends(get_ses
     return {"source": source, "last_end_time": iso(last)}
 
 
-# ---------- import storico ----------
+# ---------- history import ----------
 
 @app.post("/api/import/samsung-export", dependencies=[Depends(require_token)])
 def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
@@ -97,15 +99,20 @@ def import_samsung(file: UploadFile, session: Session = Depends(get_session)):
         with path.open("wb") as f:
             while chunk := file.file.read(1 << 20):
                 f.write(chunk)
-        return import_export(session, path)
+        out = import_export(session, path)
+    from .healthdata import resting
+    resting.backfill(session)
+    return out
 
 
 # ---------- dashboard ----------
 
 @app.get("/api/config")
 def get_config(request: Request, session: Session = Depends(get_session)):
-    return {"hr_max": config.HR_MAX, "timezone": str(config.LOCAL_TZ), "food_enabled": food.enabled(),
-            "food_db": food.backend(), "downloads": assets.status(),
+    from .healthdata.resting import typical
+    return {"hr_max": config.HR_MAX, "hr_rest": typical(session), "timezone": str(config.LOCAL_TZ),
+            "food_enabled": food.enabled(),
+            "downloads": assets.status(),
             "token_required": token_required(request), "min_activity_s": config.MIN_ACTIVITY_S,
             "modules": modules.enabled(session)}
 
@@ -150,27 +157,27 @@ def stats_records(session: Session = Depends(get_session)):
 
 @app.get("/api/stats/trend")
 def stats_trend(session: Session = Depends(get_session)):
-    """Una riga per corsa (ordine cronologico) per i grafici di andamento."""
+    """One row per run (chronological order) for the trend charts."""
     return activities.stats_trend(session)
 
 
-# ---------- attività (tutti i tipi) ----------
+# ---------- activities (all types) ----------
 
 @app.get("/api/activities")
 def list_activities(
     start: date | None = None, end: date | None = None, type: str | None = None,
     include_short: bool = False, session: Session = Depends(get_session),
 ):
-    """Tutte le attività nell'intervallo di date locali [start, end], le più recenti prima.
+    """All the activities in the local date range [start, end], most recent first.
 
-    Le aggregazioni per giorno/settimana/mese le fa la dashboard: i dati sono pochi.
+    Aggregations per day/week/month are done by the dashboard: there is little data.
     """
     return {"activities": activities.list_activities(session, start, end, type, include_short=include_short)}
 
 
 @app.get("/api/activities/types")
 def activity_types(include_short: bool = False, session: Session = Depends(get_session)):
-    """Tipi di attività presenti nei dati, per il filtro della dashboard."""
+    """Activity types present in the data, for the dashboard filter."""
     return activities.activity_types(session, include_short)
 
 
@@ -194,13 +201,13 @@ def delete_activity(run_id: int, session: Session = Depends(get_session)):
     return activities.delete_activity(session, run_id)
 
 
-# server MCP in sola lettura (token MCP_TOKEN); il percorso è esatto, con o senza barra finale
+# read-only MCP server (MCP_TOKEN token); the path is exact, with or without a trailing slash
 app.router.routes.append(Route("/mcp", endpoint=mcp_server.endpoint))
 app.router.routes.append(Route("/mcp/", endpoint=mcp_server.endpoint))
 
 class WebFiles(StaticFiles):
-    """File della dashboard con "no-cache": il browser li ricontrolla a ogni apertura (risposta 304 se uguali),
-    così dopo un aggiornamento non resta con un modulo JS vecchio e un index.html nuovo, o viceversa."""
+    """Dashboard files with "no-cache": the browser rechecks them at every opening (304 response if unchanged),
+    so after an update it is not left with an old JS module and a new index.html, or vice versa."""
 
     def file_response(self, *args, **kwargs):
         resp = super().file_response(*args, **kwargs)
@@ -208,5 +215,5 @@ class WebFiles(StaticFiles):
         return resp
 
 
-# la dashboard statica va montata per ultima, così non oscura /api
+# the static dashboard must be mounted last, so it does not shadow /api
 app.mount("/", WebFiles(directory=config.WEB_DIR, html=True), name="web")

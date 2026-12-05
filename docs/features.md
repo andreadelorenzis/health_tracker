@@ -35,17 +35,19 @@ The watch app has the same applicationId as HealthSync (`io.github.andreadeloren
 
 **Other data** (`#/data`): every other Samsung Health metric grouped by category (heart, activity, body, sleep and recovery), each with its chart and table, plus the **raw rows** of every dataset in the export, nothing dropped except preferences, badges and social data.
 
+**Resting heart rate**: Samsung Health does not export a daily resting heart rate, so the server computes one from the watch's minute-by-minute heart rate: the lowest 5-minute average while awake, away from sleep, workouts and gym sessions (`resting_hr`, days with at least 3 hours of such data). It also fills the average heart rate during sleep (`sleeping_hr`) on the days the export does not have it, which keeps readiness working with the automatic sync alone. Both are recomputed when new heart rate, sleep or workouts arrive. In Settings, heart rate zones can switch from % of max HR to **Karvonen** (% of heart rate reserve, with the median resting heart rate of the last 14 days).
+
 ## Meals
 Type or dictate what you ate. One meal ("80 g pasta with tomato sauce, an apple and 6 g of creatine") or several ("last night pizza, this morning coffee and rusks, lunch at 13:30 rice and chicken"). There are no date, time or meal-type pickers: the AI infers them from the text.
 
-1. A first Gemini call splits the text into meals with type, day ("yesterday", "Monday") and optional time.
-2. For each meal Gemini (`FOOD_LLM_MODEL`) splits the foods and looks each one up, first in your **personal catalog**, then in the **food database**. Missing fibre values (common on EU labels) are estimated separately.
+1. A first model call splits the text into meals with type, day ("yesterday", "Monday") and optional time.
+2. For each meal the model (Gemini `FOOD_LLM_MODEL`, or the one in `FOOD_MODEL_ID`: see [assistant.md](assistant.md#meals-with-another-model)) splits the foods and looks each one up, first in your **personal catalog**, then in the **food database**. Missing fibre values (common on EU labels) are estimated separately.
 3. The steps appear live under the input box. The analysis runs on the server: reloading the page or switching device picks it up where it is.
 4. You review a preview per meal (type, day, time, quantities), then **Save**. Values are recomputed by the server from the per-100 g data. Pieces stay pieces with estimated grams ("1 pc (≈118 g)").
 
-Also: **food groups** for every item (used by the score), **goals** (healthy diet, cut, maintain, bulk, with defaults from EU reference intakes), editing of past meals and of per-100 g values, **voice input** (browser dictation, or recording transcribed by Gemini), **saved meals** and a **supplements catalog** logged with one tap, an **analysis** tab (7/30-day averages against goals, weekly trends, calories by meal type, most frequent foods, supplement adherence) and a weekly **diet score** (half diet quality, inspired by HEI-2020, AHEI-2010 and DQI-I; half goal adherence; formulas in `server/app/food/score.py`).
+Also: **food groups** for every item (used by the score), **goals** (healthy diet, cut, maintain, bulk, with defaults from EU reference intakes), editing of past meals and of per-100 g values, **voice input** (browser dictation, or recording transcribed by Gemini or a local faster-whisper server), **saved meals** and a **supplements catalog** logged with one tap, an **analysis** tab (7/30-day averages against goals, weekly trends, calories by meal type, most frequent foods, supplement adherence) and a weekly **diet score** (half diet quality, inspired by HEI-2020, AHEI-2010 and DQI-I; half goal adherence; formulas in `server/app/food/score.py`).
 
-Meal texts and audio are sent to Google (Gemini). With the free Gemini tier, several meals at once can hit the rate limit: the client retries, the analysis is just slower. Gemini's free tier is also sometimes overloaded; then the analysis fails and can be retried.
+Meal texts and audio are sent to Google (Gemini), unless you use a local model and transcription server. With the free Gemini tier, several meals at once can hit the rate limit: the client retries, the analysis is just slower. Gemini's free tier is also sometimes overloaded; then the analysis fails and can be retried.
 
 ### Food database
 `foods.db` is a separate SQLite file opened read-only, in the Docker volume `food-db` (`/food-db/foods.db`), not in `data/`: on Docker Desktop a folder mounted from Windows or macOS makes searches up to ten times slower, while a volume is as fast as on Linux. It is not personal data, so it is not backed up; delete the volume and it is downloaded again.
@@ -60,7 +62,7 @@ python -m venv .venv-fooddb && .venv-fooddb/bin/pip install -r scripts/food_db/r
     --fdc-foundation FDC_foundation_foods.json --fdc-sr FDC_SR_legacy.json --out-dir release/ [--gpu]
 ```
 
-About 10 minutes with an NVIDIA GPU (`--gpu`, see the requirements file), a few hours on CPU. It also writes `foods.db.gz` and its `.sha256`, ready to publish. IDs are the source ones (barcode, fdcId), so saved meals stay linked across rebuilds. A [TiDB Cloud](https://tidbcloud.com) backend is still available with `FOOD_DB=tidb` and `TIDB_*`.
+About 10 minutes with an NVIDIA GPU (`--gpu`, see the requirements file), a few hours on CPU. It also writes `foods.db.gz` and its `.sha256`, ready to publish. IDs are the source ones (barcode, fdcId), so saved meals stay linked across rebuilds.
 
 ## Backups
 Every day at midnight (or as soon as the server is back on) the database is copied to `data/backups/` with SQLite's backup API, so the copy is consistent while the server writes. Kept: one per day for 7 days, one per week for 4 weeks, and one "before restore". **Settings** has the list, **Backup adesso** (back up now) and **Ripristina** (restore, confirmed by typing `RIPRISTINA`; the current state is backed up first).

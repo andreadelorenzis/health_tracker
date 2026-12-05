@@ -8,14 +8,14 @@ from sqlmodel import Session, select
 from ..db import get_session
 from ..deps import require_token
 from ..timeutil import iso
-from . import service
+from . import resting, service
 from .models import Metric, SleepSession
 from .service import ManualSleepIn, MetricPoint, SleepIn
 
 router = APIRouter()
 
 
-# ---------- sonno ----------
+# ---------- sleep ----------
 
 @router.get("/api/sleep")
 def list_sleep(start: date | None = None, end: date | None = None, naps: bool = True,
@@ -47,7 +47,7 @@ def sleep_detail(sleep_id: int, session: Session = Depends(get_session)):
     return service.sleep_detail(session, sleep_id)
 
 
-# ---------- metriche ----------
+# ---------- metrics ----------
 
 @router.get("/api/metrics")
 def metrics(session: Session = Depends(get_session)):
@@ -60,7 +60,7 @@ def metric_series(metric: str, start: date | None = None, end: date | None = Non
     return service.metric_series(session, metric, start, end, aggregate, fn)
 
 
-# ---------- dati grezzi ----------
+# ---------- raw data ----------
 
 @router.get("/api/raw")
 def raw_datasets(session: Session = Depends(get_session)):
@@ -73,7 +73,7 @@ def raw_rows(dataset: str, limit: int = Query(50, ge=1, le=500), offset: int = Q
     return service.raw_rows(session, dataset, limit, offset)
 
 
-# ---------- sincronizzazione dall'app HealthSync ----------
+# ---------- sync from the HealthSync app ----------
 
 class SleepBatch(BaseModel):
     sessions: list[SleepIn] = Field(max_length=500)
@@ -82,9 +82,13 @@ class SleepBatch(BaseModel):
 @router.post("/api/ingest/sleep", dependencies=[Depends(require_token)])
 def ingest_sleep(payload: SleepBatch, session: Session = Depends(get_session)):
     counts = {"created": 0, "updated": 0, "merged": 0}
+    days = set()
     for s in payload.sessions:
-        _, status = service.upsert_sleep(session, s)
+        row, status = service.upsert_sleep(session, s)
         counts[status] += 1
+        days |= resting.days_of([row.start_time, row.end_time])
+    session.flush()
+    resting.recompute(session, days)
     session.commit()
     return counts
 
@@ -96,18 +100,20 @@ class MetricsBatch(BaseModel):
 
 @router.post("/api/ingest/metrics", dependencies=[Depends(require_token)])
 def ingest_metrics(payload: MetricsBatch, session: Session = Depends(get_session)):
-    """Chiave (metrica, istante): rimandare gli stessi punti li aggiorna, non li duplica.
-    Per le metriche giornaliere (passi...) l'istante è la mezzanotte del giorno locale, scritta come UTC."""
+    """Key (metric, instant): re-sending the same points updates them, it does not duplicate them.
+    For daily metrics (steps...) the instant is midnight of the local day, written as UTC."""
     rows = {(p.metric, service._utc(p.t)): p.value for p in payload.points}
     n = service.upsert_metrics(session, [{"metric": m, "ts": ts, "value": v, "source": payload.source}
                                          for (m, ts), v in rows.items()])
+    if hr := [ts for (m, ts) in rows if m == "heart_rate"]:
+        resting.recompute(session, resting.days_of(hr))
     session.commit()
     return {"received": len(payload.points), "stored": n}
 
 
 @router.get("/api/ingest/last-sync-data", dependencies=[Depends(require_token)])
 def last_sync_data(source: str = "samsung_health", session: Session = Depends(get_session)):
-    """Ultimi dati ricevuti da quella fonte: l'app legge da lì in poi."""
+    """Latest data received from that source: the app reads from there onwards."""
     sleep = session.exec(select(func.max(SleepSession.end_time)).where(SleepSession.source == source)).first()
     rows = session.execute(select(Metric.metric, func.max(Metric.ts)).where(Metric.source == source)
                            .group_by(Metric.metric)).all()

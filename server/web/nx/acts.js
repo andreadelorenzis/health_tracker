@@ -1,4 +1,4 @@
-// Tipi di attività e definizioni condivise da Attività, Corse e dettaglio.
+// Activity types and definitions shared by Activities, Runs and detail.
 export const TYPES = {
   running: { label: "Corsa", color: "var(--a-runs)" }, treadmill: { label: "Tapis roulant", color: "var(--a-runs)" },
   walking: { label: "Camminata", color: "var(--a-act)" }, hiking: { label: "Escursione", color: "var(--a-act)" },
@@ -14,17 +14,18 @@ export const ZONES = [
   { name: "Z3", label: "Tempo", from: 0.7, to: 0.8, color: "var(--z3)" }, { name: "Z4", label: "Soglia", from: 0.8, to: 0.9, color: "var(--z4)" },
   { name: "Z5", label: "Massimale", from: 0.9, to: 1.01, color: "var(--z5)" },
 ];
-export function zoneTimes(hr, hrMax) {
+// rest > 0: Karvonen zones (fractions of the heart rate reserve)
+export function zoneTimes(hr, hrMax, rest = 0) {
   const t = ZONES.map(() => 0);
   for (let i = 1; i < hr.length; i++) {
-    const dt = Math.min(hr[i][0] - hr[i - 1][0], 30), f = hr[i][1] / hrMax;
+    const dt = Math.min(hr[i][0] - hr[i - 1][0], 30), f = (hr[i][1] - rest) / (hrMax - rest);
     let z = ZONES.findIndex((zz) => f >= zz.from && f < zz.to);
     if (z < 0) z = f >= 1 ? 4 : 0;
     t[z] += dt;
   }
   return t;
 }
-// tecnica di corsa: punteggio dell'orologio 0-2, score_ratio = % del tempo in ciascun punteggio
+// running technique: watch score 0-2, score_ratio = % of time in each score
 export const SCORE = [{ label: "da migliorare", color: "var(--z5)" }, { label: "nella media", color: "var(--z3)" }, { label: "ottimo", color: "var(--z2)" }];
 export const DYNAMICS = {
   stiffness: { label: "Rigidità", unit: "kN/m", value: (v) => v / 1000, fmt: (v) => v.toFixed(1), hint: "Quanto la gamba lavora da molla: più alta, più energia restituita a ogni passo." },
