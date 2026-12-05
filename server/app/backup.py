@@ -1,9 +1,9 @@
-"""Backup automatico del database SQLite.
+"""Automatic backup of the SQLite database.
 
-Ogni giorno a mezzanotte (o appena il server si riaccende, se a mezzanotte era spento) una copia consistente
-con la backup API di SQLite in data/backups/. Se quel giorno c'è già un backup manuale, vale quello (la rotazione
-tiene comunque un solo backup al giorno); il "prima del ripristino" invece non conta. Si tengono gli ultimi 7 giornalieri e uno per settimana per 4 settimane.
-Il ripristino fa prima un backup dello stato attuale, poi copia il backup scelto nel database.
+Every day at midnight (or as soon as the server comes back on, if it was off at midnight) a consistent copy
+with the SQLite backup API in data/backups/. If that day already has a manual backup, that one counts (rotation
+still keeps a single backup per day); the "before restore" one does not count. The last 7 daily ones and one per week for 4 weeks are kept.
+A restore first backs up the current state, then copies the chosen backup into the database.
 """
 import json
 import re
@@ -20,9 +20,9 @@ from .deps import require_dashboard
 from .errors import NotFound, ServiceError
 
 router = APIRouter(prefix="/api/backups", dependencies=[Depends(require_dashboard)])
-# nome: health-AAAAMMGG-HHMMSS[-etichetta].db; l'etichetta può avere trattini ("prima-del-ripristino")
+# name: health-YYYYMMDD-HHMMSS[-label].db; the label can contain dashes ("prima-del-ripristino")
 NAME = re.compile(r"^health-(\d{8})-(\d{6})(?:-([a-z]+(?:-[a-z]+)*))?\.db$")
-SAFETY = "prima-del-ripristino"          # stato prima dell'ultimo ripristino: se ne tiene uno solo
+SAFETY = "prima-del-ripristino"          # state before the last restore: only one is kept
 _lock = threading.Lock()
 
 
@@ -30,9 +30,9 @@ MARKER = "HEALTH_BACKUPS"
 
 
 def backup_dir() -> Path:
-    """Cartella dei backup. Se BACKUP_DIR è impostata deve contenere il file HEALTH_BACKUPS, creato una volta
-    sul disco dei backup: se manca, il disco probabilmente non è montato (Docker avrebbe creato una cartella vuota
-    sul disco principale), quindi si ripiega su data/backups e lo si segnala."""
+    """Backup folder. If BACKUP_DIR is set it must contain the HEALTH_BACKUPS file, created once
+    on the backup disk: if missing, the disk is probably not mounted (Docker would have created an empty folder
+    on the main disk), so it falls back to data/backups and reports it."""
     if config.BACKUP_DIR:
         d = Path(config.BACKUP_DIR)
         if (d / MARKER).exists():
@@ -58,7 +58,7 @@ def _db_path() -> Path:
 def make_backup(tag: str = "", rotate_after: bool = True) -> dict:
     with _lock:
         now = datetime.now(config.LOCAL_TZ)
-        while True:                              # due backup nello stesso secondo non si sovrascrivono
+        while True:                              # two backups in the same second do not overwrite each other
             target = backup_dir() / f"health-{now:%Y%m%d-%H%M%S}{'-' + tag if tag else ''}.db"
             if not target.exists():
                 break
@@ -72,7 +72,7 @@ def make_backup(tag: str = "", rotate_after: bool = True) -> dict:
                 dst.close()
                 src.close()
         except Exception:
-            target.unlink(missing_ok=True)       # un backup fallito non deve restare come file vuoto (conterebbe come fatto)
+            target.unlink(missing_ok=True)       # a failed backup must not remain as an empty file (it would count as done)
             raise
         if rotate_after:
             rotate()
@@ -80,7 +80,7 @@ def make_backup(tag: str = "", rotate_after: bool = True) -> dict:
 
 
 def _meta(p: Path) -> Path:
-    """File accanto al backup "prima del ripristino": quando è stato fatto il ripristino e da quale backup."""
+    """File next to the "before restore" backup: when the restore was done and from which backup."""
     return p.with_name(p.name + ".json")
 
 
@@ -106,12 +106,12 @@ def list_backups() -> list[dict]:
 
 
 def rotate(keep_daily: int = 7, keep_weekly: int = 4):
-    """Tiene l'ultimo backup di ognuno degli ultimi 7 giorni, l'ultimo di ognuna delle 4 settimane precedenti
-    e solo l'ultimo "prima del ripristino" (lo stato prima dell'ultimo ripristino: conto a parte, così un
-    backup della stessa giornata non lo cancella). I backup manuali contano come quelli giornalieri."""
+    """Keeps the last backup of each of the last 7 days, the last one of each of the 4 previous weeks
+    and only the last "before restore" (the state before the last restore: counted separately, so a
+    backup of the same day does not delete it). Manual backups count as daily ones."""
     def newest_first(p: Path):
         m = NAME.match(p.name)
-        return (m.group(1), m.group(2), bool(m.group(3)))   # stesso secondo: vince quello con etichetta (manuale)
+        return (m.group(1), m.group(2), bool(m.group(3)))   # same second: the one with a label (manual) wins
     every = sorted((p for p in backup_dir().glob("health-*.db") if NAME.match(p.name)), key=newest_first, reverse=True)
     safety = [p for p in every if NAME.match(p.name).group(3) == SAFETY]
     for p in safety[1:]:
@@ -137,8 +137,8 @@ def restore(name: str) -> dict:
     src_path = backup_dir() / name
     if not src_path.exists():
         raise NotFound("Backup non trovato")
-    # la rotazione va fatta dopo: se si sta ripristinando proprio il vecchio "prima del ripristino",
-    # cancellarlo adesso toglierebbe il file da copiare
+    # rotation must happen afterwards: if the old "before restore" is the very one being restored,
+    # deleting it now would remove the file to copy
     safety = make_backup(SAFETY, rotate_after=False)
     with _lock:
         src = sqlite3.connect(src_path)
@@ -149,7 +149,7 @@ def restore(name: str) -> dict:
             dst.close()
             src.close()
     from .db import get_engine
-    get_engine().dispose()                       # le connessioni aperte rileggono il database ripristinato
+    get_engine().dispose()                       # open connections re-read the restored database
     src_info = info(src_path)
     _meta(backup_dir() / safety["name"]).write_text(json.dumps({
         "restored_at": datetime.now(config.LOCAL_TZ).replace(tzinfo=None).isoformat(timespec="seconds"),
@@ -160,7 +160,7 @@ def restore(name: str) -> dict:
 
 
 def has_daily_backup(day: str) -> bool:
-    """C'è già il backup del giorno `day` (YYYYMMDD), automatico o manuale? Il "prima del ripristino" non conta."""
+    """Is there already a backup for day `day` (YYYYMMDD), automatic or manual? The "before restore" does not count."""
     for p in backup_dir().glob(f"health-{day}-*.db"):
         m = NAME.match(p.name)
         if m and m.group(3) != SAFETY:
@@ -169,7 +169,7 @@ def has_daily_backup(day: str) -> bool:
 
 
 def maybe_backup(now: datetime | None = None) -> dict | None:
-    """Il backup del giorno, se manca: dalla mezzanotte in poi, al primo controllo utile."""
+    """The day's backup, if missing: from midnight on, at the first useful check."""
     now = now or datetime.now(config.LOCAL_TZ)
     if has_daily_backup(now.strftime("%Y%m%d")):
         return None
@@ -186,10 +186,10 @@ def start_scheduler():
     _started = True
 
     def worker():
-        time.sleep(30)                         # lascia finire l'avvio
+        time.sleep(30)                         # let startup finish
         while True:
-            # controllo ogni minuto: il backup parte entro un minuto dalla mezzanotte, e anche dopo uno
-            # standby del PC (un unico sleep fino a mezzanotte salterebbe il giorno se l'orologio va avanti)
+            # check every minute: the backup starts within a minute of midnight, even after a
+            # PC standby (a single sleep until midnight would skip the day if the clock jumps ahead)
             wait = 60
             try:
                 if b := maybe_backup():

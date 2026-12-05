@@ -31,23 +31,23 @@ val PERM_SKIN_TEMP: Permission = Permission.of(DataTypes.SKIN_TEMPERATURE, Acces
 val PERM_FLOORS: Permission = Permission.of(DataTypes.FLOORS_CLIMBED, AccessType.READ)
 val PERM_ENERGY: Permission = Permission.of(DataTypes.ENERGY_SCORE, AccessType.READ)
 
-/** Permessi per sonno e metriche, con l'etichetta mostrata nella schermata dei permessi. */
+/** Permissions for sleep and metrics, with the label shown on the permission screen. */
 val HEALTH_PERMISSIONS: List<Pair<String, Permission>> = listOf(
     "Sonno" to PERM_SLEEP, "Frequenza cardiaca" to PERM_HEART_RATE, "Passi" to PERM_STEPS,
     "Peso e composizione corporea" to PERM_BODY, "Ossigeno nel sangue" to PERM_SPO2,
     "Temperatura cutanea" to PERM_SKIN_TEMP, "Piani saliti" to PERM_FLOORS, "Punteggio energia" to PERM_ENERGY,
 )
 
-/** Tutti i permessi chiesti dall'app: allenamenti + sonno e metriche. */
+/** All permissions requested by the app: workouts + sleep and metrics. */
 val ALL_PERMISSIONS: Set<Permission> = SHD_PERMISSIONS + HEALTH_PERMISSIONS.map { it.second }
 
 private const val PAGE = 500
 private const val MAX_PAGES = 200
 
 /**
- * Legge sonno e metriche di salute da Samsung Health e li trasforma nei payload di
- * POST /api/ingest/sleep e /api/ingest/metrics. Le metriche giornaliere (passi, piani, punteggio energia)
- * usano come istante la mezzanotte del giorno locale scritta senza fuso, come fa l'import dell'export.
+ * Reads sleep and health metrics from Samsung Health and turns them into the payloads of
+ * POST /api/ingest/sleep and /api/ingest/metrics. Daily metrics (steps, floors, energy score)
+ * use local-day midnight written without a timezone as their instant, like the export import does.
  */
 class HealthMetricsReader(private val store: HealthDataStore) {
 
@@ -72,7 +72,7 @@ class HealthMetricsReader(private val store: HealthDataStore) {
         return out
     }
 
-    // ---------- sonno ----------
+    // ---------- sleep ----------
 
     suspend fun sleep(since: Instant, until: Instant): JSONArray {
         val out = JSONArray()
@@ -114,14 +114,14 @@ class HealthMetricsReader(private val store: HealthDataStore) {
         return json
     }
 
-    // ---------- metriche ----------
+    // ---------- metrics ----------
 
     private fun point(metric: String, t: String, value: Double) =
         JSONObject().put("metric", metric).put("t", t).put("value", value)
 
-    private fun midnight(d: LocalDate) = d.atStartOfDay().toString() + ":00"   // es. 2026-11-12T00:00:00
+    private fun midnight(d: LocalDate) = d.atStartOfDay().toString() + ":00"   // e.g. 2026-11-12T00:00:00
 
-    /** Legge le metriche per cui c'è il permesso. [granted] = permessi concessi. */
+    /** Reads the metrics that have permission. [granted] = granted permissions. */
     suspend fun metrics(since: Instant, until: Instant, granted: Set<Permission>): JSONArray {
         val out = JSONArray()
         if (PERM_HEART_RATE in granted) {
@@ -166,7 +166,7 @@ class HealthMetricsReader(private val store: HealthDataStore) {
             }
         }
         if (PERM_ENERGY in granted) {
-            // il punteggio energia è giornaliero: si legge per data locale
+            // the energy score is daily: it is read by local date
             val req = DataTypes.ENERGY_SCORE.readDataRequestBuilder
                 .setLocalDateFilter(LocalDateFilter.of(since.atZone(zone).toLocalDate(), until.atZone(zone).toLocalDate()))
                 .setPageSize(PAGE).build()
@@ -176,7 +176,7 @@ class HealthMetricsReader(private val store: HealthDataStore) {
                 }
             }
         }
-        // passi e piani: totali per giorno locale, calcolati da Samsung Health
+        // steps and floors: totals per local day, computed by Samsung Health
         val from = LocalDateTime.ofInstant(since, zone).toLocalDate().atStartOfDay()
         val to = LocalDateTime.ofInstant(until, zone)
         val daily = LocalTimeGroup.of(LocalTimeGroupUnit.DAILY, 1)

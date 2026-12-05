@@ -1,4 +1,4 @@
-"""Sessioni brevi nascoste e dashboard senza token dalla rete privata."""
+"""Short sessions hidden and dashboard without token from the private network."""
 from datetime import datetime, timezone
 
 import pytest
@@ -12,7 +12,7 @@ from .test_food import fake_item
 
 def test_short_sessions_are_hidden_but_kept(client):
     start = datetime(2026, 11, 3, 7, 0, tzinfo=timezone.utc)
-    # 5 km veri + una sessione annullata dopo 20 secondi
+    # real 5 km + a session cancelled after 20 seconds
     client.post("/api/ingest/runs", json={"runs": [
         make_run("ok"),
         make_run("short", start=start, km=0.05, pace_s=400),
@@ -34,7 +34,7 @@ def test_short_filter_can_be_disabled(client, monkeypatch):
 
 @pytest.fixture()
 def anon(client):
-    """Client senza token, con l'indirizzo scelto dal test."""
+    """Client without token, with the address chosen by the test."""
     from app.main import app
 
     def make(host):
@@ -46,7 +46,7 @@ def test_dashboard_no_token_only_from_private_network(client, anon, monkeypatch)
     meal = {"items": [fake_item()]}
     lan, internet = anon("192.168.1.20"), anon("8.8.8.8")
 
-    # senza il flag il token serve sempre
+    # without the flag the token is always needed
     assert lan.post("/api/meals", json=meal).status_code == 401
     assert lan.get("/api/config").json()["token_required"] is True
 
@@ -56,10 +56,10 @@ def test_dashboard_no_token_only_from_private_network(client, anon, monkeypatch)
     assert lan.get("/api/agent/models").status_code == 200
     assert anon("127.0.0.1").post("/api/meals", json=meal).status_code == 200
 
-    # da fuori resta obbligatorio
+    # from outside it stays mandatory
     assert internet.get("/api/config").json()["token_required"] is True
     assert internet.post("/api/meals", json=meal).status_code == 401
 
-    # sincronizzazione e import lo chiedono comunque, anche dalla LAN
+    # sync and import ask for it anyway, even from the LAN
     assert lan.post("/api/ingest/runs", json={"runs": []}).status_code == 401
     assert lan.get("/api/ingest/last-sync").status_code == 401

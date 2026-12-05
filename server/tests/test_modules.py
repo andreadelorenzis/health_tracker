@@ -1,9 +1,9 @@
-"""Moduli attivabili salvati sul server: API, tool dell'assistente e dell'MCP."""
+"""Optional modules saved on the server: API, assistant and MCP tools."""
 from app import config, modules
 from app.agent.tools import TOOLS, allowed
 from app.agent.types import Turn
 
-from .test_agent import agent, call, chat, confirm  # noqa: F401  (fixture e helper)
+from .test_agent import agent, call, chat, confirm  # noqa: F401  (fixtures and helpers)
 
 
 def test_every_tool_has_a_module_or_is_always_on():
@@ -19,7 +19,7 @@ def test_default_from_env_then_saved_choice(client, monkeypatch):
 
     out = client.put("/api/modules", json={"enabled": ["gym", "sleep"]}).json()
     assert out["enabled"] == ["gym", "sleep"] and {m["id"]: m["on"] for m in out["modules"]}["food"] is False
-    assert client.get("/api/config").json()["modules"] == ["gym", "sleep"]            # la scelta salvata vince
+    assert client.get("/api/config").json()["modules"] == ["gym", "sleep"]            # the saved choice wins
     assert client.put("/api/modules", json={"enabled": ["boh"]}).status_code == 400
     assert client.put("/api/modules", json={"enabled": []}, headers={"Authorization": ""}).status_code == 401
 
@@ -45,6 +45,6 @@ def test_agent_turns_modules_off_with_undo(client, agent):  # noqa: F811
     client.post(f"/api/agent/actions/{pending['id']}/undo")
     assert client.get("/api/modules").json()["enabled"] == list(modules.MODULES)
 
-    agent(call("set_modules", enabled=list(modules.MODULES)), Turn(text="ok"))      # niente da cambiare
+    agent(call("set_modules", enabled=list(modules.MODULES)), Turn(text="ok"))      # nothing to change
     ev = chat(client, "accendi tutto")
     assert not any(e["type"] == "pending" for e in ev)

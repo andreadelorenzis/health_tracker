@@ -21,15 +21,15 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Ponte tra l'app Palestra dell'orologio e il server (stessi percorsi di android/wear/.../WearLink.kt).
- * - L'orologio manda la sessione completa a ogni modifica: qui si tiene l'ultima versione di ognuna in
- *   files/gym_pending/<id>.json finché il server non l'ha salvata (anche giorni, se il server non è raggiungibile).
- * - All'avvio dell'app sull'orologio (/gym/hello) risponde con i programmi e l'allenamento in corso.
- * - Durante l'allenamento l'orologio chiede ogni pochi secondi (/gym/poll, {id, rev}) se sul server è cambiato
- *   (es. una serie segnata nella dashboard): solo allora gli si manda la sessione aggiornata.
- * - Storico (/gym/history/get → /gym/history): gli ultimi allenamenti completati, a gruppi di 5 per restare sotto il
- *   limite di dimensione dei messaggi; si rimanda da solo anche quando l'orologio ha appena salvato un allenamento.
- * - L'orologio non modifica mai i programmi: si decidono nel builder della dashboard.
+ * Bridge between the watch Gym app and the server (same paths as android/wear/.../WearLink.kt).
+ * - The watch sends the full session at every change: the latest version of each is kept here in
+ *   files/gym_pending/<id>.json until the server has saved it (even for days, if the server is unreachable).
+ * - When the app starts on the watch (/gym/hello) it replies with the programs and the workout in progress.
+ * - During a workout the watch asks every few seconds (/gym/poll, {id, rev}) whether it changed on the server
+ *   (e.g. a set marked in the dashboard): only then is the updated session sent to it.
+ * - History (/gym/history/get → /gym/history): the latest completed workouts, in groups of 5 to stay under the
+ *   message size limit; it is also re-sent by itself when the watch has just saved a workout.
+ * - The watch never changes programs: they are decided in the dashboard builder.
  */
 object GymRelay {
     private const val TAG = "GymRelay"
@@ -49,7 +49,7 @@ object GymRelay {
 
     fun pendingCount(ctx: Context): Int = pendingDir(ctx).listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
 
-    /** Ultima versione di una sessione arrivata dall'orologio: da salvare sul server. */
+    /** Latest version of a session sent by the watch: to be saved on the server. */
     fun enqueue(ctx: Context, session: JSONObject) {
         val id = session.getString("id")
         val f = File(pendingDir(ctx), "$id.json")
@@ -59,9 +59,9 @@ object GymRelay {
     }
 
     /**
-     * Manda al server le sessioni in attesa. Ritorna false se il server non è raggiungibile (si riprova più tardi).
-     * Gli errori definitivi (es. 409: c'è già un altro allenamento in corso) si mostrano sull'orologio e la versione
-     * rifiutata si scarta: la prossima modifica dall'orologio riprova con il documento nuovo.
+     * Sends the pending sessions to the server. Returns false if the server is unreachable (retried later).
+     * Permanent errors (e.g. 409: another workout is already in progress) are shown on the watch and the rejected
+     * version is discarded: the next change from the watch retries with the new document.
      */
     fun flush(ctx: Context): Boolean = synchronized(lock) {
         val p = Prefs(ctx)
@@ -78,10 +78,10 @@ object GymRelay {
             val id = s.getString("id")
             try {
                 val out = api.putGymSession(id, toServer(s))
-                // cancella solo se nel frattempo non è arrivata una versione più nuova
+                // delete only if no newer version arrived in the meantime
                 if (f.readText() == s.toString()) f.delete()
-                // rev: revisione nuova; base: quella su cui l'orologio aveva lavorato. Se rev > base + 1 nel frattempo
-                // aveva salvato anche la dashboard, e l'orologio scarica la versione unita al prossimo /gym/poll
+                // rev: new revision; base: the one the watch had worked on. If rev > base + 1 the dashboard had also
+                // saved in the meantime, and the watch downloads the merged version at the next /gym/poll
                 if (out.optString("status") == "completed") finished = true
                 send(ctx, ACK, JSONObject().put("id", id).put("status", out.optString("status"))
                     .put("rev", out.opt("rev") ?: JSONObject.NULL).put("base", s.opt("rev") ?: JSONObject.NULL).toString())
@@ -95,11 +95,11 @@ object GymRelay {
                 return false
             }
         }
-        if (finished) sendHistory(ctx)                                  // l'allenamento appena finito entra nello storico
+        if (finished) sendHistory(ctx)                                  // the workout just finished goes into the history
         true
     }
 
-    /** Storico dell'orologio, a gruppi: {batch, total, items}. Il primo gruppo sostituisce quello che c'era. */
+    /** Watch history, in groups: {batch, total, items}. The first group replaces what was there. */
     fun sendHistory(ctx: Context) {
         val p = Prefs(ctx)
         if (p.serverUrl.isBlank() || p.token.isBlank()) return
@@ -112,7 +112,7 @@ object GymRelay {
         }
     }
 
-    /** Documento per il server: senza i campi locali dell'orologio. */
+    /** Document for the server: without the watch's local fields. */
     private fun toServer(s: JSONObject): JSONObject {
         val doc = JSONObject(s.toString())
         listOf("id", "synced", "last", "template_blocks", "paused_at", "paused_total_ms").forEach { doc.remove(it) }
@@ -122,7 +122,7 @@ object GymRelay {
         return doc
     }
 
-    /** Risposta a /gym/hello: prima svuota la coda, poi programmi e allenamento in corso. */
+    /** Reply to /gym/hello: first flush the queue, then programs and workout in progress. */
     fun replyHello(ctx: Context) {
         val serverOk = flush(ctx)
         val p = Prefs(ctx)
@@ -146,14 +146,14 @@ object GymRelay {
     }
 
     /**
-     * L'orologio chiede se l'allenamento in corso è cambiato sul server. Se ha modifiche non ancora salvate, prima
-     * si salvano quelle; poi, se la revisione è più nuova della sua (o l'allenamento è finito altrove), gli si
-     * manda /gym/active come a /gym/hello.
+     * The watch asks whether the workout in progress changed on the server. If it has unsaved changes, those
+     * are saved first; then, if the revision is newer than its own (or the workout finished elsewhere),
+     * /gym/active is sent to it as for /gym/hello.
      */
     fun replyPoll(ctx: Context, req: JSONObject) {
         val id = req.optString("id")
-        if (!flush(ctx)) return                                       // server non raggiungibile: niente da dire
-        if (File(pendingDir(ctx), "$id.json").exists()) return       // c'è già una versione più nuova in arrivo
+        if (!flush(ctx)) return                                       // server unreachable: nothing to say
+        if (File(pendingDir(ctx), "$id.json").exists()) return       // a newer version is already on its way
         val p = Prefs(ctx)
         val api = ApiClient(p.serverUrl, p.token)
         val now = runCatching { api.gymActiveRev() }.getOrElse { return }
@@ -175,7 +175,7 @@ object GymRelay {
     }
 }
 
-/** Riceve i messaggi dell'orologio anche con HealthSync chiusa. */
+/** Receives watch messages even when HealthSync is closed. */
 class GymWearService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
         when (event.path) {
@@ -191,7 +191,7 @@ class GymWearService : WearableListenerService() {
     }
 }
 
-/** Nuovi tentativi quando torna la rete (es. allenamento fatto in palestra, server raggiungibile solo da casa). */
+/** Retries when the network comes back (e.g. workout done at the gym, server reachable only from home). */
 class GymSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result = if (GymRelay.flush(applicationContext)) Result.success() else Result.retry()
 

@@ -1,4 +1,4 @@
-// Pasti: store condiviso (Registro, I miei pasti, Dashboard, assistente) e finestre comuni.
+// Meals: shared store (Log, My meals, Dashboard, assistant) and common dialogs.
 import { html, signal, computed, effect, batch, useState, useEffect, ls, todayKey, addDays, dateOf, cap, n0, n1, short, localInput,
   getJson, authFetch, authJson, send, invalidate, version, appConfig, getToken, readNdjson, notify, fail, later, ask,
   Dialog, IconBtn, Icon, Kv } from "../lib.js";
@@ -8,10 +8,10 @@ export const LABEL = { calories: "Calorie", protein: "Proteine", carbs: "Carboid
 export const UNIT = { calories: "kcal", protein: "g", carbs: "g", fat: "g", fiber: "g" };
 export const MEAL_TYPES = ["colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"];
 export const fmtK = (k, v) => (k === "calories" ? n0(v) : n1(v));
-// obiettivi predefiniti per un adulto medio (assunzioni di riferimento UE, fibre EFSA): valgono dove l'utente non ha messo un valore
+// default goals for an average adult (EU reference intakes, EFSA fiber): they apply where the user set no value
 export const DEFAULT_GOALS = { calories: 2000, protein: 50, carbs: 260, fat: 70, fiber: 25 };
 
-// ---------- valori di una voce ----------
+// ---------- values of an item ----------
 export const gPerUnit = (it) => (it.amount ? it.amount_g / it.amount : 0);
 export const gramsFor = (it, amount) => (it.unit === "g" ? amount : it.unit === "mg" ? amount / 1000 : amount * (it.g_per_unit ?? gPerUnit(it)));
 export const itemVal = (it, k) => ((it[`base_${k}_100g`] || 0) * (it.amount_g || 0)) / 100;
@@ -23,7 +23,7 @@ export const guessMealType = (d = new Date()) => { const h = d.getHours() + d.ge
 export const mealDay = (m) => m.local_time.slice(0, 10);
 export const mealTime = (m) => m.local_time.slice(11, 16);
 
-// risultato dell'analisi IA → voce da salvare
+// AI analysis result → item to save
 export function draftItem(f) {
   const amount = Number(f.amount) || 0, amountG = Number(f.amount_g) || 0;
   return { kind: f.kind === "supplement" ? "supplement" : "food", source: f.source || "db", ref_id: f.ref_id ?? null,
@@ -31,7 +31,7 @@ export function draftItem(f) {
     estimated_amount: !!f.estimated_amount, food_group: f.food_group || "", g_per_unit: amount ? amountG / amount : 0,
     ...Object.fromEntries(MACROS.map((m) => [`base_${m}_100g`, Number(f[`base_${m}_100g`]) || 0])) };
 }
-// grammi di un'unità del catalogo: g/ml/mg dal nome, le altre dalle note («1 capsula ≈ 1 g»)
+// grams of a catalog unit: g/ml/mg from the name, the others from the notes («1 capsula ≈ 1 g»)
 export function unitGrams(unit, notes) {
   const u = (unit || "g").trim().toLowerCase();
   if (u === "g" || u === "ml") return 1;
@@ -42,7 +42,7 @@ export function unitGrams(unit, notes) {
   const v = Number(m[1].replace(",", "."));
   return m[2].toLowerCase() === "mg" ? v / 1000 : v;
 }
-// risultato della ricerca (catalogo o DB) → voce
+// search result (catalog or DB) → item
 export function rowToItem(r) {
   const isCat = r.source === "catalog", unit = isCat ? r.default_unit || "g" : "g";
   const amount = isCat && r.default_amount ? r.default_amount : unit === "g" ? 100 : 1, gpu = unitGrams(unit, r.notes);
@@ -50,14 +50,14 @@ export function rowToItem(r) {
     amount, unit, amount_g: amount * gpu, estimated_amount: false, g_per_unit: gpu, food_group: r.food_group || "",
     ...Object.fromEntries(MACROS.map((m) => [`base_${m}_100g`, Number(r[`${m}_100g`]) || 0])) };
 }
-// voce non trovata nel database: calorie e macro stimati dall'IA
+// item not found in the database: calories and macros estimated by the AI
 export const aiTag = (it) => (it.source === "ai" ? html`<span class="tag est" title="Alimento non trovato nel database né nel catalogo: calorie e macro stimati dall'IA">stimato</span>` : "");
 export const setAmount = (it, amount) => { const a = Math.max(0, amount); const g = gramsFor(it, a); return { ...it, amount: a, amount_g: g, estimated_amount: it.unit === "g" ? false : it.estimated_amount }; };
 export const cleanItem = ({ g_per_unit, id, calories, protein, carbs, fat, fiber, ...it }) => it;
 
 // ---------- store ----------
-export const meals = signal(null);      // ultimi pasti (con voci)
-export const daily = signal(null);      // totali per giorno, 90 giorni
+export const meals = signal(null);      // latest meals (with items)
+export const daily = signal(null);      // totals per day, 90 days
 export const catalog = signal(null);    // { items, taken_today }
 export const goalsData = signal(null);  // /api/food/goals
 export const cfg = signal(null);
@@ -68,11 +68,11 @@ export async function loadFood() {
     .finally(() => { loading = null; });
   return loading;
 }
-// dopo ogni scrittura (anche dell'assistente o di un'altra pagina) i dati si ricaricano, se sono già stati letti
+// after every write (including by the assistant or another page) the data reloads, if it was already read
 let lastV = version.peek();
 effect(() => { const v = version.value; if (v !== lastV) { lastV = v; if (loaded) loadFood().catch(() => {}); } });
 
-// gli obiettivi arrivano completi dal server: i macro non impostati si dividono le kcal che avanzano (insights.fill_targets)
+// goals arrive complete from the server: unset macros share the kcal left over (insights.fill_targets)
 export const GOAL_TYPES = { healthy: "Dieta sana (default)", cut: "Dimagrire", maintain: "Mantenere il peso", bulk: "Mettere su massa" };
 export const goals = computed(() => {
   const gd = goalsData.value, t = gd?.targets || {}, defs = gd?.defaults || {};
@@ -83,10 +83,10 @@ export const goals = computed(() => {
 });
 export const supplements = computed(() => (catalog.value?.items || []).filter((c) => c.kind === "supplement"));
 export const foods = computed(() => (catalog.value?.items || []).filter((c) => c.kind !== "supplement"));
-// voce già nel catalogo: registrata dal catalogo, o con lo stesso nome e tipo
+// item already in the catalog: logged from the catalog, or with the same name and type
 export const inCatalog = (i) => (catalog.value?.items || []).some((c) => i.ref_id === `catalog:${c.id}` || (c.kind === i.kind && c.name.trim().toLowerCase() === i.name.trim().toLowerCase()));
 
-// modifica locale immediata di una voce (la pagina si aggiorna subito), poi il server
+// immediate local edit of an item (the page updates right away), then the server
 export function patchItemLocal(id, fn) {
   meals.value = meals.value.map((m) => (m.items.some((i) => i.id === id) ? withTotals({ ...m, items: m.items.map((i) => (i.id === id ? fn(i) : i)) }) : m));
 }
@@ -94,7 +94,7 @@ const withTotals = (m) => ({ ...m, totals: sumVals(m.items) });
 export async function saveItem(it, body) {
   try { await send("PATCH", `/api/meal-items/${it.id}`, body); } catch (e) { fail("Modifica non salvata", e); invalidate(); }
 }
-// sposta una voce in un altro pasto: subito nella pagina, poi il server (se il pasto di partenza resta vuoto sparisce)
+// moves an item to another meal: right away in the page, then the server (if the source meal is left empty it disappears)
 export async function moveItem(itemId, mealId) {
   const old = meals.value, it = old.flatMap((m) => m.items).find((i) => i.id === itemId);
   if (!it) return;
@@ -118,7 +118,7 @@ export function removeMeal(m) {
     commit: () => authFetch(`/api/meals/${m.id}`, { method: "DELETE" }),
   });
 }
-// registrazione da catalogo, pasto salvato o voce dello storico: il server unisce al pasto dello stesso tipo di quel giorno
+// logging from catalog, saved meal or history item: the server merges into that day's meal of the same type
 export async function logAndReport(path, body, what) {
   const out = await send("POST", path, body);
   const at = out.meal.local_time || out.meal.eaten_at;
@@ -126,9 +126,9 @@ export async function logAndReport(path, body, what) {
   return out;
 }
 
-// ---------- finestra «dove registrare» ----------
+// ---------- «where to log» dialog ----------
 export const logState = signal(null);
-// apre la finestra e risolve con { day, meal_type, time, amount | factor } o null
+// opens the dialog and resolves with { day, meal_type, time, amount | factor } or null
 export const logDialog = (opts) => new Promise((resolve) => { logState.value = { ...opts, resolve }; });
 export function LogDialog() {
   const s = logState.value;
@@ -155,7 +155,7 @@ export async function logCatalog(c, day) {
   try { await logAndReport(`/api/food/catalog/${c.id}/apply`, where, c.name); } catch (e) { fail("Registrazione non riuscita", e); }
 }
 
-// ---------- obiettivi ----------
+// ---------- goals ----------
 export const goalsOpen = signal(false);
 export function GoalsDialog() {
   const open = goalsOpen.value;
@@ -184,7 +184,7 @@ export function GoalsDialog() {
       <button type="button" class="btn" onClick=${close}>Annulla</button><button class="btn primary">Salva</button></div><//>`;
 }
 
-// ---------- aggiunta di alimenti: ricerca nel catalogo/DB o frase analizzata dall'IA ----------
+// ---------- adding foods: search in the catalog/DB or a sentence analyzed by the AI ----------
 export function AddItems({ onAdd }) {
   const [q, setQ] = useState(""), [results, setResults] = useState([]), [steps, setSteps] = useState(null), [busy, setBusy] = useState(false);
   const search = async () => {
@@ -217,7 +217,7 @@ export function AddItems({ onAdd }) {
 }
 export const Steps = ({ steps, running }) => html`<div class="log ${running ? "running" : ""}">${steps.map((s) => html`<div class=${s.level === "error" ? "err" : ""}><span class="t">${s.t != null ? `+${Number(s.t).toFixed(1)}s ` : ""}</span>${s.icon || ""} ${s.text}</div>`)}</div>`;
 
-// tabella modificabile di voci (bozza dell'analisi, pasto salvato, nuove voci di un pasto)
+// editable table of items (analysis draft, saved meal, new items of a meal)
 export function ItemsTable({ items, onChange, macros = MACROS }) {
   const t = sumVals(items);
   return html`<div class="scroll"><table class="wide">
@@ -232,7 +232,7 @@ export function ItemsTable({ items, onChange, macros = MACROS }) {
   </table></div>`;
 }
 
-// ---------- modifica di un pasto: tipo, giorno e ora, nuove voci ----------
+// ---------- editing a meal: type, day and time, new items ----------
 export const mealEdit = signal(null);
 export function MealDialog() {
   const m = mealEdit.value;
@@ -256,8 +256,8 @@ export function MealDialog() {
     <div class="actions"><button type="button" class="btn" onClick=${close}>Annulla</button><button class="btn primary">Salva</button></div><//>`;
 }
 
-// ---------- pannello di un alimento: quantità, nome, valori per 100 g e azioni ----------
-export const editingItem = signal(null);    // id della voce aperta
+// ---------- food panel: amount, name, values per 100 g and actions ----------
+export const editingItem = signal(null);    // id of the open item
 export function ItemSheet() {
   const id = editingItem.value;
   const all = meals.value || [];
@@ -272,9 +272,9 @@ export function ItemSheet() {
   const setAmt = (a) => { a = Math.max(0, Math.round(a * 10) / 10); patchItemLocal(it.id, (x) => setAmount(x, a)); clearTimeout(ItemSheet.t); ItemSheet.t = setTimeout(() => saveItem(it, { amount: a }), 500); };
   const saveName = () => { const n = name.trim(); if (n && n !== it.name) { patchItemLocal(it.id, (x) => ({ ...x, name: n })); saveItem(it, { name: n }); } };
   const savePer = () => { const body = Object.fromEntries(MACROS.map((k) => [`base_${k}_100g`, Number(per[k]) || 0])); patchItemLocal(it.id, (x) => ({ ...x, ...body })); saveItem(it, body); notify("Valori per 100 g aggiornati"); };
-  // il form di registrazione prende il posto del pannello
+  // the logging form takes the place of the panel
   const logAgain = async () => { const x = it; close(); const where = await logDialog({ title: `Registra ${x.name}`, amount: x.amount, unit: x.unit }); if (where) { try { await logAndReport(`/api/meals/items/${x.id}/log`, where, x.name); } catch (e) { fail("Registrazione non riuscita", e); } } };
-  // salva nel catalogo con il nome che ha; il pannello resta aperto e il pulsante diventa evidenziato
+  // saves to the catalog with its current name; the panel stays open and the button becomes highlighted
   const toCatalog = async () => {
     const where = it.kind === "supplement" ? "integratori" : "alimenti";
     try { await send("POST", `/api/meals/items/${it.id}/to-catalog`, { name: it.name }); notify(`${it.name} tra i miei ${where}`); } catch (e) { fail("Non aggiunto", e); }
@@ -301,5 +301,5 @@ export function ItemSheet() {
     </div>`;
 }
 
-// finestre dei Pasti montate in ogni pagina che le usa
+// Meals dialogs mounted in every page that uses them
 export const FoodOverlays = () => html`<${LogDialog} /><${GoalsDialog} /><${MealDialog} /><${ItemSheet} />`;

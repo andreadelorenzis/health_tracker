@@ -1,15 +1,15 @@
-// Assistente IA: pannello laterale disponibile in ogni pagina nuova. Chat in streaming con passi e azioni da confermare,
-// proposte di modifica arrivate dall'MCP, registro delle modifiche. Dopo una conferma o un annullamento le pagine si aggiornano da sole.
+// AI assistant: side panel available in every new page. Streaming chat with steps and actions to confirm,
+// edit proposals from the MCP, change log. After a confirmation or an undo the pages refresh by themselves.
 import { html, signal, computed, batch, useState, useEffect, useRef, ls, F, authFetch, authJson, readNdjson, invalidate, notify, fail, ask, getToken, appConfig, Icon, IconBtn } from "./lib.js";
 import { Steps } from "./pages/food_common.js";
 import { Md } from "./report.js";
 
 const open = signal(false), tab = signal("chat"), busy = signal(false);
-const items = signal([]);                       // turni della chat
+const items = signal([]);                       // chat turns
 const convId = signal(ls.get("nxAgentConv", "") || "");
 const convs = signal([]), models = signal(null), model = signal(ls.get("nxAgentModel", ""));
 const proposals = signal([]), log = signal(null);
-const decided = signal({});                     // id proposta → esito, finché l'elenco non si ricarica
+const decided = signal({});                     // proposal id → outcome, until the list reloads
 const waiting = computed(() => proposals.value.filter((p) => !decided.value[p.id]).length);
 const STATUS = { pending: "in attesa", approved: "fatto", rejected: "rifiutato", failed: "non riuscito", undone: "annullato" };
 const EXAMPLES = ["Quanti km ho corso questo mese rispetto al mese scorso?", "Come sta andando il mio passo medio nelle ultime 8 settimane?", "Quante proteine ho mangiato in media negli ultimi 7 giorni?", "Aggiungi 6 g di creatina a colazione di oggi"];
@@ -20,7 +20,7 @@ async function loadConvs() { try { convs.value = (await authJson("/api/agent/con
 async function loadLog() { try { log.value = (await authJson("/api/agent/actions?limit=30")).actions.filter((a) => a.status !== "pending"); } catch (e) { log.value = []; } }
 export async function loadProposals() {
   const c = await appConfig();
-  if (c.token_required !== false && !getToken()) return;           // non chiedere il token solo per aprire la pagina
+  if (c.token_required !== false && !getToken()) return;           // do not ask for the token just to open the page
   try { const list = (await authJson("/api/agent/proposals")).proposals; batch(() => { proposals.value = list; decided.value = {}; }); } catch (_) {}
 }
 async function openConv(id) {
@@ -50,7 +50,7 @@ async function init() {
   await Promise.all([openConv(convId.value), loadConvs(), loadLog(), loadProposals()]);
 }
 
-// sostituisce un'azione (stesso id) ovunque compaia nella chat
+// replaces an action (same id) wherever it appears in the chat
 const replaceAction = (a) => { items.value = items.value.map((t) => (t.actions?.some((x) => x.id === a.id) ? { ...t, actions: t.actions.map((x) => (x.id === a.id ? a : x)) } : t)); };
 async function stream(path, body) {
   if (busy.value) return;
@@ -144,7 +144,7 @@ export function Assistant() {
   useEffect(() => { const h = () => setHash(location.hash); addEventListener("hashchange", h); const k = (e) => e.key === "Escape" && (open.value = false); addEventListener("keydown", k);
     loadProposals(); return () => { removeEventListener("hashchange", h); removeEventListener("keydown", k); }; }, []);
   useEffect(() => { if (o) init(); }, [o]);
-  if (hash.startsWith("#/gym/session") && !o) return null;      // durante l'allenamento non copre i pulsanti
+  if (hash.startsWith("#/gym/session") && !o) return null;      // during the workout it does not cover the buttons
   const delConv = async () => { if (!convId.value || !(await ask({ title: "Eliminare questa chat?", text: "Il registro delle modifiche resta.", ok: "Elimina", danger: true }))) return;
     try { await authFetch(`/api/agent/conversations/${convId.value}`, { method: "DELETE" }); } catch (_) {} await openConv(""); loadConvs(); };
   return html`${!o && html`<button class="ai-fab" onClick=${() => (open.value = true)} aria-label="Apri l'assistente"><${Icon} name="spark" size=${18} /> Assistente${n > 0 && html`<span class="badge">${n}</span>`}</button>`}
@@ -162,5 +162,5 @@ export function Assistant() {
       ${t === "chat" ? html`<${Chat} />` : t === "prop" ? html`<${Proposals} />` : html`<${Log} />`}
     </aside>`}`;
 }
-// apertura da codice (card della Dashboard, indirizzo #/ai)
+// opening from code (Dashboard card, #/ai address)
 window.nxOpenAssistant = (text) => { open.value = true; tab.value = "chat"; if (text) init().then(() => sendMsg(text)); };

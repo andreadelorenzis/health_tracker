@@ -1,4 +1,4 @@
-"""Gruppi alimentari e tipo di obiettivo."""
+"""Food groups and goal type."""
 from sqlmodel import Session, select
 
 from app.db import get_engine
@@ -34,7 +34,7 @@ def test_backfill_classifies_distinct_names_once(client):
         cat = s.exec(select(CatalogItem).where(CatalogItem.name == "Pane di casa")).one()
     assert out["classified"] == 3 and sorted(calls[0]) == ["Banana", "Pane di casa", "Prosciutto crudo"]
     assert rows == {("Banana", "frutta"), ("Prosciutto crudo", "carne_lavorata"), ("Omega 3", "integratore")}
-    assert cat.food_group == "altro"                                          # risposta non valida -> altro
+    assert cat.food_group == "altro"                                          # invalid answer -> other
     assert client.get("/api/food/groups").json()["missing"] == 0
 
 

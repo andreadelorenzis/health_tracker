@@ -1,4 +1,4 @@
-"""Import di sonno, metriche e dati grezzi da un export sintetico; API, sincronizzazione e tool."""
+"""Import of sleep, metrics and raw data from a synthetic export; API, sync and tools."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -33,13 +33,13 @@ def write_csv(root, dataset, header, rows, version="7013001,3"):
 
 @pytest.fixture()
 def export(tmp_path):
-    """Export finto: una notte con fasi, un pisolino, FC con serie fine, riepiloghi giornalieri, peso."""
+    """Fake export: a night with stages, a nap, HR with a fine-grained series, daily summaries, weight."""
     root = tmp_path / "samsunghealth_test"
     root.mkdir()
     yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    night_start = yesterday - timedelta(hours=1)            # 23:00 UTC di due giorni fa
+    night_start = yesterday - timedelta(hours=1)            # 23:00 UTC two days ago
     night_end = night_start + timedelta(hours=8)
-    nap_start = yesterday + timedelta(hours=13)             # primo pomeriggio
+    nap_start = yesterday + timedelta(hours=13)             # early afternoon
     nap_end = nap_start + timedelta(minutes=40)
 
     p = "com.samsung.health.sleep."
@@ -68,10 +68,10 @@ def export(tmp_path):
     jdir.mkdir(parents=True)
     bins = [{"heart_rate": 60.0 + i, "start_time": ms(yesterday + timedelta(hours=10, minutes=i)),
              "end_time": ms(yesterday + timedelta(hours=10, minutes=i + 1))} for i in range(5)]
-    bins.append({"heart_rate": 999.0, "start_time": ms(yesterday + timedelta(hours=11)), "end_time": 0})  # assurdo
+    bins.append({"heart_rate": 999.0, "start_time": ms(yesterday + timedelta(hours=11)), "end_time": 0})  # absurd
     (jdir / hr_file).write_text(json.dumps(bins))
 
-    # due righe per lo stesso giorno (due dispositivi): vale il massimo
+    # two rows for the same day (two devices): the max applies
     write_csv(root, "com.samsung.shealth.activity.day_summary",
               ["step_count", "distance", "calorie", "floor_count", "active_time", "datauuid", "day_time"],
               [[3000, 2100.5, 120.0, 2, 1_800_000, "day-a", fmt(yesterday)],
@@ -102,7 +102,7 @@ def test_import_is_complete_and_repeatable(client, export):
     assert first["raw"]["com.samsung.health.sleep_stage"] == 5
     assert first["json_files"] == {"com.samsung.shealth.tracker.heart_rate": 1}
 
-    again = do_import(root)                                  # nessun doppione
+    again = do_import(root)                                  # no duplicate
     assert again["sleep"] == {"updated": 2, "stages": 5}
     assert len(client.get("/api/sleep").json()["sleep"]) == 2
     overview = {m["metric"]: m for m in client.get("/api/metrics").json()["metrics"]}
@@ -143,7 +143,7 @@ def test_metric_series(client, export):
     do_import(root)
     d = day.date().isoformat()
     hr = client.get(f"/api/metrics/heart_rate?start={d}&end={d}&aggregate=day").json()
-    assert hr["points"] == [{"t": d, "v": 62.333, "min": 60.0, "max": 64.0, "n": 6}]   # 60..64 + 64, senza il 999
+    assert hr["points"] == [{"t": d, "v": 62.333, "min": 60.0, "max": 64.0, "n": 6}]   # 60..64 + 64, without the 999
     assert hr["unit"] == "bpm" and hr["fn"] == "avg"
     raw = client.get(f"/api/metrics/heart_rate?start={d}&end={d}&aggregate=raw").json()
     assert len(raw["points"]) == 6
@@ -157,7 +157,7 @@ def test_sync_endpoints_merge_with_export(client, export):
     root, day = export
     do_import(root)
     night = client.get("/api/sleep?naps=false").json()["sleep"][0]
-    # lo stesso sonno letto dall'app, con qualche secondo di differenza: si unisce a quello dell'export
+    # the same sleep read by the app, a few seconds off: it merges with the export one
     payload = {"sessions": [
         {"external_id": "shd:night", "start_time": night["start_time"].replace(".000", ""), "end_time": night["end_time"],
          "score": 50, "stages": [{"start": night["start_time"], "end": night["end_time"], "stage": "light"}]},
@@ -170,7 +170,7 @@ def test_sync_endpoints_merge_with_export(client, export):
     assert client.post("/api/ingest/sleep", json=payload).json() == {"created": 0, "updated": 1, "merged": 1}
     sleeps = client.get("/api/sleep?naps=false").json()["sleep"]
     assert len(sleeps) == 2
-    assert sleeps[1]["score"] == 82 and sleeps[1]["deep_min"] == 90           # l'export non viene sovrascritto
+    assert sleeps[1]["score"] == 82 and sleeps[1]["deep_min"] == 90           # the export is not overwritten
     assert sleeps[0]["duration_min"] == 420 and sleeps[0]["deep_min"] == 420
 
     t = z(day + timedelta(days=1, hours=9))
@@ -206,7 +206,7 @@ def test_assistant_tools(client, export):
 
 
 def test_daily_metric_keeps_local_day(client, monkeypatch):
-    """Per le metriche giornaliere ts è il giorno locale: nessuna conversione di fuso."""
+    """For daily metrics ts is the local day: no timezone conversion."""
     with Session(get_engine()) as s:
         service.upsert_metrics(s, [{"metric": "steps", "ts": datetime(2026, 7, 1), "value": 5000, "source": "t"}])
         s.commit()

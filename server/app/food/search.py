@@ -1,25 +1,21 @@
-"""Ricerca alimenti: DB locale (foods.db, vedi localdb.py) oppure shard TiDB, scelti con FOOD_DB.
+"""Food search in the local food DB (foods.db, see localdb.py).
 
-Tutte e due fanno ricerca vettoriale + full-text su nome e marca e restituiscono le righe nello stesso formato.
-Gli embedding si calcolano con fastembed (ONNX, senza torch): per TiDB con all-MiniLM-L6-v2, il modello con
-cui sono stati calcolati i suoi vettori; per il DB locale con il modello scritto nella sua tabella meta.
+Vector search + full-text search on name and brand, merged by id. Embeddings are computed with fastembed (ONNX,
+no torch) using the model written in the DB's meta table.
 """
 import json
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from .. import config
 from . import localdb
 
-TIDB_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
-COLUMNS = "id, name, brand, serving_size_g, calories_100g, protein_100g, carbs_100g, fat_100g, fiber_100g, scans, completeness"
 NUMERIC = ("calories_100g", "protein_100g", "carbs_100g", "fat_100g", "fiber_100g", "score", "completeness")
-TEXT_SCORE = 0.001             # i risultati full-text vengono prima di quelli solo vettoriali (come su TiDB)
-CANDIDATES = 200               # candidati del KNN binario, poi riordinati col coseno sugli int8
-EXACT_CANDIDATES = 200         # nomi con tutte le parole tra cui cercare quelli identici alla query
+TEXT_SCORE = 0.001             # full-text results come before vector-only ones
+CANDIDATES = 200               # candidates of the binary KNN, then re-ranked by cosine on the int8 vectors
+EXACT_CANDIDATES = 200         # names with all the words, among which to look for those identical to the query
 
 _encoders: dict[str, object] = {}
 _encoder_lock = threading.Lock()
@@ -36,14 +32,12 @@ def get_encoder(model: str | None = None):
 
 
 def encoder_model() -> str:
-    from . import backend
-    return local_meta().get("embedding_model", localdb.EMBEDDING_MODEL) if backend() == "local" else TIDB_MODEL
+    return local_meta().get("embedding_model", localdb.EMBEDDING_MODEL)
 
 
 def search_foods(query_text: str, top_k: int = 5) -> tuple[list[dict], list[str]]:
-    """Restituisce (migliori risultati, errori)."""
-    from . import backend
-    rows, errors = (_search_local if backend() == "local" else _search_tidb)(query_text, top_k)
+    """Returns (best results, errors)."""
+    rows, errors = _search_local(query_text, top_k)
     final = sorted(rows, key=lambda x: (x["score"], -(x.get("scans") or 0), -(x.get("completeness") or 0.0)))[:top_k]
     out = []
     for row in final:
@@ -61,7 +55,7 @@ def _merge(merged: dict, rows):
             merged[row["id"]] = row
 
 
-# ---------- DB locale ----------
+# ---------- local DB ----------
 
 _local = threading.local()
 _meta_cache: dict[str, dict] = {}
@@ -70,7 +64,7 @@ _bits_lock = threading.Lock()
 
 
 def bits_index() -> np.ndarray:
-    """Vettori binari di tutto il DB in memoria (caricati una volta: circa 150 MB per 3 M alimenti)."""
+    """Binary vectors of the whole DB in memory (loaded once: about 150 MB for 3 M foods)."""
     path = str(config.food_db_path())
     with _bits_lock:
         if path not in _bits_cache:
@@ -83,18 +77,16 @@ def bits_index() -> np.ndarray:
 
 
 def warmup():
-    """Modello di embedding e indice in memoria pronti prima della prima ricerca."""
-    from . import backend
+    """Embedding model and index in memory ready before the first search."""
     get_encoder()
-    if backend() == "local":
-        bits_index()
+    bits_index()
 
 
 def _local_conn():
     path = str(config.food_db_path())
     if getattr(_local, "path", None) != path:
         _local.conn = localdb.connect(path, readonly=True)
-        # cache di pagine più grande: indice full-text e righe usate spesso restano in memoria
+        # bigger page cache: full-text index and frequently used rows stay in memory
         _local.conn.execute("PRAGMA cache_size = -65536")
         _local.path = path
     return _local.conn
@@ -111,7 +103,7 @@ def local_meta() -> dict:
     return _meta_cache[path]
 
 
-# parole troppo comuni per la ricerca full-text: non distinguono niente e costringono a leggere milioni di righe
+# words too common for full-text search: they distinguish nothing and force reading millions of rows
 STOPWORDS = frozenset(
     "a ad al alla alle allo ai agli col con d da dal dalla dai de dei del della delle dello degli di e ed il in "
     "i gli la le lo l per senza su sul sulla un una uno o "
@@ -119,8 +111,8 @@ STOPWORDS = frozenset(
 
 
 def fts_words(text: str) -> list[str]:
-    """Parole della query, senza accenti, ripetizioni e parole vuote: vanno tra virgolette (niente sintassi FTS5
-    dall'utente). Se restano solo parole vuote si tengono quelle."""
+    """Query words, without accents, repetitions and stopwords: they go in quotes (no FTS5 syntax
+    from the user). If only stopwords remain, those are kept."""
     import unicodedata
     plain = "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
     words = list(dict.fromkeys(re.findall(r"\w+", plain)))
@@ -136,7 +128,7 @@ def _search_local(query_text: str, top_k: int) -> tuple[list[dict], list[str]]:
         names = [c.split(".")[1] for c in cols.split(", ")]
         merged: dict = {}
 
-        # vettoriale: KNN di Hamming sui bit (in memoria), poi coseno sui vettori int8 dei candidati
+        # vector: Hamming KNN on the bits (in memory), then cosine on the candidates' int8 vectors
         ids = localdb.hamming_top(bits_index(), localdb.to_bits(qv), max(CANDIDATES, top_k)).tolist()
         if ids:
             marks = ",".join("?" * len(ids))
@@ -148,15 +140,15 @@ def _search_local(query_text: str, top_k: int) -> tuple[list[dict], list[str]]:
             rows.sort(key=lambda x: (x["score"], -(x["scans"] or 0), -(x["completeness"] or 0.0)))
             _merge(merged, rows[:top_k])
 
-        # full-text: prima i nomi con tutte le parole (identici in testa), poi quelli con alcune, poi la marca
+        # full-text: first names with all the words (identical ones on top), then those with some, then the brand
         if words := fts_words(query_text):
             exact = " ".join(words)
             text_rows = []
             for rank, (column, joiner) in enumerate((("name", " AND "), ("name", " OR "), ("brand", " OR "))):
                 if rank == 1 and len(words) == 1:
-                    continue                                      # con una parola AND e OR coincidono
+                    continue                                      # with a single word AND and OR are the same
                 q = joiner.join(f'"{w}"' for w in words)
-                # per i nomi con tutte le parole più candidati, così quelli identici non si perdono tra migliaia
+                # more candidates for names with all the words, so identical ones are not lost among thousands
                 found = conn.execute(
                     f"SELECT {cols} FROM foods_fts JOIN foods f ON f.rowid = foods_fts.rowid "
                     f"WHERE foods_fts MATCH ? ORDER BY bm25(foods_fts), f.scans DESC LIMIT ?",
@@ -174,70 +166,3 @@ def _search_local(query_text: str, top_k: int) -> tuple[list[dict], list[str]]:
         return list(merged.values()), []
     except Exception as e:
         return [], [f"foods.db: {e}"]
-
-
-# ---------- TiDB ----------
-
-def shard_configs() -> list[dict]:
-    return [{"host": config.TIDB_HOST, "user": config.TIDB_USER, "password": config.TIDB_PASSWORD,
-             "database": f"db{i}"} for i in range(1, config.TIDB_SHARDS + 1)]
-
-
-def query_single_shard(db_config: dict, vector_str: str, query_text: str, top_k: int) -> tuple[list[dict], str | None]:
-    import pymysql
-    vector_sql = f"""
-        SELECT /*+ READ_FROM_STORAGE(TIKV[foods]) */ {COLUMNS},
-               VEC_COSINE_DISTANCE(embedding, %s) AS score
-        FROM foods
-        ORDER BY score ASC, scans DESC, completeness DESC LIMIT %s;
-    """
-    name_sql = f"""
-        SELECT {COLUMNS}, 0.001 AS score
-        FROM foods
-        WHERE MATCH(name) AGAINST(%s IN NATURAL LANGUAGE MODE)
-        ORDER BY scans DESC, completeness DESC
-        LIMIT %s;
-    """
-    brand_sql = f"""
-        SELECT {COLUMNS}, 0.001 AS score
-        FROM foods
-        WHERE MATCH(brand) AGAINST(%s IN NATURAL LANGUAGE MODE)
-        ORDER BY scans DESC, completeness DESC
-        LIMIT %s;
-    """
-
-    shard_results = []
-    try:
-        conn = pymysql.connect(**db_config, port=config.TIDB_PORT, ssl={"ssl_verify_cert": True})
-        with conn.cursor(pymysql.cursors.DictCursor) as cursor:
-            cursor.execute(vector_sql, (vector_str, top_k))
-            shard_results.extend(cursor.fetchall())
-
-            for sql in (name_sql, brand_sql):
-                try:
-                    cursor.execute(sql, (query_text, top_k))
-                    shard_results.extend(cursor.fetchall())
-                except Exception:
-                    pass
-
-        conn.close()
-    except Exception as e:
-        return shard_results, f"{db_config['database']}: {e}"
-
-    return shard_results, None
-
-
-def _search_tidb(query_text: str, top_k: int) -> tuple[list[dict], list[str]]:
-    query_vector = next(iter(get_encoder(TIDB_MODEL).embed([query_text])))
-    vector_str = f"[{','.join(map(str, query_vector.tolist()))}]"
-
-    shards = shard_configs()
-    merged, errors = {}, []
-    with ThreadPoolExecutor(max_workers=len(shards)) as executor:
-        futures = [executor.submit(query_single_shard, c, vector_str, query_text, top_k) for c in shards]
-        for future in futures:
-            rows, err = future.result()
-            if err:
-                errors.append(err)
-            _merge(merged, rows)
-    return list(merged.values()), errors

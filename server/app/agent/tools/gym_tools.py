@@ -1,8 +1,8 @@
-"""Tool dell'assistente per la palestra.
+"""Assistant tools for the gym.
 
-Regola: con un allenamento in corso, "modifica l'allenamento" vuol dire modificare la SESSIONE. I tool dei
-blueprint vengono rifiutati dal server finché la sessione non è terminata (errore 409 restituito al modello).
-Foto e video di progresso non hanno tool: l'assistente non li vede.
+Rule: with a workout in progress, "change the workout" means changing the SESSION. Blueprint tools
+are rejected by the server until the session has ended (409 error returned to the model).
+Progress photos and videos have no tools: the assistant does not see them.
 """
 from datetime import date, datetime
 from typing import Literal
@@ -19,7 +19,7 @@ from .registry import Preview, ToolError, WriteResult, tool
 from .write import UNDO
 
 
-# ---------- lettura ----------
+# ---------- read ----------
 
 class ExSearchIn(BaseModel):
     q: str = Field("", description="Nome in italiano o inglese, es. 'panca', 'squat', 'lat machine'")
@@ -30,7 +30,7 @@ class ExSearchIn(BaseModel):
 
 @tool("read")
 def search_exercises(session: Session, a: ExSearchIn):
-    """Cerca nella libreria esercizi della palestra. Restituisce gli id da usare nei workout e nelle sessioni."""
+    """Searches the gym exercise library. Returns the ids to use in workouts and sessions."""
     return {"exercises": gex.search_exercises(session, a.q, a.muscle, a.equipment, "", a.limit)}
 
 
@@ -40,7 +40,7 @@ class TemplatesIn(BaseModel):
 
 @tool("read")
 def list_workout_templates(session: Session, a: TemplatesIn):
-    """I workout salvati (blueprint): blocchi, esercizi, serie con ripetizioni, kg e recuperi."""
+    """The saved workouts (blueprints): blocks, exercises, sets with reps, kg and rests."""
     return {"templates": gym.list_templates(session, a.include_archived)}
 
 
@@ -52,7 +52,7 @@ class SessionsIn(BaseModel):
 
 @tool("read")
 def list_workout_sessions(session: Session, a: SessionsIn):
-    """Allenamenti in palestra svolti: data, durata, serie fatte, volume (kg) ed esercizi."""
+    """Gym workouts done: date, duration, sets done, volume (kg) and exercises."""
     return {"sessions": gym.list_sessions(session, a.start, a.end, a.limit)}
 
 
@@ -62,13 +62,13 @@ class SessionIdIn(BaseModel):
 
 @tool("read")
 def get_workout_session(session: Session, a: SessionIdIn):
-    """Dettaglio di un allenamento: ogni esercizio con le serie (id, obiettivo, fatto, stato, FC)."""
+    """Detail of a workout: each exercise with its sets (id, target, done, status, HR)."""
     return gym.session_dict(session, a.session_id)
 
 
 @tool("read")
 def active_workout_session(session: Session, a: NoArgs):
-    """L'allenamento in corso, se c'è, con gli id delle serie e degli esercizi (posizione nella lista = exercise_index)."""
+    """The workout in progress, if any, with the ids of sets and exercises (position in the list = exercise_index)."""
     act = gym.active_session(session)
     return {"session": gym.session_dict(session, act.id) if act else None}
 
@@ -80,7 +80,7 @@ class HistoryIn(BaseModel):
 
 @tool("read")
 def exercise_history(session: Session, a: HistoryIn):
-    """Storico personale di un esercizio: serie di ogni sessione, volume e 1RM stimato, con il migliore."""
+    """Personal history of an exercise: sets of each session, volume and estimated 1RM, with the best one."""
     return gym.exercise_history(session, a.exercise_id, a.limit)
 
 
@@ -90,7 +90,7 @@ class ProgressIn(BaseModel):
 
 @tool("read")
 def gym_progress(session: Session, a: ProgressIn):
-    """Riepilogo palestra: sessioni, volume per settimana, serie per gruppo muscolare (7 e 30 giorni), record recenti."""
+    """Gym summary: sessions, volume per week, sets per muscle group (7 and 30 days), recent records."""
     return gym.progress(session, a.days)
 
 
@@ -100,11 +100,11 @@ class MeasIn(BaseModel):
 
 @tool("read")
 def list_measurements(session: Session, a: MeasIn):
-    """Misure corporee registrate a mano (peso, circonferenze...)."""
+    """Body measurements entered by hand (weight, circumferences...)."""
     return {"measurements": gym.list_measurements(session, a.kind, 100)}
 
 
-# ---------- scrittura: blueprint ----------
+# ---------- write: blueprint ----------
 
 def _tpl_lines(session: Session, blocks: list[TemplateBlock]) -> list[str]:
     names = gym._names(session, [e.exercise_id for b in blocks for e in b.exercises])
@@ -138,7 +138,7 @@ def _preview_create_tpl(session, a: CreateTemplateIn, emit) -> Preview:
 
 @tool("write", preview=_preview_create_tpl)
 def create_workout_template(session: Session, a: CreateTemplateIn, frozen: dict):
-    """Crea un nuovo workout (blueprint). Non si può durante un allenamento in corso."""
+    """Creates a new workout (blueprint). Not allowed during a workout in progress."""
     t = gym.create_template(session, TemplateIn(name=a.name, notes=a.notes, blocks=a.blocks))
     return WriteResult(t, {"kind": "delete_template", "id": t["id"]})
 
@@ -172,7 +172,7 @@ def _preview_update_tpl(session, a: UpdateTemplateIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_tpl)
 def update_workout_template(session: Session, a: UpdateTemplateIn, frozen: dict):
-    """Modifica un workout salvato (blueprint). Durante un allenamento in corso è vietato: modifica la sessione."""
+    """Edits a saved workout (blueprint). Forbidden during a workout in progress: edit the session."""
     t = gym.get_template(session, a.template_id)
     snap = t.model_dump(mode="json")
     cur = gym.template_dict(session, t)
@@ -195,7 +195,7 @@ def _preview_tpl_action(session, a: TemplateIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_tpl_action)
 def manage_workout_template(session: Session, a: TemplateIdIn, frozen: dict):
-    """Archivia, ripristina, elimina o duplica un workout salvato."""
+    """Archives, restores, deletes or duplicates a saved workout."""
     snap = gym.get_template(session, a.template_id).model_dump(mode="json")
     if a.action == "duplicate":
         t = gym.duplicate_template(session, a.template_id)
@@ -207,7 +207,7 @@ def manage_workout_template(session: Session, a: TemplateIdIn, frozen: dict):
     return WriteResult(out, {"kind": "restore_template", "snapshot": snap})
 
 
-# ---------- scrittura: sessione ----------
+# ---------- write: session ----------
 
 class StartIn(BaseModel):
     template_id: int | None = Field(None, description="Workout da cui partire; vuoto = allenamento libero")
@@ -226,7 +226,7 @@ def _preview_start(session, a: StartIn, emit) -> Preview:
 
 @tool("write", preview=_preview_start)
 def start_workout_session(session: Session, a: StartIn, frozen: dict):
-    """Avvia un allenamento (da un workout salvato o libero). Le modifiche successive cambiano solo la sessione."""
+    """Starts a workout (from a saved workout or free). Later changes affect only the session."""
     out = gym.start_session(session, a.template_id, a.name, source="assistant")
     return WriteResult(out, {"kind": "delete_session", "id": out["id"]})
 
@@ -268,7 +268,7 @@ def _preview_update_set(session, a: UpdateSetIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_set)
 def update_session_set(session: Session, a: UpdateSetIn, frozen: dict):
-    """Modifica una serie della SESSIONE (non del workout): segnala fatta/saltata, cambia ripetizioni, kg, obiettivo."""
+    """Edits a set of the SESSION (not of the workout): marks it done/skipped, changes reps, kg, target."""
     session_id = gym.session_of_set(session, a.set_id)
     undo = _snap_undo(session, session_id)
     return WriteResult(gym.update_set(session, a.set_id, a.model_dump(exclude={"set_id"}, exclude_none=True)), undo)
@@ -315,8 +315,8 @@ def _preview_session_edit(session, a: SessionEditIn, emit) -> Preview:
 
 @tool("write", preview=_preview_session_edit)
 def edit_workout_session(session: Session, a: SessionEditIn, frozen: dict):
-    """Modifica la SESSIONE di allenamento (mai il workout salvato): aggiungi/togli serie o esercizi (anche
-    riscaldamento o stretching), termina o scarta l'allenamento."""
+    """Edits the workout SESSION (never the saved workout): add/remove sets or exercises (warm-up or
+    stretching included), end or discard the workout."""
     undo = _snap_undo(session, a.session_id)
     if a.action == "add_set":
         out = gym.add_set(session, a.session_id, a.exercise_index, a.set_type, a.reps, a.weight_kg, a.duration_s)
@@ -334,7 +334,7 @@ def edit_workout_session(session: Session, a: SessionEditIn, frozen: dict):
     return WriteResult(out, undo)
 
 
-# ---------- scrittura: misure ed esercizi personalizzati ----------
+# ---------- write: measurements and custom exercises ----------
 
 class AddMeasIn(BaseModel):
     kind: Literal["weight", "body_fat", "neck", "shoulders", "chest", "waist", "hips", "arm_r", "arm_l", "forearm",
@@ -351,7 +351,7 @@ def _preview_add_meas(session, a: AddMeasIn, emit) -> Preview:
 
 @tool("write", preview=_preview_add_meas)
 def add_measurement(session: Session, a: AddMeasIn, frozen: dict):
-    """Registra una misura corporea (peso, % grasso, circonferenze)."""
+    """Logs a body measurement (weight, body fat %, circumferences)."""
     m = gym.add_measurement(session, a.kind, a.value, a.ts, a.notes)
     return WriteResult(m, {"kind": "delete_measurement", "id": m["id"]})
 
@@ -367,7 +367,7 @@ def _preview_del_meas(session, a: MeasIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_del_meas)
 def delete_measurement(session: Session, a: MeasIdIn, frozen: dict):
-    """Elimina una misura corporea."""
+    """Deletes a body measurement."""
     snap = gym.get_measurement(session, a.measurement_id).model_dump(mode="json")
     return WriteResult(gym.delete_measurement(session, a.measurement_id), {"kind": "restore_measurement", "snapshot": snap})
 
@@ -379,12 +379,12 @@ def _preview_custom_ex(session, a: gex.CustomExerciseIn, emit) -> Preview:
 
 @tool("write", preview=_preview_custom_ex)
 def create_custom_exercise(session: Session, a: gex.CustomExerciseIn, frozen: dict):
-    """Crea un esercizio personalizzato quando nella libreria non c'è (primary_muscles in inglese, es. chest, lats)."""
+    """Creates a custom exercise when the library does not have it (primary_muscles in English, e.g. chest, lats)."""
     e = gex.create_custom(session, a)
     return WriteResult(e, {"kind": "delete_exercise", "id": e["id"]})
 
 
-# ---------- annullamento ----------
+# ---------- undo ----------
 
 def _undo_delete_session(s, u):
     if s.get(gym.WorkoutSession, u["id"]):
@@ -410,7 +410,7 @@ UNDO.update({
 
 
 def active_session_prompt(session: Session) -> str:
-    """Riga per il system prompt quando c'è un allenamento in corso."""
+    """System prompt line when a workout is in progress."""
     act = gym.active_session(session)
     if not act:
         return ""

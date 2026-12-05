@@ -1,10 +1,10 @@
-"""Logica di blueprint, sessioni, progressi, misure e media della palestra.
+"""Logic of gym blueprints, sessions, progress, measurements and media.
 
-Regole:
-- avviare una sessione copia il blueprint: le modifiche durante l'allenamento cambiano solo la sessione;
-- mentre c'è una sessione in corso, i blueprint non si possono modificare (409), da nessun client;
-- una sola sessione in corso alla volta;
-- le sessioni hanno un UUID scelto dal client e si salvano con un upsert idempotente (sincronizzazione offline).
+Rules:
+- starting a session copies the blueprint: changes during the workout affect only the session;
+- while a session is in progress, blueprints cannot be edited (409), from any client;
+- a single session in progress at a time;
+- sessions have a UUID chosen by the client and are saved with an idempotent upsert (offline sync).
 """
 import json
 import uuid
@@ -33,11 +33,11 @@ def new_id() -> str:
 
 
 def _utc(dt: datetime | None) -> datetime | None:
-    """Datetime con fuso -> UTC naive; senza fuso = ora locale (come per le altre API della dashboard)."""
+    """Datetime with timezone -> naive UTC; without timezone = local time (as for the other dashboard APIs)."""
     return None if dt is None else to_utc_naive(dt)
 
 
-# ---------- blueprint ----------
+# ---------- blueprints ----------
 
 def active_session(session: Session) -> WorkoutSession | None:
     return session.exec(select(WorkoutSession).where(WorkoutSession.status == "in_progress")
@@ -151,10 +151,10 @@ def restore_template(session: Session, snap: dict) -> dict:
     return template_dict(session, t)
 
 
-# ---------- sessioni ----------
+# ---------- sessions ----------
 
 def _plan_from_template(data: dict) -> list[ExerciseDoc]:
-    """Serie pianificate a partire dal blueprint. Nei blocchi a giri le serie di ogni esercizio si ripetono per giro."""
+    """Planned sets from the blueprint. In round-based blocks each exercise's sets repeat per round."""
     out = []
     for bi, b in enumerate(data.get("blocks", [])):
         rounds = b.get("rounds", 1) if b["kind"] != "straight" else 1
@@ -201,7 +201,7 @@ def _write_children(session: Session, session_id: str, exercises: list[ExerciseD
 
 
 def put_session(session: Session, session_id: str, doc: SessionDoc, snapshot: str | None = None) -> dict:
-    """Crea o sostituisce una sessione intera (upsert idempotente per UUID)."""
+    """Creates or replaces a whole session (idempotent upsert by UUID)."""
     try:
         uuid.UUID(session_id)
     except ValueError as e:
@@ -247,8 +247,8 @@ def put_session(session: Session, session_id: str, doc: SessionDoc, snapshot: st
 
 
 def _keep_done(stored: SessionDoc, doc: SessionDoc) -> SessionDoc:
-    """Documento scritto su una revisione vecchia: le serie che sul server sono già fatte (dall'altro dispositivo)
-    restano fatte, invece di tornare «da fare» con la copia vecchia. Il resto vince chi salva per ultimo."""
+    """Document written on an old revision: sets already done on the server (by the other device)
+    stay done, instead of going back to «to do» with the old copy. For the rest, whoever saves last wins."""
     done = {s.id: s for e in stored.exercises for s in e.sets if s.status == "done"}
     doc = doc.model_copy(deep=True)
     for e in doc.exercises:
@@ -264,7 +264,7 @@ def get_session_row(session: Session, session_id: str) -> WorkoutSession:
 
 
 def session_doc(session: Session, session_id: str) -> SessionDoc:
-    """Documento completo di una sessione, per modificarla e risalvarla con put_session."""
+    """Full document of a session, to edit it and save it again with put_session."""
     ws = get_session_row(session, session_id)
     exs = session.exec(select(SessionExercise).where(SessionExercise.session_id == session_id)
                        .order_by(SessionExercise.position)).all()
@@ -335,9 +335,9 @@ def list_sessions(session: Session, start: date | None = None, end: date | None 
 
 
 def watch_history(session: Session, limit: int = 15) -> list[dict]:
-    """Ultimi allenamenti completati, in forma compatta per lo storico dell'orologio (i messaggi verso l'orologio
-    hanno un limite di dimensione): solo le serie fatte, il battito dell'attività collegata (al massimo 100 punti,
-    [epoch ms, bpm]) e le sue calorie. Stessa forma di una sessione dell'orologio, per riusarne il riepilogo."""
+    """Latest completed workouts, in compact form for the watch history (messages to the watch
+    have a size limit): only the sets done, the heart rate of the linked activity (at most 100 points,
+    [epoch ms, bpm]) and its calories. Same shape as a watch session, to reuse its summary."""
     rows = session.exec(select(WorkoutSession).where(WorkoutSession.status == "completed")
                         .order_by(WorkoutSession.started_at.desc()).limit(limit)).all()
     out = []
@@ -353,7 +353,7 @@ def watch_history(session: Session, limit: int = 15) -> list[dict]:
             hr = [[int(s.ts.replace(tzinfo=timezone.utc).timestamp() * 1000), s.bpm] for s in samples[::step]]
         exercises = []
         for e in d["exercises"]:
-            # n: posizione della serie nell'esercizio (nei circuiti il giro N è la serie N di ognuno)
+            # n: position of the set in the exercise (in circuits round N is set N of each one)
             sets = [{k: s[k] for k in ("set_type", "reps", "weight_kg", "duration_s") if s.get(k) is not None} | {"status": "done", "n": n}
                     for n, s in enumerate(e["sets"]) if s["status"] == "done"]
             if sets:
@@ -375,7 +375,7 @@ def delete_session(session: Session, session_id: str) -> dict:
 
 
 def restore_session(session: Session, snap: dict) -> dict:
-    """Riporta una sessione com'era (snapshot = {"id", "doc", "run_id"})."""
+    """Restores a session as it was (snapshot = {"id", "doc", "run_id"})."""
     doc = SessionDoc.model_validate(snap["doc"])
     if ws := session.get(WorkoutSession, snap["id"]):
         if doc.status != "completed" and ws.run_id:
@@ -390,7 +390,7 @@ def session_snapshot(session: Session, session_id: str) -> dict:
     return {"id": session_id, "doc": session_doc(session, session_id).model_dump(mode="json")}
 
 
-# ---------- modifiche puntuali (usate dai tool dell'assistente) ----------
+# ---------- targeted edits (used by the assistant tools) ----------
 
 def _edit(session: Session, session_id: str, fn) -> dict:
     doc = session_doc(session, session_id)
@@ -427,7 +427,7 @@ def update_set(session: Session, set_id: str, changes: dict) -> dict:
             s.reps = s.reps if s.reps is not None else s.target_reps
             s.weight_kg = s.weight_kg if s.weight_kg is not None else s.target_weight_kg
             s.duration_s = s.duration_s if s.duration_s is not None else s.target_duration_s
-        SetDoc.model_validate(s.model_dump())               # rivalida i limiti
+        SetDoc.model_validate(s.model_dump())               # revalidates the limits
     return _edit(session, session_id, fn)
 
 
@@ -502,10 +502,10 @@ def discard_session(session: Session, session_id: str) -> dict:
 
 def template_from_session(session: Session, session_id: str, template_id: int | None = None,
                           name: str | None = None) -> dict:
-    """Aggiorna un blueprint (o ne crea uno nuovo) con la struttura della sessione: esercizi, serie, ripetizioni, pesi.
+    """Updates a blueprint (or creates a new one) with the session structure: exercises, sets, reps, weights.
 
-    Si può fare anche con la sessione in corso (pulsante «Salva programma» della modalità workout): è l'unica
-    modifica ai blueprint permessa durante un allenamento, perché parte proprio da quell'allenamento."""
+    Allowed even with the session in progress (workout mode «Salva programma» button): it is the only
+    blueprint change allowed during a workout, because it starts from that very workout."""
     doc = session_doc(session, session_id)
     if doc.status == "discarded":
         raise Conflict("L'allenamento è stato scartato")
@@ -515,14 +515,14 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
     for bi in sorted(by_block):
         exs = by_block[bi]
         kind = exs[0].block_kind
-        # circuito (anche «superset»): esercizi alternati, una serie a testa; ogni serie è un giro, quindi si tengono
-        # tutte e il programma ha un giro solo. Gli altri blocchi a giri tengono le serie del primo giro.
+        # circuit («superset» included): alternating exercises, one set each; each set is a round, so they are all
+        # kept and the program has a single round. Other round-based blocks keep the sets of the first round.
         circuit = kind in ("superset", "circuit")
         kind = "circuit" if circuit else kind
         rounds = 1 if circuit or kind == "straight" else max((s.round for e in exs for s in e.sets), default=1)
         tex = []
         for e in exs:
-            # tutte le serie del primo giro, anche quelle non fatte oggi: la struttura non dipende da cosa si è saltato
+            # all the sets of the first round, even those not done today: the structure does not depend on what was skipped
             per_round = e.sets if circuit else [s for s in e.sets if s.round == 1] or e.sets[:1]
             if not per_round:
                 continue
@@ -544,7 +544,7 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
         out = update_template(session, template_id, data, from_active=from_active)
     else:
         out = create_template(session, data, from_active=from_active)
-    # la sessione ora parte dal blueprint salvato: da qui in poi le «modifiche» si contano rispetto a questo
+    # the session now starts from the saved blueprint: from here on «changes» are counted against it
     ws = get_session_row(session, session_id)
     t = get_template(session, out["id"])
     ws.template_id, ws.template_snapshot = t.id, t.data
@@ -553,15 +553,15 @@ def template_from_session(session: Session, session_id: str, template_id: int | 
     return out
 
 
-# ---------- collegamento con le attività ----------
+# ---------- link with activities ----------
 
-LINKABLE = ("other", "strength", "workout")    # «Altro allenamento», allenamento con i pesi, palestra
+LINKABLE = ("other", "strength", "workout")    # «Altro allenamento», weight training, gym
 MIN_OVERLAP = 0.8
 
 
 def _overlap_ok(a0: datetime, a1: datetime, b0: datetime, b1: datetime) -> float | None:
-    """Sovrapposizione in secondi se copre almeno l'80% del più lungo dei due intervalli (così vale sia se la
-    palestra parte prima dell'allenamento dell'orologio sia viceversa), altrimenti None."""
+    """Overlap in seconds if it covers at least 80% of the longer of the two intervals (so it works whether the
+    gym starts before the watch workout or vice versa), otherwise None."""
     overlap = (min(a1, b1) - max(a0, b0)).total_seconds()
     longest = max((a1 - a0).total_seconds(), (b1 - b0).total_seconds(), 1)
     return overlap if overlap > 0 and overlap / longest >= MIN_OVERLAP else None
@@ -581,7 +581,7 @@ def _ms(t: int) -> datetime:
 
 
 def _gym_run_in(ws: WorkoutSession, doc: SessionDoc | None, end: datetime):
-    """L'attività creata dalla palestra, con battito, calorie e durata attiva dell'orologio se ci sono."""
+    """The activity created by the gym, with heart rate, calories and active duration from the watch if available."""
     from ..ingest import HrIn, RunIn
     hr = [HrIn(t=_ms(t), bpm=b) for t, b in (doc.hr if doc else [])]
     active = doc.active_s if doc and doc.active_s else None
@@ -596,7 +596,7 @@ def _has_hr(session: Session, run_id: int) -> bool:
 
 
 def _fill_watch_data(session: Session, run: Run, doc: SessionDoc | None):
-    """Attività di un'altra fonte (Samsung): battito e calorie dell'orologio solo dove mancano."""
+    """Activity from another source (Samsung): watch heart rate and calories only where missing."""
     if not _has_watch_data(doc):
         return
     from ..ingest import recompute
@@ -612,12 +612,12 @@ def _fill_watch_data(session: Session, run: Run, doc: SessionDoc | None):
 def _as_workout(run: Run, ws: WorkoutSession):
     if not run.title:
         run.title = ws.name
-    run.exercise_type = "workout"                 # in Attività compare sempre come Palestra
+    run.exercise_type = "workout"                 # in Activities it always shows as Gym
 
 
 def _link_activity(session: Session, ws: WorkoutSession, doc: SessionDoc | None = None):
-    """La sessione completata diventa un'attività: quella dell'orologio sovrapposta per almeno l'80% del più lungo
-    dei due ("altro allenamento", pesi), o una nuova con i dati dell'app Palestra dell'orologio."""
+    """The completed session becomes an activity: the watch one overlapping for at least 80% of the longer
+    of the two ("other workout", weights), or a new one with the data of the watch Gym app."""
     from ..ingest import upsert_run
     end = ws.ended_at or utcnow()
     current = session.get(Run, ws.run_id) if ws.run_id else None
@@ -625,7 +625,7 @@ def _link_activity(session: Session, ws: WorkoutSession, doc: SessionDoc | None 
         if not _has_watch_data(doc):
             return
         if _sources(session, current.id) <= {"gym"}:
-            upsert_run(session, _gym_run_in(ws, doc, end))          # stessa fonte: aggiorna battito e calorie
+            upsert_run(session, _gym_run_in(ws, doc, end))          # same source: updates heart rate and calories
         else:
             _fill_watch_data(session, current, doc)
         return
@@ -650,7 +650,7 @@ def _link_activity(session: Session, ws: WorkoutSession, doc: SessionDoc | None 
 
 
 def _unlink_activity(session: Session, ws: WorkoutSession):
-    """Toglie il collegamento; l'attività creata dalla palestra (senza altre fonti) viene eliminata."""
+    """Removes the link; the activity created by the gym (without other sources) is deleted."""
     from ..models import RunSource
     run = session.get(Run, ws.run_id) if ws.run_id else None
     ws.run_id = None
@@ -663,7 +663,7 @@ def _unlink_activity(session: Session, ws: WorkoutSession):
 
 
 def _fill_heart_rate(session: Session, ws: WorkoutSession):
-    """FC media e massima di ogni serie dai campioni dell'attività collegata (se la FC non c'è già)."""
+    """Average and max HR of each set from the samples of the linked activity (if HR is not already there)."""
     if not ws.run_id:
         return
     hr = session.exec(select(HrSample).where(HrSample.run_id == ws.run_id).order_by(HrSample.ts)).all()
@@ -683,10 +683,10 @@ def _fill_heart_rate(session: Session, ws: WorkoutSession):
 
 
 def relink_new_runs(session: Session, runs: list[Run]):
-    """Attività appena arrivate (es. l'«altro allenamento» registrato da Samsung Health) che si sovrappongono per
-    almeno l'80% a una sessione di palestra già collegata a un'attività creata dalla palestra: la sessione passa
-    all'attività dell'orologio e quella della palestra viene eliminata. Battito e calorie dell'app Palestra passano
-    alla nuova attività se lì mancano."""
+    """Newly arrived activities (e.g. the «altro allenamento» recorded by Samsung Health) that overlap for
+    at least 80% a gym session already linked to an activity created by the gym: the session moves
+    to the watch activity and the gym one is deleted. Gym app heart rate and calories move
+    to the new activity if missing there."""
     from ..ingest import recompute
     for run in runs:
         if run.exercise_type not in LINKABLE:
@@ -699,14 +699,14 @@ def relink_new_runs(session: Session, runs: list[Run]):
             if old is None or old.id == run.id:
                 continue
             if _sources(session, old.id) != {"gym"}:
-                continue                          # già collegata a un'attività vera
+                continue                          # already linked to a real activity
             if not _overlap_ok(ws.started_at, ws.ended_at, run.start_time, run.end_time):
                 continue
             ws.run_id = run.id
             _as_workout(run, ws)
             if not _has_hr(session, run.id):
                 for h in session.exec(select(HrSample).where(HrSample.run_id == old.id)).all():
-                    h.run_id = run.id             # il battito dell'app Palestra passa all'attività dell'orologio
+                    h.run_id = run.id             # the Gym app heart rate goes to the watch activity
                     session.add(h)
             if run.calories is None:
                 run.calories = old.calories
@@ -720,8 +720,8 @@ def relink_new_runs(session: Session, runs: list[Run]):
 
 
 def promote_linked_runs(session: Session) -> int:
-    """Attività collegate a una sessione di palestra ("altro", pesi): diventano "workout".
-    Serve per quelle collegate prima di questa regola; all'avvio, idempotente."""
+    """Activities linked to a gym session ("other", weights): they become "workout".
+    Needed for those linked before this rule; at startup, idempotent."""
     rows = session.exec(select(Run).join(WorkoutSession, WorkoutSession.run_id == Run.id)
                         .where(Run.exercise_type.in_(("other", "strength")))).all()
     for r in rows:
@@ -736,10 +736,10 @@ def session_for_run(session: Session, run_id: int) -> dict | None:
     return session_dict(session, ws.id) if ws else None
 
 
-# ---------- progressi ----------
+# ---------- progress ----------
 
 def e1rm(weight: float | None, reps: int | None) -> float | None:
-    """1RM stimato (Epley)."""
+    """Estimated 1RM (Epley)."""
     if not weight or not reps:
         return None
     return round(weight if reps == 1 else weight * (1 + reps / 30), 1)
@@ -780,7 +780,7 @@ def exercise_history(session: Session, exercise_id: str, limit: int = 30) -> dic
 
 
 def last_performance(session: Session, exercise_ids: list[str]) -> dict[str, str]:
-    """Per ogni esercizio, cosa hai fatto l'ultima volta (es. "8 × 60 kg")."""
+    """For each exercise, what you did last time (e.g. "8 × 60 kg")."""
     out = {}
     for ex_id in set(exercise_ids):
         rows = _done_sets(session, ex_id)
@@ -799,7 +799,7 @@ def last_performance(session: Session, exercise_ids: list[str]) -> dict[str, str
 
 
 def session_records(session: Session, session_id: str) -> list[dict]:
-    """Record personali (1RM stimato) battuti in questa sessione rispetto a tutte le precedenti."""
+    """Personal records (estimated 1RM) beaten in this session compared to all the previous ones."""
     ws = get_session_row(session, session_id)
     rows = _done_sets(session)
     best_before: dict[str, float] = {}
@@ -820,7 +820,7 @@ def session_records(session: Session, session_id: str) -> list[dict]:
 
 
 def progress(session: Session, days: int = 30) -> dict:
-    """Riepilogo: sessioni, volume settimanale, serie per muscolo (7 e 30 giorni), record recenti."""
+    """Summary: sessions, weekly volume, sets per muscle (7 and 30 days), recent records."""
     now = utcnow()
     since = now - timedelta(days=max(days, 84))
     rows = _done_sets(session, since=since)
@@ -861,7 +861,7 @@ def progress(session: Session, days: int = 30) -> dict:
     }
 
 
-# ---------- misure ----------
+# ---------- measurements ----------
 
 MEASUREMENTS = {
     "weight": ("Peso", "kg"), "body_fat": ("Grasso corporeo", "%"), "neck": ("Collo", "cm"), "shoulders": ("Spalle", "cm"),
@@ -937,7 +937,7 @@ def restore_measurement(session: Session, snap: dict) -> dict:
     return measurement_dict(m)
 
 
-# ---------- foto e video di progresso ----------
+# ---------- progress photos and videos ----------
 
 MEDIA_DIR = "media/progress"
 MAX_PHOTO = 20 * 1024 * 1024

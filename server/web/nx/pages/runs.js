@@ -1,4 +1,4 @@
-// Corse: Panoramica (volume, elenco, periodi, record, andamento) e Andamenti (progressione per fascia di distanza).
+// Runs: Overview (volume, list, periods, records, trend) and Trends (progression by distance band).
 import { html, signal, useState, ls, ss, todayKey, addDays, dateOf, weekStart, cap, n0, n1, n2, short, F, dur, pace, km, useApi, go,
   PageHead, Panel, Seg, Spark, Bars, Line, Kv, Wait, Loading } from "../lib.js";
 import { DIST_LABEL } from "../acts.js";
@@ -88,13 +88,13 @@ export function Runs() {
         <aside class="side"><${PeriodsPanel} weekly=${weekly} last=${latest.runs[0]} /><${RecordsPanel} rec=${rec} /><${TrendPanel} trend=${trend} /></aside></div>`}<//>`;
 }
 
-// =================== Andamenti ===================
-// in ordine: le chiavi numeriche di un oggetto andrebbero prima di «Tutte»
+// =================== Trends ===================
+// in order: an object's numeric keys would come before «Tutte»
 const BANDS = [["all", "Tutte", 0, 1e9], ["5", "~5 km", 4000, 7500], ["10", "~10 km", 7500, 12500], ["15", "~15 km", 12500, 18000], ["21", "Mezza e oltre", 18000, 1e9]];
 const band = signal(String(ls.get("trendBand", "all")));
 const span = signal(Number(ls.get("trendSpan", 182)));
 const rolling = (pts, k = 5) => pts.map((p, i) => { const w = pts.slice(Math.max(0, i - k + 1), i + 1); return [p[0], w.reduce((s, q) => s + q[1], 0) / w.length]; });
-const eff = (r) => (r.avg_hr ? ((1000 / r.pace_s_per_km) * 60) / r.avg_hr : null);   // metri al minuto per battito
+const eff = (r) => (r.avg_hr ? ((1000 / r.pace_s_per_km) * 60) / r.avg_hr : null);   // meters per minute per heartbeat
 
 export function Trends() {
   const r = useApi("/api/stats/trend");

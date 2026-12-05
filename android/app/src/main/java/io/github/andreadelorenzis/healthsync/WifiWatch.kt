@@ -12,14 +12,14 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 
 /**
- * Sincronizzazione appena il telefono torna su un Wi-Fi.
+ * Sync as soon as the phone is back on a Wi-Fi.
  *
- * Il sistema non sveglia in modo affidabile un'app chiusa al cambio di rete (su MIUI la richiesta di rete con
- * PendingIntent viene scartata). Si usano quindi due job di WorkManager che si passano il testimone, perché i job
- * li esegue il sistema anche ad app chiusa e sopravvivono ai riavvii:
- * - "fuori": scatta quando la rete attiva è a consumo (dati mobili), cioè quando si è lasciato il Wi-Fi;
- * - "a casa": scatta quando la rete attiva torna senza consumo (Wi-Fi), avvia la sincronizzazione e riarma "fuori".
- * Senza dati mobili fuori casa il passaggio non si vede: resta la sincronizzazione periodica ogni 30 minuti.
+ * The system does not reliably wake a closed app on a network change (on MIUI the network request with a
+ * PendingIntent is dropped). So two WorkManager jobs pass the baton to each other, because jobs
+ * are run by the system even with the app closed and survive reboots:
+ * - "away": fires when the active network is metered (mobile data), i.e. when Wi-Fi was left;
+ * - "home": fires when the active network is unmetered again (Wi-Fi), starts the sync and re-arms "away".
+ * Without mobile data away from home the switch is not seen: the periodic sync every 30 minutes remains.
  */
 class WifiWatch(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -41,7 +41,7 @@ class WifiWatch(context: Context, params: WorkerParameters) : CoroutineWorker(co
         private const val AWAY = "healthsync-wifi-away"
         private const val HOME = "healthsync-wifi-home"
 
-        /** Mette in attesa l'uscita dal Wi-Fi; se un'attesa c'è già non cambia nulla. */
+        /** Queues the wait for leaving Wi-Fi; if a wait is already there nothing changes. */
         fun arm(context: Context) = enqueue(context, home = false)
 
         private fun enqueue(context: Context, home: Boolean) {

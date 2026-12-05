@@ -1,4 +1,4 @@
-"""Tool dei moduli attivabili (app/modules.py): leggerli e accenderli o spegnerli, con conferma e annulla."""
+"""Tools for the optional modules (app/modules.py): read them and turn them on or off, with confirmation and undo."""
 from pydantic import BaseModel
 from sqlmodel import Session
 
@@ -13,8 +13,8 @@ class NoArgs(BaseModel):
 
 @tool("read")
 def list_modules(session: Session, a: NoArgs):
-    """I moduli dell'app (activities, runs, gym, sleep, food) e quali sono accesi. Un modulo spento sparisce da menu e
-    dashboard e i suoi tool non sono disponibili; i dati restano."""
+    """The app modules (activities, runs, gym, sleep, food) and which ones are on. A module that is off disappears from menu and
+    dashboard and its tools are not available; the data stays."""
     return modules.state(session)
 
 
@@ -33,8 +33,8 @@ def _preview_set_modules(session: Session, a: modules.ModulesIn, emit) -> Previe
 
 @tool("write", preview=_preview_set_modules)
 def set_modules(session: Session, a: modules.ModulesIn, frozen: dict):
-    """Accende o spegne i moduli dell'app: `enabled` è l'elenco COMPLETO dei moduli da tenere accesi (activities,
-    runs, gym, sleep, food). Leggi prima quelli attuali con list_modules."""
+    """Turns the app modules on or off: `enabled` is the FULL list of modules to keep on (activities,
+    runs, gym, sleep, food). Read the current ones first with list_modules."""
     before = modules.enabled(session)
     modules.save(session, a.enabled)
     return WriteResult(modules.state(session), {"kind": "restore_modules", "enabled": before})

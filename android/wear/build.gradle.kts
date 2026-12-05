@@ -9,8 +9,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // stesso applicationId di HealthSync sul telefono: il Wearable Data Layer fa parlare solo app con lo stesso
-        // id e la stessa firma (quindi vanno compilate entrambe su questo PC, con la stessa chiave debug)
+        // same applicationId as HealthSync on the phone: the Wearable Data Layer only lets apps with the same
+        // id and the same signature talk (so both must be built on this PC, with the same debug key)
         applicationId = "io.github.andreadelorenzis.healthsync"
         minSdk = 30
         targetSdk = 34

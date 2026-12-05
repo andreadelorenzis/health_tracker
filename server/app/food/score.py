@@ -1,37 +1,37 @@
-"""Punteggio dell'alimentazione, per settimana (lunedì-domenica): metà qualità della dieta, metà obiettivo.
+"""Nutrition score, per week (Monday-Sunday): half diet quality, half goal.
 
-Usa solo grammi per gruppo alimentare e kcal/macro delle voci registrate, quindi non cambia a seconda di come
-viene scritto un pasto. Servono almeno 4 giorni registrati nella settimana.
+It uses only grams per food group and kcal/macros of the logged items, so it does not change depending on how
+a meal is written. At least 4 logged days in the week are needed.
 
-**Alimentazione sana (0-100)**: 10 componenti da 0 a 10, lineari tra il minimo e il massimo. Come nell'HEI-2020
-(Healthy Eating Index; Krebs-Smith 2018, Shams-White 2023) le quantità sono per 1000 kcal, così il punteggio non
-premia chi mangia di più; alcune componenti vengono dall'AHEI-2010 (Chiuve 2012) e dal DQI-I (Kim 2003):
-  1. verdura ≥150 g/1000 kcal (HEI; OMS: ≥400 g al giorno di frutta e verdura)
-  2. frutta ≥100 g/1000 kcal (HEI)
-  3. legumi + frutta secca ≥40 g/1000 kcal (AHEI)
-  4. cereali integrali ≥50% dei cereali (HEI: integrali contro raffinati)
-  5. fibre ≥14 g/1000 kcal, 0 sotto 5 (Dietary Guidelines / IOM)
-  6. pesce ≥300 g a settimana, circa 2 porzioni (AHA)
-  7. carne rossa + lavorata (la lavorata conta doppio) ≤50 g al giorno, 0 da 150 (AHEI, WCRF)
-  8. dolci e bevande zuccherate ≤6,5% delle kcal, 0 dal 26% (HEI, zuccheri aggiunti; OMS <10%)
-  9. alcol 0 g al giorno, 0 punti da 20 g (OMS 2023: nessuna quantità è sicura)
- 10. distribuzione dei macro: proteine 10-35%, grassi 20-35%, carboidrati 45-65% delle kcal (AMDR, DQI-I);
-     ogni macro perde punti fino a 10 punti percentuali fuori dall'intervallo.
+**Healthy eating (0-100)**: 10 components from 0 to 10, linear between the minimum and the maximum. As in HEI-2020
+(Healthy Eating Index; Krebs-Smith 2018, Shams-White 2023) amounts are per 1000 kcal, so the score does not
+reward eating more; some components come from AHEI-2010 (Chiuve 2012) and DQI-I (Kim 2003):
+  1. vegetables ≥150 g/1000 kcal (HEI; WHO: ≥400 g a day of fruit and vegetables)
+  2. fruit ≥100 g/1000 kcal (HEI)
+  3. legumes + nuts ≥40 g/1000 kcal (AHEI)
+  4. whole grains ≥50% of grains (HEI: whole versus refined)
+  5. fiber ≥14 g/1000 kcal, 0 below 5 (Dietary Guidelines / IOM)
+  6. fish ≥300 g per week, about 2 servings (AHA)
+  7. red + processed meat (processed counts double) ≤50 g a day, 0 from 150 (AHEI, WCRF)
+  8. sweets and sugary drinks ≤6.5% of kcal, 0 from 26% (HEI, added sugars; WHO <10%)
+  9. alcohol 0 g a day, 0 points from 20 g (WHO 2023: no amount is safe)
+ 10. macro distribution: protein 10-35%, fat 20-35%, carbs 45-65% of kcal (AMDR, DQI-I);
+     each macro loses points up to 10 percentage points outside the range.
 
-**Obiettivo (0-100)**, secondo il tipo (dieta sana, dimagrire, mantenere, massa):
-  - energia (40): kcal medie contro l'obiettivo scelto dall'utente (non i 2000 kcal predefiniti); pieno entro ±5%,
-    zero a ±25%;
-  - proteine (30): g per kg nell'intervallo del tipo: dimagrire 1,8-2,7 (Helms 2014, ISSN 2017), massa 1,6-2,2
-    (Morton 2018), mantenere 1,2-2,0 (ISSN), dieta sana 0,8-1,6 (EFSA, PRI 0,83); zero a metà del minimo, nessuna penalità sopra il massimo (oltre
-    non serve, ma non fa danni). Senza peso: contro l'obiettivo in grammi;
-  - andamento del peso (20): pendenza della retta dei pesi degli ultimi 14 giorni, in % del peso a settimana,
-    contro l'obiettivo o i valori tipici: dimagrire −1,0…−0,5 (Garthe 2011, Helms 2014), massa +0,25…+0,5
-    (Iraki 2019), mantenere e dieta sana ±0,25; zero a 0,5 punti fuori;
-  - costanza (10): quota dei giorni registrati con kcal entro ±15% dell'obiettivo.
-Una componente senza dati (es. nessun peso o nessun obiettivo di kcal) non conta: i suoi punti si
-ridistribuiscono sulle altre.
+**Goal (0-100)**, by type (healthy diet, cut, maintain, bulk):
+  - energy (40): average kcal against the goal chosen by the user (not the default 2000 kcal); full within ±5%,
+    zero at ±25%;
+  - protein (30): g per kg within the type's range: cut 1.8-2.7 (Helms 2014, ISSN 2017), bulk 1.6-2.2
+    (Morton 2018), maintain 1.2-2.0 (ISSN), healthy diet 0.8-1.6 (EFSA, PRI 0.83); zero at half the minimum, no penalty above the maximum (beyond
+    it is not needed, but does no harm). Without weight: against the goal in grams;
+  - weight trend (20): slope of the line of the weights of the last 14 days, in % of weight per week,
+    against the goal or typical values: cut −1.0…−0.5 (Garthe 2011, Helms 2014), bulk +0.25…+0.5
+    (Iraki 2019), maintain and healthy diet ±0.25; zero at 0.5 points outside;
+  - consistency (10): share of logged days with kcal within ±15% of the goal.
+A component without data (e.g. no weight or no kcal goal) does not count: its points are
+redistributed over the others.
 
-**Voto** = 0,5 × sano + 0,5 × obiettivo (solo sano se l'obiettivo non è calcolabile).
+**Grade** = 0.5 × healthy + 0.5 × goal (only healthy if the goal cannot be computed).
 """
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -52,7 +52,7 @@ GROUP_KEYS = ("verdura", "frutta", "legumi", "frutta_secca", "cereali_integrali"
 
 
 def _lin(value: float, zero: float, full: float, max_points: float = 10) -> float:
-    """Punti lineari: 0 a `zero`, pieno a `full` (funziona in entrambe le direzioni)."""
+    """Linear points: 0 at `zero`, full at `full` (works in both directions)."""
     if full == zero:
         return max_points
     t = (value - zero) / (full - zero)
@@ -60,7 +60,7 @@ def _lin(value: float, zero: float, full: float, max_points: float = 10) -> floa
 
 
 def _band(value: float, lo: float, hi: float, zero_margin: float, max_points: float) -> float:
-    """Pieno dentro [lo, hi], scende a 0 a `zero_margin` fuori dall'intervallo."""
+    """Full inside [lo, hi], drops to 0 at `zero_margin` outside the range."""
     if lo <= value <= hi:
         return max_points
     off = lo - value if value < lo else value - hi
@@ -68,7 +68,7 @@ def _band(value: float, lo: float, hi: float, zero_margin: float, max_points: fl
 
 
 def _week_data(session: Session, start: date, end: date) -> dict:
-    """Totali della settimana [start, end): giorni registrati, kcal e macro per giorno, grammi per gruppo, alcol."""
+    """Totals of the week [start, end): logged days, kcal and macros per day, grams per group, alcohol."""
     meals, by_meal = load_meals(session, start, end - timedelta(days=1))
     days: dict[date, dict] = {}
     groups = defaultdict(float)
@@ -83,7 +83,7 @@ def _week_data(session: Session, start: date, end: date) -> dict:
                 groups[g] += i.amount_g or 0
             if g in ("dolci", "bevande_zuccherate"):
                 sweets_kcal += i.calories or 0
-            if g == "alcol":   # kcal non spiegate da carboidrati, proteine e grassi: 7 kcal per grammo di alcol
+            if g == "alcol":   # kcal not explained by carbs, protein and fat: 7 kcal per gram of alcohol
                 alcohol_g += max(0.0, (i.calories or 0) - 4 * (i.carbs or 0) - 4 * (i.protein or 0) - 9 * (i.fat or 0)) / 7
     return {"days": days, "groups": groups, "sweets_kcal": sweets_kcal, "alcohol_g": alcohol_g}
 
@@ -127,7 +127,7 @@ def _health(w: dict) -> dict:
 
 
 def weights(session: Session, start: date, end: date) -> list[tuple[date, float]]:
-    """Pesi (kg) tra start ed end inclusi, da misure della palestra e metriche dell'orologio; uno al giorno (media)."""
+    """Weights (kg) between start and end inclusive, from gym measurements and watch metrics; one per day (average)."""
     from ..gym.models import BodyMeasurement
     lo = to_utc_naive(datetime.combine(start, datetime.min.time()))
     hi = to_utc_naive(datetime.combine(end + timedelta(days=1), datetime.min.time()))
@@ -141,7 +141,7 @@ def weights(session: Session, start: date, end: date) -> list[tuple[date, float]
 
 
 def weight_rate(points: list[tuple[date, float]]) -> float | None:
-    """Pendenza della retta dei minimi quadrati, in % del peso medio a settimana. Servono 3 pesi su almeno 7 giorni."""
+    """Slope of the least-squares line, in % of the average weight per week. 3 weights over at least 7 days are needed."""
     if len(points) < 3 or (points[-1][0] - points[0][0]).days < 7:
         return None
     xs = [(d - points[0][0]).days for d, _ in points]
@@ -150,7 +150,7 @@ def weight_rate(points: list[tuple[date, float]]) -> float | None:
     den = sum((x - mx) ** 2 for x in xs)
     if not den:
         return None
-    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den       # kg al giorno
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den       # kg per day
     return round(slope * 7 / my * 100, 2)
 
 
@@ -162,7 +162,7 @@ def _goal(session: Session, w: dict, goals: dict, week_end: date) -> dict:
     avg = {m: sum(d[m] for d in days.values()) / n for m in ("calories", "protein")}
     comps = []
 
-    # le calorie contano solo se le ha scelte l'utente: i 2000 kcal predefiniti non sono il suo fabbisogno
+    # calories count only if the user chose them: the default 2000 kcal are not their requirement
     kcal_t = targets.get("calories") if not goals.get("defaults", {}).get("calories") else None
     if kcal_t:
         diff = (avg["calories"] - kcal_t) / kcal_t * 100

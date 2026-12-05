@@ -1,4 +1,4 @@
-"""Tool dell'assistente per la palestra: durante l'allenamento si modifica la sessione, non il workout."""
+"""Assistant tools for the gym: during the workout the session is edited, not the workout."""
 from app.agent import loop
 from app.agent.types import ToolCall, Turn
 
@@ -25,18 +25,18 @@ def test_create_template_and_session_flow(client, agent):
     s = client.get("/api/gym/sessions/active").json()["session"]
     assert s and s["source"] == "assistant"
 
-    # il system prompt sa che c'è un allenamento in corso e qual è la serie corrente
+    # the system prompt knows there is a workout in progress and which is the current set
     prompt = loop.system_prompt()
     assert "ALLENAMENTO IN CORSO" in prompt and s["exercises"][0]["sets"][0]["id"] in prompt
 
-    # durante l'allenamento: modificare il workout viene rifiutato già in anteprima
+    # during the workout: editing the workout is rejected already at preview
     p2 = agent(Turn(tool_calls=[ToolCall(id="t2", name="update_workout_template", args={"template_id": t["id"], "name": "Altro"})]),
                Turn(text="ok"))
     ev = chat(client, "rinomina il workout", conversation_id=ev[0]["conversation_id"])
     assert not any(e["type"] == "pending" for e in ev)
     assert "allenamento in corso" in p2.calls[1]["messages"][-1].result["error"]
 
-    # la sessione invece sì: serie fatta con 10 ripetizioni
+    # the session instead yes: set done with 10 reps
     set_id = s["exercises"][0]["sets"][1]["id"]
     agent(call("update_session_set", set_id=set_id, status="done", reps=10, weight_kg=72.5))
     ev = chat(client, "fatte 10 con 72,5", conversation_id=ev[0]["conversation_id"])
@@ -48,11 +48,11 @@ def test_create_template_and_session_flow(client, agent):
     assert (done["status"], done["reps"], done["weight_kg"]) == ("done", 10, 72.5)
     assert client.get(f"/api/gym/templates/{t['id']}").json()["blocks"][0]["exercises"][0]["sets"][1]["reps"] == 8
 
-    # annulla: la serie torna pianificata
+    # undo: the set goes back to planned
     client.post(f"/api/agent/actions/{act['id']}/undo")
     assert client.get(f"/api/gym/sessions/{s['id']}").json()["exercises"][0]["sets"][1]["status"] == "planned"
 
-    # aggiunge stretching e termina
+    # adds stretching and ends
     agent(Turn(tool_calls=[ToolCall(id="x1", name="edit_workout_session",
                                     args={"session_id": s["id"], "action": "add_exercise", "exercise_id": "Hamstring_Stretch",
                                           "sets": 2, "duration_s": 30})]))

@@ -1,8 +1,8 @@
-// Avvio della dashboard: per ogni indirizzo trova la pagina in ROUTES e la disegna con Preact in #nx-app.
+// Dashboard startup: for each address finds the page in ROUTES and draws it with Preact in #nx-app.
 import { html, render, signal, isOn, enabled, Icon, Toast, TokenDialog, AskDialog } from "./lib.js";
 import { Assistant } from "./assistant.js";
 
-// pagine: key = sezione logica, section = colore e voce del menu, load = modulo della pagina
+// pages: key = logical section, section = color and menu item, load = page module
 export const ROUTES = [
   { key: "settings", label: "Impostazioni", section: "settings", re: /^\/settings$/, load: () => import("./pages/settings.js"), comp: "Settings" },
   { key: "home", label: "Dashboard", section: "home", re: /^\/(?:home)?$/, load: () => import("./pages/dashboard.js"), comp: "Dashboard" },
@@ -21,7 +21,7 @@ export const ROUTES = [
   { key: "runs", label: "Corse", section: "runs", re: /^\/runs$/, load: () => import("./pages/runs.js"), comp: "Runs" },
   { key: "runs", label: "Corse", section: "runs", re: /^\/runs\/trends$/, load: () => import("./pages/runs.js"), comp: "Trends" },
   { key: "run", label: "Dettaglio attività", section: () => (sessionStorage.getItem("lastList") === "#/runs" ? "runs" : "activities"), re: /^\/run\/(\d+)$/, load: () => import("./pages/run.js"), comp: "Run" },
-  { key: "food", label: "Pasti", section: "food", re: /^\/food$/, load: () => import("./pages/food.js"), comp: "Registro" },
+  { key: "food", label: "Pasti", section: "food", re: /^\/food$/, load: () => import("./pages/food.js"), comp: "MealLog" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/saved(?:\/(meals|foods|supplements))?$/, load: () => import("./pages/food_saved.js"), comp: "Saved" },
   { key: "sleep", label: "Sonno", section: "sleep", re: /^\/sleep$/, load: () => import("./pages/sleep.js"), comp: "Sleep" },
   { key: "food", label: "Pasti", section: "food", re: /^\/food\/stats$/, load: () => import("./pages/food_stats.js"), comp: "Stats" },
@@ -29,7 +29,7 @@ export const ROUTES = [
 
 const NAV = [["#/", "home", "Dashboard"], ["#/runs", "runs", "Corse"], ["#/food", "food", "Pasti"], ["#/sleep", "sleep", "Sonno"], ["#/gym", "gym", "Palestra"], ["#/activities", "activities", "Attività"]];
 const page = signal(null);          // { Comp, params, query, path, section, key }
-const globals = signal([Assistant]);   // componenti globali: l'assistente è in ogni pagina nuova
+const globals = signal([Assistant]);   // global components: the assistant is in every new page
 export const addGlobal = (C) => { globals.value = [...globals.value, C]; };
 
 let seq = 0;
@@ -41,7 +41,7 @@ function match(path) {
   return null;
 }
 
-// posizione di scorrimento per ogni voce della cronologia: tornando indietro si riparte da dove si era
+// scroll position for each history entry: going back resumes where you were
 const scrollPos = {};
 let scrollId = null;
 addEventListener("scroll", () => { if (scrollId) scrollPos[scrollId] = scrollY; }, { passive: true });

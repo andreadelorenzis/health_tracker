@@ -1,4 +1,4 @@
-"""Ripetute e recuperi: riconoscimento dalla velocità e intervalli esatti dall'export di Samsung Health."""
+"""Intervals and recoveries: detection from speed and exact intervals from the Samsung Health export."""
 import json
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -12,7 +12,7 @@ START = datetime(2026, 11, 28, 10, 0, tzinfo=timezone.utc)
 
 
 def watch_speed(plan, lag=13):
-    """Velocità al secondo per un piano [(secondi, m/s)], in ritardo di `lag` s come quella dell'orologio."""
+    """Per-second speed for a plan [(seconds, m/s)], delayed by `lag` s like the watch's."""
     true = [v for secs, v in plan for _ in range(secs)]
     return [(float(t), true[max(0, t - lag)]) for t in range(len(true))]
 
@@ -33,9 +33,9 @@ def test_detects_reps_and_corrects_watch_lag():
 
 
 def test_continuous_runs_are_not_intervals():
-    assert detect(watch_speed([(2400, 2.2)])) == []                                   # lento e costante
-    assert detect(watch_speed([(900, 2.3), (40, 0.0), (1200, 2.3), (60, 0.0), (900, 2.3)])) == []  # due semafori
-    # lungo con camminate a caso: tratti di corsa troppo diversi tra loro
+    assert detect(watch_speed([(2400, 2.2)])) == []                                   # slow and steady
+    assert detect(watch_speed([(900, 2.3), (40, 0.0), (1200, 2.3), (60, 0.0), (900, 2.3)])) == []  # two traffic lights
+    # long run with random walks: running stretches too different from each other
     assert detect(watch_speed([(420, 2.2), (55, 1.4), (1800, 2.2), (48, 1.4), (420, 2.2), (100, 1.4),
                                (900, 2.2), (95, 1.4), (800, 2.2)])) == []
 
@@ -48,7 +48,7 @@ def test_pyramid_with_equal_recoveries():
 
 
 def test_auto_intervals_in_run_detail(client):
-    speed = watch_speed([(300, 1.4)] + reps_plan(n=4))                                # parte camminando
+    speed = watch_speed([(300, 1.4)] + reps_plan(n=4))                                # starts walking
     total = len(speed)
     run = {"external_id": "shd:1", "source": "samsung_health", "start_time": START.isoformat(),
            "end_time": (START + timedelta(seconds=total)).isoformat(), "exercise_type": "running",
@@ -66,7 +66,7 @@ def test_auto_intervals_in_run_detail(client):
 
 
 def add_intervals(path, t0=1741588200000):
-    """Export con un allenamento a intervalli: 3 ripetute da 1 km, recuperi da 2:30, un extra di 10 s."""
+    """Export with an interval workout: 3 × 1 km intervals, 2:30 recoveries, an extra of 10 s."""
     jdir = "samsunghealth_test_20251107/jsons/com.samsung.shealth.exercise/a/"
     plan = [(1, 290, 3.45), (2, 150, 1.6), (3, 300, 3.33), (4, 150, 1.6), (5, 310, 3.23), (6, 10, 1.4)]
     live, internal, t = [], [], 0
@@ -102,7 +102,7 @@ def test_exact_intervals_from_export_win(client, tmp_path):
     assert [r["distance_m"] for r in iv["items"][:3]] == [1000.5, 240, 999]
     assert iv["items"][0]["pace_s_per_km"] == pytest.approx(289.9, abs=0.1)
 
-    # la sincronizzazione dal telefono (stessa corsa, senza intervalli) non cancella quelli esatti
+    # the sync from the phone (same run, without intervals) does not delete the exact ones
     other = {"external_id": "shd:x", "source": "samsung_health", "start_time": run["start_time"],
              "end_time": run["end_time"], "exercise_type": "running", "distance_m": 5000}
     assert client.post("/api/ingest/runs", json={"runs": [other]}).json()["merged"] == 1

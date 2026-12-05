@@ -1,4 +1,4 @@
-"""Tool dei pasti salvati («I miei pasti») e della registrazione senza IA di pasti salvati e voci del catalogo."""
+"""Tools for saved meals («I miei pasti») and for logging saved meals and catalog items without AI."""
 from datetime import date
 
 from pydantic import BaseModel, Field, model_validator
@@ -15,7 +15,7 @@ def _saved_lines(items) -> list[str]:
     return [_item_line(i) for i in items]
 
 
-# ---------- lettura ----------
+# ---------- read ----------
 
 class NoArgs(BaseModel):
     pass
@@ -23,15 +23,15 @@ class NoArgs(BaseModel):
 
 @tool("read")
 def list_saved_meals(session: Session, a: NoArgs):
-    """Elenca i pasti salvati dell'utente («I miei pasti»): id, nome, tipo proposto, voci e totali, quante volte
-    sono stati usati. Per registrarli usa log_saved_meal; per gli integratori e gli alimenti del catalogo
-    (list_catalog) usa log_catalog_item."""
+    """Lists the user's saved meals («I miei pasti»): id, name, suggested type, items and totals, how many times
+    they were used. To log them use log_saved_meal; for supplements and catalog foods
+    (list_catalog) use log_catalog_item."""
     return {"saved_meals": [{k: m[k] for k in ("id", "name", "meal_type", "use_count", "totals")} |
                             {"items": [f"{i['name']} {i['amount']:g} {i['unit']}" for i in m["items"]]}
                             for m in saved.list_saved(session)]}
 
 
-# ---------- scrittura ----------
+# ---------- write ----------
 
 class SaveMealTemplateIn(BaseModel):
     name: str = Field(min_length=1, max_length=120, description="Nome del pasto salvato, es. 'Colazione solita'")
@@ -57,8 +57,8 @@ def _preview_save_template(session: Session, a: SaveMealTemplateIn, emit) -> Pre
 
 @tool("write", preview=_preview_save_template)
 def save_meal_template(session: Session, a: SaveMealTemplateIn, frozen: dict):
-    """Salva un pasto tra «I miei pasti», per registrarlo di nuovo in futuro senza analisi: da un pasto dello
-    storico (meal_id) o dalle voci indicate (items: da analyze_meal_text o scelte con search_food)."""
+    """Saves a meal in «I miei pasti», to log it again later without analysis: from a meal in the
+    history (meal_id) or from the given items (items: from analyze_meal_text or chosen with search_food)."""
     sm = saved.create_saved(session, saved.SavedMealIn(name=a.name, meal_type=a.meal_type,
                                                        items=[MealItemIn(**i) for i in frozen["items"]]))
     return WriteResult(sm, {"kind": "delete_saved", "id": sm["id"]})
@@ -95,7 +95,7 @@ def _preview_update_saved(session: Session, a: UpdateSavedIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_saved)
 def update_saved_meal(session: Session, a: UpdateSavedIn, frozen: dict):
-    """Modifica un pasto salvato: nome, tipo proposto e/o tutte le voci (da analyze_meal_text o scelte con search_food)."""
+    """Edits a saved meal: name, suggested type and/or all the items (from analyze_meal_text or chosen with search_food)."""
     snap = saved.snapshot_saved(session, a.saved_meal_id)
     changes = {k: v for k, v in {"name": a.name, "meal_type": a.meal_type}.items() if v is not None}
     if frozen.get("items"):
@@ -114,7 +114,7 @@ def _preview_delete_saved(session: Session, a: SavedIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_delete_saved)
 def delete_saved_meal(session: Session, a: SavedIdIn, frozen: dict):
-    """Elimina un pasto salvato (i pasti già registrati non cambiano)."""
+    """Deletes a saved meal (meals already logged do not change)."""
     snap = saved.snapshot_saved(session, a.saved_meal_id)
     return WriteResult(saved.delete_saved(session, a.saved_meal_id), {"kind": "restore_saved", "snapshot": snap})
 
@@ -150,8 +150,8 @@ def _preview_log_saved(session: Session, a: LogSavedIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_saved)
 def log_saved_meal(session: Session, a: LogSavedIn, frozen: dict):
-    """Registra un pasto salvato (list_saved_meals) in un giorno e tipo di pasto, senza analisi. Se quel giorno
-    c'è già un pasto dello stesso tipo le voci si aggiungono a quello."""
+    """Logs a saved meal (list_saved_meals) on a day and meal type, without analysis. If that day
+    already has a meal of the same type the items are added to it."""
     out = saved.apply_saved(session, a.saved_meal_id, saved.ApplyIn(**a.model_dump(include={"day", "meal_type", "time", "factor"})))
     return WriteResult(out["meal"], out["undo"])
 
@@ -174,8 +174,8 @@ def _preview_log_catalog(session: Session, a: LogCatalogIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_catalog)
 def log_catalog_item(session: Session, a: LogCatalogIn, frozen: dict):
-    """Registra un integratore o un alimento del catalogo personale (list_catalog) con la sua dose fissa, o la
-    quantità indicata, senza analisi. Se quel giorno c'è già un pasto dello stesso tipo si aggiunge a quello."""
+    """Logs a supplement or a food from the personal catalog (list_catalog) with its fixed dose, or the
+    given amount, without analysis. If that day already has a meal of the same type it is added to it."""
     out = saved.apply_catalog(session, a.item_id, saved.ApplyIn(**a.model_dump(include={"day", "meal_type", "time", "amount"})))
     return WriteResult(out["meal"], out["undo"])
 

@@ -24,7 +24,7 @@ def test_ingest_is_idempotent(client):
 
 def test_merge_across_sources(client):
     hc = make_run("hc-1", with_route=False)
-    start = datetime(2026, 11, 2, 7, 0, 30, tzinfo=timezone.utc)  # 30 s di scarto
+    start = datetime(2026, 11, 2, 7, 0, 30, tzinfo=timezone.utc)  # 30 s apart
     sam = make_run("samsung:abc", start=start, source="samsung_export", with_hr=False)
     client.post("/api/ingest/runs", json={"runs": [hc]})
     res = client.post("/api/ingest/runs", json={"runs": [sam]}).json()
@@ -33,8 +33,8 @@ def test_merge_across_sources(client):
     assert len(runs) == 1
     detail = client.get(f"/api/runs/{runs[0]['id']}").json()
     assert detail["sources"] == ["health_connect", "samsung_export"]
-    assert detail["hr"] and detail["route"]          # FC da HC, GPS da Samsung
-    # re-import dello stesso export: niente duplicati
+    assert detail["hr"] and detail["route"]          # HR from HC, GPS from Samsung
+    # re-import of the same export: no duplicates
     assert client.post("/api/ingest/runs", json={"runs": [sam]}).json()["updated"] == 1
     assert client.get("/api/runs").json()["total"] == 1
 
@@ -51,7 +51,7 @@ def test_detail_splits_and_best_efforts(client):
 
 
 def this_week(now, back):
-    """`now - back`, ma dentro la settimana, il mese e l'anno locali correnti (i test girano anche il lunedì all'una)."""
+    """`now - back`, but within the current local week, month and year (tests also run on Monday at 1 am)."""
     day = now.astimezone(config.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     starts = [day - timedelta(days=day.weekday()), day.replace(day=1), day.replace(month=1, day=1)]
     return max(now - back, *(d.astimezone(timezone.utc) for d in starts))
@@ -69,7 +69,7 @@ def test_stats_and_records(client):
     assert s["all_time"]["runs"] == 2 and s["all_time"]["distance_m"] == 15000
     rec = client.get("/api/stats/records").json()
     five = next(e for e in rec["best_efforts"] if e["distance_m"] == 5000)
-    assert abs(five["time_s"] - 1450) < 15        # la 10k più veloce contiene la 5k migliore
+    assert abs(five["time_s"] - 1450) < 15        # the fastest 10k contains the best 5k
     assert rec["longest_run"]["distance_m"] == 10000
     assert len(client.get("/api/stats/trend").json()) == 2
 
@@ -98,7 +98,7 @@ def test_cadence_from_source_wins_and_fills_later(client):
     run.pop("steps", None)
     client.post("/api/ingest/runs", json={"runs": [run]})
     assert client.get("/api/runs").json()["runs"][0]["avg_cadence"] is None
-    # la sincronizzazione successiva porta la cadenza media della fonte (151 spm su Samsung Health)
+    # the next sync brings the source's average cadence (151 spm on Samsung Health)
     client.post("/api/ingest/runs", json={"runs": [{**run, "avg_cadence": 151.0, "steps": 4000}]})
     assert client.get("/api/runs").json()["runs"][0]["avg_cadence"] == 151.0
 
@@ -106,7 +106,7 @@ def test_cadence_from_source_wins_and_fills_later(client):
 def test_best_effort_rank_across_runs(client):
     from datetime import timedelta
     base = datetime(2026, 10, 1, 7, 0, tzinfo=timezone.utc)
-    for i, p in enumerate([300, 280, 320]):                     # passi: 5:00, 4:40, 5:20 al km
+    for i, p in enumerate([300, 280, 320]):                     # paces: 5:00, 4:40, 5:20 per km
         client.post("/api/ingest/runs", json={"runs": [make_run(f"r{i}", start=base + timedelta(days=i), pace_s=p)]})
     runs = {r["pace_s_per_km"] // 1: r["id"] for r in client.get("/api/runs").json()["runs"]}
     rank = lambda rid: {e["distance_m"]: e["rank"] for e in client.get(f"/api/runs/{rid}").json()["best_efforts"]}

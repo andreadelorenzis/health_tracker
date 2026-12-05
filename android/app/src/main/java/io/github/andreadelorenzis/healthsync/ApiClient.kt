@@ -9,27 +9,27 @@ import java.time.Instant
 
 class ApiException(val code: Int, message: String) : Exception(message)
 
-/** Client HTTP minimale verso il server FastAPI (niente librerie esterne). */
+/** Minimal HTTP client for the FastAPI server (no external libraries). */
 class ApiClient(private val baseUrl: String, private val token: String) {
 
-    /** Fine dell'ultima attività che il server ha ricevuto da questa fonte (null = nessuna). */
+    /** End of the last activity the server received from this source (null = none). */
     fun lastSync(source: String = SOURCE): Instant? {
         val json = JSONObject(request("GET", "/api/ingest/last-sync?source=$source", null))
         return if (json.isNull("last_end_time")) null else Instant.parse(json.getString("last_end_time"))
     }
 
-    /** Invia un batch di attività. Ritorna la risposta {created, updated, merged}. */
+    /** Sends a batch of activities. Returns the response {created, updated, merged}. */
     fun postRuns(runs: JSONArray): JSONObject =
         JSONObject(request("POST", "/api/ingest/runs", JSONObject().put("runs", runs).toString()))
 
-    /** Istante del dato di salute più recente ricevuto da questa fonte (null = niente). */
+    /** Instant of the most recent health data point received from this source (null = none). */
     fun lastSyncData(source: String = SOURCE): Instant? {
         val json = JSONObject(request("GET", "/api/ingest/last-sync-data?source=$source", null))
         val times = mutableListOf<Instant>()
         if (!json.isNull("sleep")) times += Instant.parse(json.getString("sleep"))
         json.optJSONObject("metrics")?.let { m -> m.keys().forEach { k -> if (!m.isNull(k)) times += Instant.parse(m.getString(k)) } }
-        // il dato più recente decide da dove ripartire: tutti i tipi si sincronizzano insieme, e una metrica rara
-        // (es. il peso) non deve far rileggere settimane di frequenza cardiaca a ogni sincronizzazione
+        // the most recent data point decides where to restart: all types sync together, and a rare metric
+        // (e.g. weight) must not cause weeks of heart rate to be re-read at every sync
         return times.maxOrNull()
     }
 
@@ -39,16 +39,16 @@ class ApiClient(private val baseUrl: String, private val token: String) {
     fun postMetrics(points: JSONArray): JSONObject =
         JSONObject(request("POST", "/api/ingest/metrics", JSONObject().put("source", SOURCE).put("points", points).toString()))
 
-    // ---------- palestra (ponte con l'app dell'orologio) ----------
+    // ---------- gym (bridge to the watch app) ----------
 
     fun gymTemplates(): JSONArray = JSONObject(request("GET", "/api/gym/templates", null)).getJSONArray("templates")
     fun gymActive(): JSONObject? = JSONObject(request("GET", "/api/gym/sessions/active", null)).optJSONObject("session")
-    /** Solo id e revisione dell'allenamento in corso: ({id, rev} o id null). */
+    /** Only id and revision of the workout in progress: ({id, rev} or id null). */
     fun gymActiveRev(): JSONObject = JSONObject(request("GET", "/api/gym/sessions/active/rev", null))
-    /** Ultimi allenamenti completati, compatti (serie fatte e battito): lo storico dell'orologio. */
+    /** Latest completed workouts, compact (sets done and heart rate): the watch history. */
     fun gymHistory(): JSONArray = JSONObject(request("GET", "/api/gym/sessions/history?limit=15", null)).getJSONArray("sessions")
     fun putGymSession(id: String, doc: JSONObject): JSONObject = JSONObject(request("PUT", "/api/gym/sessions/$id", doc.toString()))
-    /** FC massima impostata sul server: le zone dell'orologio sono le stesse della dashboard. */
+    /** Max HR set on the server: the watch zones are the same as the dashboard ones. */
     fun hrMax(): Int = JSONObject(request("GET", "/api/config", null)).optInt("hr_max", 190)
 
     private fun request(method: String, path: String, body: String?): String {

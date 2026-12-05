@@ -1,4 +1,4 @@
-"""API dell'assistente. Tutto con token: anche le sole domande consumano credito del provider."""
+"""Assistant API. Everything requires the token: even plain questions use provider credit."""
 import json
 import queue
 import threading
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/agent", dependencies=[Depends(require_dashboard)
 
 
 def _stream(target, *args) -> StreamingResponse:
-    """Esegue il loop in un thread e manda gli eventi come NDJSON, una riga per evento."""
+    """Runs the loop in a thread and sends the events as NDJSON, one line per event."""
     events: queue.Queue = queue.Queue()
 
     def worker():
@@ -75,7 +75,7 @@ def conversations(limit: int = Query(30, le=200), session: Session = Depends(get
 
 
 def _display(history: list[Msg]) -> list[dict]:
-    """Messaggi da mostrare: domande, risposte e i passi (tool chiamati), senza i risultati grezzi."""
+    """Messages to show: questions, answers and the steps (tools called), without the raw results."""
     out = []
     for m in history:
         if m.role == "user":
@@ -103,7 +103,7 @@ def delete_conversation(conv_id: int, session: Session = Depends(get_session)):
     conv = session.get(AgentConversation, conv_id)
     if conv is None:
         raise NotFound("Conversazione non trovata")
-    session.delete(conv)                         # i messaggi vanno via in cascata, il log azioni resta
+    session.delete(conv)                         # messages are deleted in cascade, the action log stays
     session.commit()
     return {"deleted": conv_id}
 
@@ -119,7 +119,7 @@ def undo(action_id: int, session: Session = Depends(get_session)):
     return loop.undo_action(session, action_id)
 
 
-# ---------- proposte dall'MCP: si decidono solo qui (autenticazione della dashboard) ----------
+# ---------- proposals from the MCP: decided only here (dashboard authentication) ----------
 
 class DecideIn(BaseModel):
     approve: bool

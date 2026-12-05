@@ -1,7 +1,7 @@
-"""Personalità dell'IA: il tono dell'assistente e dei report settimanali (coach e alimentazione).
+"""AI personality: the tone of the assistant and of the weekly reports (coach and nutrition).
 
-Si sceglie da Impostazioni e si salva sul server. Con «Standard» i prompt restano esattamente quelli di sempre;
-le altre aggiungono in fondo al prompt un blocco sul tono. Dati, tool, regole e formato non cambiano.
+Chosen from Settings and saved on the server. With «Standard» the prompts stay exactly the usual ones;
+the others append a block about tone at the end of the prompt. Data, tools, rules and format do not change.
 """
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -13,9 +13,9 @@ from .errors import ServiceError
 from .models import Setting, utcnow
 
 KEY = "ai_personality"
-OLD_KEY = "report_tone"                 # prima si chiamava così e valeva solo per i report
+OLD_KEY = "report_tone"                 # it used to be called this and applied only to reports
 
-# regole comuni a tutte le personalità (non a Standard)
+# rules shared by all personalities (not Standard)
 _RULES = """
 - Il tono cambia lo stile, non il contenuto: ogni numero viene da un tool, le regole sopra restano valide. Nei
   report tieni gli stessi titoli, la stessa lunghezza e lo stesso numero di consigli; in chat resta conciso e usa
@@ -151,8 +151,8 @@ Tono: sei un vecchio capitano pirata e lui è un mozzo della tua ciurma.
 }
 
 PERSONALITIES: dict[str, tuple[str, str, str]] = {"standard": ("Standard", "Diretto e neutro, come sempre", "")}
-MAIN = {"standard", "motivatore", "critico"}   # in cima al selettore; le altre vanno sotto «Speciali»
-NO_RULES = {"gatto"}                     # il gatto dice solo miao: le regole sui contenuti non si applicano
+MAIN = {"standard", "motivatore", "critico"}   # at the top of the picker; the others go under «Speciali»
+NO_RULES = {"gatto"}                     # the cat only says meow: the content rules do not apply
 PERSONALITIES.update({k: (label, hint, style + ("\n" if k in NO_RULES else "\n" + _RULES))
                       for k, (label, hint, style) in _STYLES.items()})
 
@@ -168,10 +168,10 @@ def current(session: Session | None = None) -> str:
 
 
 def prompt_suffix(session: Session | None = None) -> str:
-    """Da aggiungere in fondo al prompt di sistema: stringa vuota con «Standard»."""
+    """To append at the end of the system prompt: empty string with «Standard»."""
     try:
         return PERSONALITIES[current(session)][2]
-    except Exception as e:  # la personalità non deve mai bloccare chat o report
+    except Exception as e:  # the personality must never block chat or reports
         print(f"[personality] non letta: {e!r}", flush=True)
         return ""
 

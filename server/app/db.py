@@ -20,7 +20,7 @@ def get_engine():
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
 
-        from . import models  # noqa: F401  (registra le tabelle)
+        from . import models  # noqa: F401  (registers the tables)
         from .healthdata import models as _health_models  # noqa: F401
         from .gym import models as _gym_models  # noqa: F401
         new_catalog = not inspect(_engine).has_table("catalogitem")
@@ -34,13 +34,13 @@ def get_engine():
         from .gym.exercises import seed_exercises
         from .gym.service import promote_linked_runs
         with Session(_engine) as s:
-            seed_exercises(s)                    # aggiunge solo quelli che mancano
+            seed_exercises(s)                    # adds only the missing ones
             promote_linked_runs(s)
     return _engine
 
 
 def _add_missing_columns(engine):
-    """Migrazione minima: create_all non aggiunge colonne a tabelle esistenti, lo facciamo noi."""
+    """Minimal migration: create_all does not add columns to existing tables, so we do it."""
     insp = inspect(engine)
     with engine.begin() as conn:
         for table in SQLModel.metadata.sorted_tables:
@@ -57,27 +57,27 @@ def _add_missing_columns(engine):
 
 
 _DATA_FIXES = (
-    # alimenti contati a pezzi salvati come «1 g (≈118 g)»: erano «1 pz» (stessa regola di service.normalize_unit)
+    # foods counted in pieces saved as «1 g (≈118 g)»: they were «1 pz» (same rule as service.normalize_unit)
     "UPDATE mealitem SET unit = 'pz' WHERE kind = 'food' AND unit = 'g' AND estimated_amount = 1 "
     "AND amount > 0 AND amount <= 20 AND abs(amount - amount_g) > 0.5",
-    # nomi e unità del catalogo senza spazi in fondo («L-teanina »): ora li toglie anche CatalogIn
+    # catalog names and units without trailing spaces («L-teanina »): CatalogIn now strips them too
     "UPDATE catalogitem SET name = trim(name), default_unit = trim(default_unit) "
     "WHERE name != trim(name) OR default_unit != trim(default_unit)",
-    # lo spuntino unico è diventato tre (mattina, pomeriggio, sera): i vecchi erano tutti di pomeriggio
+    # the single snack became three (morning, afternoon, evening): the old ones were all afternoon
     "UPDATE meal SET meal_type = 'spuntino pomeriggio' WHERE meal_type = 'spuntino'",
     "UPDATE savedmeal SET meal_type = 'spuntino pomeriggio' WHERE meal_type = 'spuntino'",
 )
 
 
 def _fix_data(engine):
-    """Correzioni una tantum dei dati, idempotenti: rieseguite a ogni avvio non cambiano più nulla."""
+    """One-off data fixes, idempotent: re-run at every startup they change nothing anymore."""
     with engine.begin() as conn:
         for sql in _DATA_FIXES:
             conn.exec_driver_sql(sql)
 
 
 def reset_engine(url: str | None = None):
-    """Usato dai test per puntare a un DB diverso."""
+    """Used by tests to point to a different DB."""
     global _engine
     if url:
         config.DB_URL = url

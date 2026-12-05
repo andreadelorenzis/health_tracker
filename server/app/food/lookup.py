@@ -1,13 +1,13 @@
-"""Voci strutturate dei pasti scritti dall'assistente: unico modo per i tool di scrittura di ricevere alimenti.
+"""Structured meal items written by the assistant: the only way for write tools to receive foods.
 
-L'assistente indica solo la scelta (`ref_id`) e le quantità; nome, marca e valori per 100 g vengono sempre dalla riga
-originale:
-- «catalog:<n>»: il catalogo personale, letto dal DB;
-- id del DB alimenti: le righe restituite da `search_food` o dall'analisi (tenute in memoria) o, se il server nel
-  frattempo è ripartito, una nuova ricerca per nome;
-- «ai:<...>»: una voce che l'analisi di Gemini non ha trovato nel DB e ha stimato (tenuta in memoria).
-Senza `ref_id`, l'assistente può dichiarare una stima propria passando i valori per 100 g: la voce viene salvata come
-stima dell'IA (`source: "ai"`) e l'interfaccia la segnala.
+The assistant gives only the choice (`ref_id`) and the amounts; name, brand and values per 100 g always come from the
+original row:
+- «catalog:<n>»: the personal catalog, read from the DB;
+- food DB id: the rows returned by `search_food` or by the analysis (kept in memory) or, if the server
+  restarted in the meantime, a new search by name;
+- «ai:<...>»: an item that the Gemini analysis did not find in the DB and estimated (kept in memory).
+Without `ref_id`, the assistant can declare its own estimate by passing the values per 100 g: the item is saved as an
+AI estimate (`source: "ai"`) and the interface flags it.
 """
 import json
 import threading
@@ -57,7 +57,7 @@ Items = list[ItemRef]
 
 
 def parse_json_list(v):
-    """Alcuni client MCP (con uno schema vecchio in cache) mandano la lista come stringa JSON."""
+    """Some MCP clients (with an old cached schema) send the list as a JSON string."""
     if isinstance(v, str) and v.lstrip().startswith("["):
         try:
             return json.loads(v)
@@ -74,7 +74,7 @@ def _store(row: dict) -> None:
 
 
 def remember(rows: list[dict]) -> None:
-    """Annota le righe restituite da una ricerca, per riconoscerle quando l'assistente le sceglie."""
+    """Tags the rows returned by a search, to recognize them when the assistant picks them."""
     with _lock:
         for r in rows:
             if r.get("id") and r.get("source") == "db":
@@ -82,11 +82,11 @@ def remember(rows: list[dict]) -> None:
 
 
 def remember_foods(foods: list[dict]) -> None:
-    """Annota le voci di un'analisi (già riallineate al DB). Le stime dell'IA ricevono un id «ai:...»."""
+    """Tags the items of an analysis (already realigned to the DB). AI estimates get an «ai:...» id."""
     with _lock:
         for f in foods:
             if f.get("source") == "catalog":
-                continue                                          # rilette dal catalogo
+                continue                                          # re-read from the catalog
             if f.get("source") != "db" or not f.get("ref_id"):
                 f["source"], f["ref_id"] = "ai", f"ai:{uuid.uuid4().hex[:10]}"
             _store({"id": f["ref_id"], "source": f["source"], "kind": f.get("kind") or "food",
@@ -95,7 +95,7 @@ def remember_foods(foods: list[dict]) -> None:
 
 
 def _find(session: Session, ref: ItemRef) -> dict | None:
-    if ref.ref_id is None:                                         # stima dichiarata dall'assistente
+    if ref.ref_id is None:                                         # estimate declared by the assistant
         return {"id": None, "source": "ai", "kind": ref.kind if ref.kind in ("food", "supplement") else "food",
                 "name": ref.name, "brand": "", **{f"{m}_100g": getattr(ref, f"{m}_100g") or 0.0 for m in MACROS}}
     if ref.ref_id.startswith("catalog:"):
@@ -106,7 +106,7 @@ def _find(session: Session, ref: ItemRef) -> dict | None:
         return catalog_row(item) if item else None
     with _lock:
         row = _rows.get(ref.ref_id)
-    if row is None and not ref.ref_id.startswith("ai:"):          # server ripartito dopo la ricerca: la ripetiamo
+    if row is None and not ref.ref_id.startswith("ai:"):          # server restarted after the search: repeat it
         from . import enabled
         if not enabled():
             return None
@@ -118,7 +118,7 @@ def _find(session: Session, ref: ItemRef) -> dict | None:
 
 
 def resolve(session: Session, refs: list[ItemRef]) -> list[dict]:
-    """Voci pronte per MealItemIn. ValueError se un id non corrisponde a nessun risultato."""
+    """Items ready for MealItemIn. ValueError if an id matches no result."""
     from .llm import catalog_unit
     from .service import MealItemIn, normalize_unit
     out = []
@@ -145,7 +145,7 @@ def resolve(session: Session, refs: list[ItemRef]) -> list[dict]:
 
 
 def as_refs(foods: list[dict]) -> list[dict]:
-    """Le voci di un'analisi nel formato di `items` dei tool di scrittura, con i valori per informazione."""
+    """The items of an analysis in the `items` format of the write tools, with the values for information."""
     out = []
     for f in foods:
         kcal = (f.get("base_calories_100g") or 0) * (f.get("amount_g") or 0) / 100
@@ -157,5 +157,5 @@ def as_refs(foods: list[dict]) -> list[dict]:
 
 
 def describe(items: list[dict]) -> str:
-    """Testo del pasto (raw_text) ricostruito dalle voci."""
+    """Meal text (raw_text) rebuilt from the items."""
     return ", ".join(f"{i['name']} {i['amount']:g} {i['unit']}" for i in items)

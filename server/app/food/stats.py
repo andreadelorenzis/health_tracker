@@ -1,9 +1,9 @@
-"""Analisi dell'alimentazione: andamento di calorie e macro, confronto con obiettivi e periodo prima, pasti e
-alimenti più frequenti, calorie per tipo di pasto, costanza degli integratori.
+"""Nutrition analysis: trend of calories and macros, comparison with goals and previous period, most frequent meals and
+foods, calories per meal type, supplement consistency.
 
-Le medie sono sui soli giorni registrati (con almeno un pasto): un giorno senza registrazioni non è un giorno a
-digiuno. Settimane da lunedì, mesi di calendario; il confronto «periodo prima» usa finestre mobili (ultimi 7/30
-giorni contro i 7/30 precedenti), così un periodo appena iniziato non sembra vuoto.
+Averages are over logged days only (with at least one meal): a day without logs is not a fasting
+day. Weeks from Monday, calendar months; the «previous period» comparison uses rolling windows (last 7/30
+days against the previous 7/30), so a period that just started does not look empty.
 """
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -25,7 +25,7 @@ def today() -> date:
 
 
 def _days(session: Session, start: date, end: date) -> dict[date, dict]:
-    """Totali per giorno locale (solo giorni con pasti), con le kcal per tipo di pasto."""
+    """Totals per local day (only days with meals), with kcal per meal type."""
     meals, by_meal = load_meals(session, start, end)
     out: dict[date, dict] = {}
     for meal in meals:
@@ -52,7 +52,7 @@ def _next(start: date, period: str) -> date:
 
 
 def _periods(period: str, n: int) -> list[tuple[date, date]]:
-    """Gli ultimi n periodi [inizio, fine) fino a quello in corso."""
+    """The last n periods [start, end) up to the current one."""
     cur = _period_start(today(), period)
     starts = [cur]
     for _ in range(n - 1):
@@ -70,7 +70,7 @@ def _avg(days: list[dict], key: str) -> float | None:
 
 
 def trends(session: Session, period: str = "week", n: int = 12) -> dict:
-    """Media giornaliera di kcal e macro per settimana o mese, sui giorni registrati."""
+    """Daily average of kcal and macros per week or month, over logged days."""
     spans = _periods(period, n)
     days = _days(session, spans[0][0], today())
     out = []
@@ -86,7 +86,7 @@ def trends(session: Session, period: str = "week", n: int = 12) -> dict:
 
 
 def summary(session: Session, period: str = "week") -> dict:
-    """Ultimi 7 (o 30) giorni contro obiettivo e contro i 7 (o 30) giorni prima."""
+    """Last 7 (or 30) days against the goal and against the previous 7 (or 30) days."""
     span = 7 if period == "week" else 30
     end = today()
     cur_start, prev_start = end - timedelta(days=span - 1), end - timedelta(days=2 * span - 1)
@@ -106,7 +106,7 @@ def summary(session: Session, period: str = "week") -> dict:
 
 
 def top(session: Session, days: int = 90, by: str = "food", limit: int = 15) -> dict:
-    """Alimenti (per nome) o pasti (pasto salvato, o stesso insieme di voci) più frequenti."""
+    """Most frequent foods (by name) or meals (saved meal, or same set of items)."""
     start = today() - timedelta(days=days - 1)
     meals, by_meal = load_meals(session, start, today())
     if by == "food":
@@ -144,7 +144,7 @@ def top(session: Session, days: int = 90, by: str = "food", limit: int = 15) -> 
 
 
 def supplements(session: Session, days: int = 56) -> dict:
-    """Giorni in cui è stato preso ogni integratore e costanza: giorni presi / giorni dal primo della finestra."""
+    """Days each supplement was taken and consistency: days taken / days since the start of the window."""
     end = today()
     start = end - timedelta(days=days - 1)
     meals, by_meal = load_meals(session, start, end)
@@ -163,7 +163,7 @@ def supplements(session: Session, days: int = 56) -> dict:
     from ..models import CatalogItem
     ids = {cid for (k, _u) in taken if (cid := catalog_id(k))}
     cat = {c.id: c.name for c in session.exec(select(CatalogItem).where(CatalogItem.id.in_(ids)))} if ids else {}
-    # stesso integratore scritto con unità diverse (capsula, pillola...): una riga sola, con l'unità più usata
+    # same supplement written with different units (capsula, pillola...): a single row, with the most used unit
     groups: dict[str, list[tuple]] = defaultdict(list)
     for key in taken:
         name = cat.get(catalog_id(key[0]), names[key])

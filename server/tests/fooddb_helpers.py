@@ -1,4 +1,4 @@
-"""Un foods.db minuscolo e un encoder finto (niente modelli da scaricare) per i test del DB alimenti locale."""
+"""A tiny foods.db and a fake encoder (no models to download) for the local food DB tests."""
 import json
 import re
 import zlib
@@ -16,14 +16,14 @@ FOODS = [
 
 
 class FakeEncoder:
-    """Ogni parola accende una dimensione: testi con parole in comune hanno vettori vicini."""
+    """Each word lights up a dimension: texts with words in common have close vectors."""
 
     def embed(self, texts, batch_size=None):
         for t in texts:
             v = np.zeros(localdb.DIM, dtype=np.float32)
             for w in re.findall(r"\w+", t.lower()):
                 v[zlib.crc32(w.encode()) % localdb.DIM] += 1.0
-            v[0] += 0.01                                   # mai il vettore nullo
+            v[0] += 0.01                                   # never the null vector
             yield v
 
 

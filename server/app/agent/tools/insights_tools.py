@@ -1,4 +1,4 @@
-"""Tool per carico, prontezza e obiettivi nutrizionali."""
+"""Tools for load, readiness and nutrition goals."""
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
@@ -13,10 +13,10 @@ class LoadIn(BaseModel):
 
 @tool("read")
 def training_load(session: Session, a: LoadIn):
-    """Carico di allenamento e prontezza giorno per giorno: carico (minuti × intensità), acuto (7 giorni),
-    cronico (media settimanale di 4 settimane), rapporto acuto/cronico (0,8-1,3 ottimale, >1,5 rischio),
-    prontezza 0-100 da HRV, FC a riposo e sonno rispetto alla propria media, e gli avvisi attivi.
-    Usalo per decidere se spingere, mantenere o fare scarico."""
+    """Training load and readiness day by day: load (minutes × intensity), acute (7 days),
+    chronic (weekly average over 4 weeks), acute/chronic ratio (0.8-1.3 optimal, >1.5 risk),
+    readiness 0-100 from HRV, resting HR and sleep relative to your own average, and the active alerts.
+    Use it to decide whether to push, maintain or deload."""
     out = insights.load_and_readiness(session, a.days)
     out["series"] = [{k: v for k, v in s.items() if v is not None} for s in out["series"]]
     return out
@@ -28,8 +28,8 @@ class GoalDaysIn(BaseModel):
 
 @tool("read")
 def nutrition_goals(session: Session, a: GoalDaysIn):
-    """Obiettivi nutrizionali (kcal, proteine anche in g/kg, carboidrati, grassi, fibre) e quanto sono stati
-    raggiunti negli ultimi giorni, con l'avviso sulle proteine basse nei giorni di palestra."""
+    """Nutrition goals (kcal, protein also in g/kg, carbs, fat, fiber) and how well they were
+    met in the last days, with the alert on low protein on gym days."""
     return insights.goal_progress(session, a.days)
 
 
@@ -49,11 +49,11 @@ def _all_set(data: dict) -> bool:
 
 @tool("write", preview=_preview_goals)
 def set_nutrition_goals(session: Session, a: insights.Goals, frozen: dict):
-    """Imposta gli obiettivi nutrizionali giornalieri e l'obiettivo di peso (goal: healthy = dieta sana, il default;
-    cut, maintain, bulk; con target_rate_pct facoltativo). I campi non indicati tornano ai valori della dieta sana
-    (2000 kcal, proteine 50 g, carboidrati 260 g, grassi 70 g, fibre 25 g); se indichi calorie o alcuni macro, quelli
-    non indicati si dividono le kcal che avanzano, così la somma dei macro torna alle calorie).
-    Per le proteine puoi dare protein_g oppure protein_g_per_kg (calcolato sul peso più recente)."""
+    """Sets the daily nutrition goals and the weight goal (goal: healthy = healthy diet, the default;
+    cut, maintain, bulk; with optional target_rate_pct). Fields not given go back to the healthy-diet values
+    (2000 kcal, protein 50 g, carbs 260 g, fat 70 g, fiber 25 g); if you give calories or some macros, those
+    not given share the kcal left over, so the sum of the macros matches the calories).
+    For protein you can give protein_g or protein_g_per_kg (computed on the most recent weight)."""
     before = insights.get_goals(session)["goals"]
     return WriteResult(insights.save_goals(session, a), {"kind": "restore_goals", "goals": before})
 

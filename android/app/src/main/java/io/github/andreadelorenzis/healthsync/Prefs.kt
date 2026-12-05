@@ -15,12 +15,12 @@ class Prefs(context: Context) {
         get() = sp.getString("token", "") ?: ""
         set(v) = sp.edit().putString("token", v.trim()).apply()
 
-    /** FC massima del server (ultima letta), per le zone dell'app Palestra sull'orologio. */
+    /** Server max HR (last read), for the zones of the Gym app on the watch. */
     var hrMax: Int
         get() = sp.getInt("hr_max", 190)
         set(v) = sp.edit().putInt("hr_max", v).apply()
 
-    /** Fin dove è arrivata una sincronizzazione interrotta (epoch ms); 0 = nessuna da riprendere. */
+    /** How far an interrupted sync got (epoch ms); 0 = none to resume. */
     var resumeFrom: Long
         get() = sp.getLong("resume_from", 0)
         set(v) = sp.edit().putLong("resume_from", v).apply()
@@ -32,7 +32,7 @@ class Prefs(context: Context) {
         sp.edit().putString("status", msg).putLong("status_at", System.currentTimeMillis()).apply()
     }
 
-    /** Ultime sincronizzazioni, la più recente per prima: per vedere se quelle automatiche partono davvero. */
+    /** Latest syncs, most recent first: to check that the automatic ones really start. */
     data class SyncLog(val at: Long, val trigger: String, val ok: Boolean, val msg: String)
 
     val history: List<SyncLog>

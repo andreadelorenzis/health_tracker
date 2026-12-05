@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Messaggio comprensibile per gli errori più comuni del Samsung Health Data SDK. */
+/** Readable message for the most common Samsung Health Data SDK errors. */
 private fun describe(e: HealthDataException): String = when (e.errorCode) {
     ErrorCode.ERR_PLATFORM_NOT_INSTALLED -> "Samsung Health non è installato."
     ErrorCode.ERR_OLD_VERSION_PLATFORM -> "Samsung Health va aggiornato (serve la 6.30.2 o successiva)."
@@ -118,7 +118,7 @@ fun MainScreen() {
             try {
                 store.requestPermissions(ALL_PERMISSIONS, activity)
             } catch (e: ResolvablePlatformException) {
-                // es. Samsung Health da aggiornare o condizioni da accettare: Samsung mostra la sua schermata
+                // e.g. Samsung Health needs an update or terms to accept: Samsung shows its own screen
                 if (e.hasResolution) e.resolve(activity) else shError = describe(e)
             } catch (e: HealthDataException) {
                 shError = describe(e)
@@ -127,16 +127,16 @@ fun MainScreen() {
         }
     }
 
-    // rilegge i permessi ogni volta che torni nell'app (es. dopo averli cambiati in Samsung Health)
+    // re-reads permissions every time you return to the app (e.g. after changing them in Samsung Health)
     LifecycleResumeEffect(store) {
         refreshPermissions()
         history = prefs.history
         onPauseOrDispose { }
     }
 
-    // aggiorna lo stato quando il job "sincronizza ora" cambia
+    // updates the status when the "sync now" job changes
     val workInfos by SyncWorker.nowWorkFlow(context).collectAsState(initial = emptyList())
-    // RUNNING = sta sincronizzando; ENQUEUED/BLOCKED = in attesa (di rete o del nuovo tentativo dopo un errore)
+    // RUNNING = syncing; ENQUEUED/BLOCKED = waiting (for the network or for the retry after an error)
     val pending = workInfos.firstOrNull { !it.state.isFinished }
     val running = pending?.state == WorkInfo.State.RUNNING
     val waiting = pending != null && !running
@@ -244,7 +244,7 @@ fun MainScreen() {
             }
         }
 
-        // --- Orologio ---
+        // --- Watch ---
         var gymPending by remember { mutableStateOf(GymRelay.pendingCount(context)) }
         var gymResult by remember { mutableStateOf("") }
         Card(Modifier.fillMaxWidth()) {

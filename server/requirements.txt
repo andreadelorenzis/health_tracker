@@ -3,11 +3,10 @@ uvicorn==0.54.0
 sqlmodel==0.0.48
 python-multipart==0.0.33
 tzdata
-# assistente: provider OpenAI-compatibili (Ollama, LM Studio, DeepSeek...)
+# assistant: OpenAI-compatible providers (Ollama, LM Studio, DeepSeek...)
 httpx==0.28.1
-# pasti: Gemini + ricerca nel DB alimenti (locale; facoltativo: TiDB con pymysql)
+# meals: Gemini + search in the local food DB
 google-genai==2.20.0
-pymysql==1.2.3
 fastembed==0.9.1
-# server MCP in sola lettura
+# read-only MCP server
 mcp==2.3.0

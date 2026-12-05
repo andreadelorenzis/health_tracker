@@ -1,4 +1,4 @@
-"""I miei pasti: pasti salvati, registrazione con un tocco, integratori a dose fissa."""
+"""I miei pasti: saved meals, one-tap logging, fixed-dose supplements."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -88,7 +88,7 @@ def test_log_item_from_history_and_add_to_catalog(client):
     got = again["meal"]["items"][0]
     assert got["name"] == "Banana" and got["amount"] == 2 and got["amount_g"] == pytest.approx(236)
     same = client.post(f"/api/meals/items/{item['id']}/log", json={"meal_type": "spuntino", "day": "2026-11-19"}).json()
-    assert not same["created"] and [i["amount"] for i in same["meal"]["items"]] == [2, 1]     # nello stesso pasto
+    assert not same["created"] and [i["amount"] for i in same["meal"]["items"]] == [2, 1]     # in the same meal
 
     r = client.post(f"/api/meals/items/{item['id']}/to-catalog", json={"name": "Banana media"})
     assert r.status_code == 200, r.text
@@ -96,7 +96,7 @@ def test_log_item_from_history_and_add_to_catalog(client):
     assert (c["name"], c["kind"], c["default_unit"], c["default_amount"], c["food_group"]) == ("Banana media", "food", "pz", 1, "frutta")
     assert c["calories_100g"] == 89 and c["notes"] == "1 pz ≈ 118 g"
     logged = client.post(f"/api/food/catalog/{c['id']}/apply", json={"meal_type": "pranzo", "day": "2026-11-20"}).json()
-    assert logged["meal"]["items"][0]["amount_g"] == pytest.approx(118)                       # a pezzi grazie alla nota
+    assert logged["meal"]["items"][0]["amount_g"] == pytest.approx(118)                       # in pieces thanks to the note
     assert client.post(f"/api/meals/items/{item['id']}/to-catalog", json={"name": "banana media"}).status_code == 400
 
 
@@ -140,7 +140,7 @@ def test_agent_logs_catalog_item_and_saved_meal_with_undo(client, agent):
     confirm(client, ev[0]["conversation_id"], pending["id"])
     assert len(client.get("/api/meals").json()["meals"][0]["items"]) == 2
     client.post(f"/api/agent/actions/{pending['id']}/undo")
-    assert len(client.get("/api/meals").json()["meals"][0]["items"]) == 1          # tolte solo le voci aggiunte
+    assert len(client.get("/api/meals").json()["meals"][0]["items"]) == 1          # only the added items removed
 
 
 def test_agent_saves_meal_template_from_history(client, agent):

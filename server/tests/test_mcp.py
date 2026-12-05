@@ -1,4 +1,4 @@
-"""Server MCP: solo tool di lettura, token dedicato."""
+"""MCP server: read tools only, dedicated token."""
 import json
 
 import pytest
@@ -53,7 +53,7 @@ def test_call_tool_and_errors(client, mcp):
     bad = mcp("tools/call", {"name": "list_activities", "arguments": {"limit": 99999}}).json()["result"]
     assert bad["isError"] and "Argomenti non validi" in bad["content"][0]["text"]
 
-    # i tool di scrittura non esistono per l'MCP, e l'SQL resta in sola lettura
+    # write tools do not exist for the MCP, and SQL stays read-only
     write = mcp("tools/call", {"name": "delete_activity", "arguments": {"activity_id": 1}}).json()["result"]
     assert write["isError"] and "inesistente" in write["content"][0]["text"]
     sql = mcp("tools/call", {"name": "query_sql", "arguments": {"sql": "DELETE FROM run"}}).json()["result"]
@@ -63,7 +63,7 @@ def test_call_tool_and_errors(client, mcp):
 
 def test_auth(client, mcp, monkeypatch):
     assert mcp("tools/list", headers={**HEADERS, "Authorization": "Bearer sbagliato"}).status_code == 401
-    # il token della dashboard non vale per l'MCP, nemmeno con DASHBOARD_NO_TOKEN
+    # the dashboard token is not valid for the MCP, not even with DASHBOARD_NO_TOKEN
     monkeypatch.setattr(config, "DASHBOARD_NO_TOKEN", True)
     assert mcp("tools/list", headers={**HEADERS, "Authorization": "Bearer test-token"}).status_code == 401
     assert mcp("tools/list", headers={**HEADERS, "Authorization": ""}).status_code == 401
@@ -71,7 +71,7 @@ def test_auth(client, mcp, monkeypatch):
     assert mcp("tools/list").status_code == 503
 
 
-# ---------- proposte di modifica ----------
+# ---------- edit proposals ----------
 
 def test_proposals_off_by_default(mcp):
     assert config.MCP_PROPOSALS is False
@@ -91,11 +91,11 @@ def test_write_tool_creates_pending_proposal_only(client, mcp, monkeypatch):
     assert not r.get("isError"), r
     out = json.loads(r["content"][0]["text"])
     assert out["status"] == "pending" and "Elimina" in out["title"]
-    assert len(client.get("/api/activities").json()["activities"]) == 1          # niente è cambiato
+    assert len(client.get("/api/activities").json()["activities"]) == 1          # nothing changed
 
     pending = client.get("/api/agent/proposals").json()["proposals"]
     assert [p["id"] for p in pending] == [out["proposal_id"]] and pending[0]["source"] == "mcp"
-    # il token MCP non vale per la dashboard, e nessun tool MCP approva
+    # the MCP token is not valid for the dashboard, and no MCP tool approves
     assert client.get("/api/agent/proposals", headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 401
     assert client.post(f"/api/agent/proposals/{out['proposal_id']}", json={"approve": True},
                        headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 401
@@ -105,7 +105,7 @@ def test_write_tool_creates_pending_proposal_only(client, mcp, monkeypatch):
     assert client.get("/api/activities").json()["activities"] == []
     assert client.get("/api/agent/proposals").json()["proposals"] == []
     assert client.post(f"/api/agent/proposals/{out['proposal_id']}", json={"approve": True}).status_code == 400
-    client.post(f"/api/agent/actions/{a['id']}/undo")                           # annullabile come in chat
+    client.post(f"/api/agent/actions/{a['id']}/undo")                           # undoable as in chat
     assert len(client.get("/api/activities").json()["activities"]) == 1
 
 

@@ -1,4 +1,4 @@
-"""Adapter OpenAI-compatibile, con un server finto (httpx.MockTransport): nessuna rete."""
+"""OpenAI-compatible adapter, with a fake server (httpx.MockTransport): no network."""
 import json
 
 import httpx
@@ -56,7 +56,7 @@ def test_no_key_no_header_and_arguments_as_object():
         {"function": {"name": "list_activities", "arguments": {"limit": 1}}}]}))
     turn = p.complete("s", [Msg(role="user", text="x")], SPEC)
     assert "authorization" not in seen[0].headers
-    assert turn.tool_calls[0].args == {"limit": 1} and turn.tool_calls[0].id          # id generato
+    assert turn.tool_calls[0].args == {"limit": 1} and turn.tool_calls[0].id          # generated id
 
 
 @pytest.mark.parametrize("content,expected", [
@@ -92,5 +92,5 @@ def test_registry_entry_needs_base_url():
     entry = registry.ModelEntry(id="local", label="Locale", provider="openai_compat", model="qwen3:1.7b")
     assert "base_url" in entry.problem()
     entry.base_url = "http://localhost:11434/v1"
-    assert entry.problem() is None                       # la chiave è facoltativa
+    assert entry.problem() is None                       # the key is optional
     assert isinstance(registry.get_provider(entry), OpenAICompatProvider)

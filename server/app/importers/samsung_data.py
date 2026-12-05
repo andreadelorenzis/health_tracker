@@ -1,11 +1,11 @@
-"""Import di tutto il resto dell'export di Samsung Health: sonno, metriche e righe grezze.
+"""Import of everything else in the Samsung Health export: sleep, metrics and raw rows.
 
-- Sonno: sessioni e fasi (tabelle SleepSession / SleepStage).
-- Metriche: i dataset conosciuti diventano serie nella tabella Metric (catalogo in healthdata/catalog.py);
-  le serie fini arrivano dai file JSON "binning_data" collegati alle righe.
-- Grezzi: ogni riga di ogni CSV finisce anche in RawRecord così com'è, per non perdere nessuna colonna.
+- Sleep: sessions and stages (SleepSession / SleepStage tables).
+- Metrics: known datasets become series in the Metric table (catalog in healthdata/catalog.py);
+  fine-grained series come from the "binning_data" JSON files linked to the rows.
+- Raw: every row of every CSV also ends up in RawRecord as it is, so no column is lost.
 
-Si può ripetere: le chiavi (id esterno, metrica + istante, dataset + id) evitano i doppioni.
+It can be repeated: the keys (external id, metric + instant, dataset + id) prevent duplicates.
 """
 import csv
 import io
@@ -23,7 +23,7 @@ from ..timeutil import to_utc_naive
 
 SOURCE = "samsung_export"
 CSV_NAME = re.compile(r"(?:^|[/\\])(com\.samsung\.s?health\.[A-Za-z0-9_.]+?)\.\d+\.csv$")
-# niente dati di salute qui dentro; gli allenamenti li importa samsung_export.py
+# no health data in here; workouts are imported by samsung_export.py
 SKIP_RAW = {"com.samsung.shealth.preferences", "com.samsung.shealth.service_preferences",
             "com.samsung.shealth.badge", "com.samsung.shealth.social.service_status",
             "com.samsung.shealth.exercise"}
@@ -32,7 +32,7 @@ DAY_MS = 60_000
 
 
 def parse_csv(raw: bytes) -> list[dict]:
-    """Righe di un CSV dell'export. Salta la riga di metadati e toglie i prefissi 'com.samsung...' dalle colonne."""
+    """Rows of an export CSV. Skips the metadata row and strips the 'com.samsung...' prefixes from the columns."""
     lines = raw.decode("utf-8-sig", errors="replace").splitlines()
     if lines and re.match(r"^com\.samsung\.[\w.]+,\d+", lines[0]):
         lines = lines[1:]
@@ -58,7 +58,7 @@ def _num(v) -> float | None:
 
 
 def _dt(v) -> datetime | None:
-    """Data dell'export (stringa UTC oppure millisecondi) -> UTC naive."""
+    """Export date (UTC string or milliseconds) -> naive UTC."""
     if v in (None, ""):
         return None
     if isinstance(v, (int, float)) or re.fullmatch(r"\d{11,}", str(v)):
@@ -75,7 +75,7 @@ def _dt(v) -> datetime | None:
 
 
 class _Collector:
-    """Raccoglie i punti delle metriche, tenendo un solo valore per (metrica, istante)."""
+    """Collects the metric points, keeping a single value per (metric, instant)."""
 
     def __init__(self):
         self.points: dict[tuple[str, datetime], float] = {}
@@ -94,7 +94,7 @@ class _Collector:
 
 
 def import_health_data(session: Session, reader) -> dict:
-    """reader: ExportReader di samsung_export.py. Ritorna un riepilogo di cosa è stato importato."""
+    """reader: ExportReader from samsung_export.py. Returns a summary of what was imported."""
     csvs = {m.group(1): n for n in reader.names if (m := CSV_NAME.search(n))}
     json_index = {re.split(r"[/\\]", n)[-1]: n for n in reader.names if n.endswith(".json")}
 
@@ -111,7 +111,7 @@ def import_health_data(session: Session, reader) -> dict:
 
     c = _Collector()
 
-    # --- cuore ---
+    # --- heart ---
     for r in rows_of("com.samsung.shealth.tracker.heart_rate"):
         bins = load(r.get("binning_data"))
         if isinstance(bins, list) and bins:
@@ -132,7 +132,7 @@ def import_health_data(session: Session, reader) -> dict:
         if len(hrs) >= 2:
             c.put("hr_recovery", _dt(r.get("start_time")), hrs[0] - min(hrs), lo=0, hi=150)
 
-    # --- sonno e recupero ---
+    # --- sleep and recovery ---
     for r in rows_of("com.samsung.health.respiratory_rate"):
         bins = [b for b in (load(r.get("binning_data")) or []) if _num(b.get("respiratory_rate"))]
         for b in bins:
@@ -150,7 +150,7 @@ def import_health_data(session: Session, reader) -> dict:
         day = _dt(r.get("day_time"))
         c.put("ages_index", day and day.replace(hour=0, minute=0, second=0, microsecond=0), r.get("score"), lo=0)
 
-    # --- attività (riepiloghi giornalieri: può esserci più di una riga per giorno, teniamo il massimo) ---
+    # --- activity (daily summaries: there can be more than one row per day, we keep the max) ---
     for r in rows_of("com.samsung.shealth.activity.day_summary"):
         day = _dt(r.get("day_time"))
         c.put("steps", day, r.get("step_count"), True, lo=0)
@@ -167,10 +167,10 @@ def import_health_data(session: Session, reader) -> dict:
         c.put("floors", _dt(r.get("day_time")), r.get("floor_count"), True, lo=0)
     for r in rows_of("com.samsung.shealth.step_daily_trend"):
         day = _dt(r.get("day_time"))
-        if r.get("source_type") != "-2" or day is None:   # -2 = tutte le fonti combinate
+        if r.get("source_type") != "-2" or day is None:   # -2 = all sources combined
             continue
         c.put("steps", day, r.get("count"), True, lo=0)
-        midnight = day.replace(tzinfo=config.LOCAL_TZ)     # day_time è il giorno locale
+        midnight = day.replace(tzinfo=config.LOCAL_TZ)     # day_time is the local day
         for i, b in enumerate(load(r.get("binning_data")) or []):
             if (n := _num(b.get("count"))) and n > 0:
                 c.put("steps_10min", to_utc_naive(midnight + timedelta(minutes=10 * i)), n)
@@ -178,7 +178,7 @@ def import_health_data(session: Session, reader) -> dict:
         for b in load(r.get("binning_data")) or []:
             c.put("movement", _dt(b.get("start_time")), b.get("activity_level"), lo=0)
 
-    # --- corpo ---
+    # --- body ---
     for r in rows_of("com.samsung.health.weight"):
         ts = _dt(r.get("start_time"))
         for col in ("weight", "height", "body_fat", "body_fat_mass", "skeletal_muscle_mass", "muscle_mass",
@@ -190,7 +190,7 @@ def import_health_data(session: Session, reader) -> dict:
     metric_rows = c.rows()
     service.upsert_metrics(session, metric_rows)
 
-    # --- sonno ---
+    # --- sleep ---
     stages = defaultdict(list)
     for r in rows_of("com.samsung.health.sleep_stage"):
         a, b, stage = _dt(r.get("start_time")), _dt(r.get("end_time")), SLEEP_STAGES.get(r.get("stage", ""))
@@ -214,7 +214,7 @@ def import_health_data(session: Session, reader) -> dict:
         sleep_counts[status] += 1
         sleep_counts["stages"] += len(stages.get(uid, []))
 
-    # --- righe grezze ---
+    # --- raw rows ---
     raw_counts = {}
     for dataset, name in sorted(csvs.items()):
         if dataset in SKIP_RAW:
@@ -224,12 +224,12 @@ def import_health_data(session: Session, reader) -> dict:
             rows.append({"dataset": dataset, "external_id": r.get("datauuid") or f"row{i}",
                          "start_time": _dt(r.get("start_time") or r.get("day_time") or r.get("create_time")),
                          "data": json.dumps(r, ensure_ascii=False)})
-        # stessa chiave due volte nello stesso file: vince l'ultima
+        # same key twice in the same file: the last one wins
         unique = list({row["external_id"]: row for row in rows}.values())
         if unique:
             raw_counts[dataset] = service.upsert_raw(session, unique)
 
-    # --- censimento dei file JSON collegati (serie fini, dettagli) ---
+    # --- census of the linked JSON files (fine-grained series, details) ---
     json_files: dict[str, dict] = defaultdict(lambda: {"files": 0})
     for n in reader.names:
         parts = re.split(r"[/\\]", n)

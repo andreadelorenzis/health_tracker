@@ -1,4 +1,4 @@
-"""Punteggio dell'alimentazione: componenti con valori calcolati a mano."""
+"""Nutrition score: components with hand-computed values."""
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -49,16 +49,16 @@ def test_weekly_score_from_food_groups(client):
     assert comps["verdura"] == 10 and comps["frutta"] == 10 and comps["legumi_frutta_secca"] == 0
     assert comps["integrali"] == 10 and comps["fibre"] == 10 and comps["pesce"] == 0
     assert comps["carne_rossa"] == 10 and comps["zuccheri"] == 10 and comps["alcol"] == 10
-    assert comps["macro"] == pytest.approx(6.7)                                 # grassi al 7%: sotto il 20% di 13 punti
+    assert comps["macro"] == pytest.approx(6.7)                                 # fat at 7%: 13 points below 20%
     assert last["health"]["score"] == 77
     goal = last["goal"]
     assert goal["score"] == 100 and {c["key"] for c in goal["components"]} == {"energia", "costanza"}
-    assert goal["note"]                                                         # niente peso né proteine: ridistribuito
+    assert goal["note"]                                                         # no weight nor protein: redistributed
     assert last["total"] == 88
 
 
 def test_default_healthy_goal_ignores_default_calories(client):
-    """Senza obiettivi: dieta sana; le 2000 kcal predefinite non contano, le proteine in g/kg sì (0,8-1,6)."""
+    """Without goals: healthy diet; the default 2000 kcal do not count, protein in g/kg does (0.8-1.6)."""
     client.post("/api/gym/measurements", json={"kind": "weight", "value": 70})
     start = last_week_start()
     for d in range(4):
@@ -68,7 +68,7 @@ def test_default_healthy_goal_ignores_default_calories(client):
     assert out["goal"] == "healthy" and goal["goal"] == "healthy"
     comps = {c["key"]: c for c in goal["components"]}
     assert set(comps) == {"proteine"} and comps["proteine"]["target"] == "0,8–1,6"
-    assert comps["proteine"]["score"] == 30                                     # 58 g / 70 kg = 0,83 g/kg
+    assert comps["proteine"]["score"] == 30                                     # 58 g / 70 kg = 0.83 g/kg
 
 
 def test_score_needs_four_days(client):

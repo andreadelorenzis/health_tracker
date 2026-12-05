@@ -1,1 +1,1 @@
-"""Sonno, metriche di salute e dati grezzi (export di Samsung Health e sincronizzazione)."""
+"""Sleep, health metrics and raw data (Samsung Health export and sync)."""

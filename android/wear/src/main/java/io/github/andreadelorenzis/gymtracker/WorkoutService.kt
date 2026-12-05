@@ -51,15 +51,15 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 
 /**
- * Servizio in primo piano durante l'allenamento:
- * - "attività in corso" di Wear OS: l'icona sul quadrante e nella schermata delle app riporta all'allenamento,
- *   come per la corsa;
- * - misura battito e calorie con Health Services (esercizio "pesi"), come l'app Allenamento di Samsung Health, anche
- *   a schermo spento: FC media e massima di ogni serie, pagina Dati, riepilogo finale, avviso sopra la soglia.
- *   Se Health Services non c'è, o un'altra app (es. Samsung Health) ha già un allenamento in corso, legge il battito
- *   dal sensore, senza calorie;
- * - dopo un crash Android lo riavvia (START_STICKY): riprende l'esercizio di Health Services ancora attivo, oppure ne
- *   avvia uno nuovo sommando le calorie già salvate. Il battito resta in hr/<id>.csv, le calorie nelle preferenze.
+ * Foreground service during the workout:
+ * - Wear OS "ongoing activity": the icon on the watch face and in the app list leads back to the workout,
+ *   as for a run;
+ * - measures heart rate and calories with Health Services ("weights" exercise), like the Samsung Health Exercise app, even
+ *   with the screen off: average and max HR of each set, Data page, final summary, alert above the threshold.
+ *   If Health Services is missing, or another app (e.g. Samsung Health) already has a workout in progress, it reads heart rate
+ *   from the sensor, without calories;
+ * - after a crash Android restarts it (START_STICKY): it resumes the Health Services exercise still active, or
+ *   starts a new one adding the calories already saved. Heart rate stays in hr/<id>.csv, calories in the preferences.
  */
 class WorkoutService : Service(), SensorEventListener {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -99,7 +99,7 @@ class WorkoutService : Service(), SensorEventListener {
             .setSilent(true)
             .setContentIntent(open)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        // il cronometro dell'attività in corso parte dall'inizio dell'allenamento
+        // the ongoing-activity timer starts from the beginning of the workout
         val base = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - started.toEpochMilli()).coerceAtLeast(0)
         val status = Status.Builder()
             .addTemplate("#name# · #time#")
@@ -124,7 +124,7 @@ class WorkoutService : Service(), SensorEventListener {
         }
     }
 
-    /** Ogni 5 s chiede al telefono se l'allenamento è cambiato sul server (dashboard): così si aggiorna da solo. */
+    /** Every 5 s asks the phone whether the workout changed on the server (dashboard): so it updates by itself. */
     private fun startPolling() {
         if (polling) return
         polling = true
@@ -162,12 +162,12 @@ class WorkoutService : Service(), SensorEventListener {
                 return false
             }
             ExerciseTrackedStatus.OWNED_EXERCISE_IN_PROGRESS -> {
-                if (store.hasCaloriesBase(id)) {          // ripresa dopo un crash: l'esercizio è ancora attivo
+                if (store.hasCaloriesBase(id)) {          // resume after a crash: the exercise is still active
                     client.setUpdateCallback(callback)
                     Log.i(TAG, "esercizio ripreso")
                     return true
                 }
-                client.endExercise()                      // rimasto da un allenamento precedente
+                client.endExercise()                      // left over from a previous workout
             }
         }
         val caps = client.getCapabilities()
@@ -177,10 +177,10 @@ class WorkoutService : Service(), SensorEventListener {
         if (DataType.HEART_RATE_BPM !in supported) return false
         val types = buildSet<DataType<*, *>> {
             add(DataType.HEART_RATE_BPM)
-            // le calorie richiedono il riconoscimento attività
+            // calories require activity recognition
             if (DataType.CALORIES_TOTAL in supported && granted(Manifest.permission.ACTIVITY_RECOGNITION)) add(DataType.CALORIES_TOTAL)
         }
-        store.saveCaloriesBase(id, store.calories(id) ?: 0.0)   // nuovo esercizio: le calorie già contate si sommano
+        store.saveCaloriesBase(id, store.calories(id) ?: 0.0)   // new exercise: the calories already counted are added
         client.setUpdateCallback(callback)
         client.startExercise(ExerciseConfig.builder(type).setDataTypes(types)
             .setIsAutoPauseAndResumeEnabled(false).setIsGpsEnabled(false).build())
@@ -213,7 +213,7 @@ class WorkoutService : Service(), SensorEventListener {
         if (now - lastKcalSave >= 30_000) { lastKcalSave = now; store.saveCalories(id, total) }
     }
 
-    // ---------- sensore (riserva) ----------
+    // ---------- sensor (fallback) ----------
 
     private fun startRawSensor() {
         if (listening) return
@@ -231,14 +231,14 @@ class WorkoutService : Service(), SensorEventListener {
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
-    // ---------- battito: serie, file, avviso ----------
+    // ---------- heart rate: sets, file, alert ----------
 
     private fun onBpm(ts: Long, bpm: Int) {
         if (bpm !in 30..230) return
         heartRate.value = bpm
         synchronized(log) { log += ts to bpm; if (log.size > 20_000) log.removeAt(0) }
         val store = Store(this)
-        // un punto ogni 5 s: grafico, pagina Dati e invio al telefono a fine allenamento
+        // one point every 5 s: chart, Data page and upload to the phone at the end of the workout
         sessionId?.let { id -> if (ts - lastSaved >= 5_000) { lastSaved = ts; runCatching { store.appendHr(id, ts, bpm) } } }
         val limit = store.hrAlert
         val now = System.currentTimeMillis()
@@ -270,25 +270,25 @@ class WorkoutService : Service(), SensorEventListener {
         private const val CHANNEL = "workout"
         private const val NOTIFICATION_ID = 7
 
-        /** Android 16 (Wear OS 6) sostituisce BODY_SENSORS con il permesso health per il battito. */
+        /** Android 16 (Wear OS 6) replaces BODY_SENSORS with the health permission for heart rate. */
         val HEART_RATE_PERMISSION: String =
             if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
 
         val heartRate = MutableStateFlow<Int?>(null)
-        /** Calorie dell'allenamento in corso; null se l'orologio non le misura. */
+        /** Calories of the workout in progress; null if the watch does not measure them. */
         val calories = MutableStateFlow<Double?>(null)
         private val log = mutableListOf<Pair<Long, Int>>()
 
-        /** FC media e massima tra due istanti (per la serie appena completata). */
+        /** Average and max HR between two instants (for the set just completed). */
         fun hrBetween(fromMs: Long, toMs: Long): Pair<Double, Int>? = synchronized(log) {
             val v = log.filter { it.first in fromMs..toMs }.map { it.second }
             if (v.isEmpty()) null else v.average() to v.max()
         }
 
-        /** Salva subito le ultime calorie (prima dell'invio finale). */
+        /** Saves the latest calories right away (before the final upload). */
         fun flushCalories(store: Store, id: String) { calories.value?.let { store.saveCalories(id, it) } }
 
-        /** Pausa e ripresa dell'allenamento: anche l'esercizio di Health Services (se è nostro). */
+        /** Pause and resume of the workout: the Health Services exercise too (if it is ours). */
         fun setPaused(context: Context, paused: Boolean) {
             val app = context.applicationContext
             CoroutineScope(Dispatchers.Default).launch {

@@ -1,4 +1,4 @@
-// Attività: tutte le sessioni (corse, camminate automatiche, palestra…), per periodo e nel calendario.
+// Activities: all sessions (runs, automatic walks, gym…), by period and in the calendar.
 import { html, signal, computed, useState, ls, ss, todayKey, addDays, addMonths, dateOf, weekStart, cap, n0, n1, short, F, hmS, km, useApi, go,
   PageHead, Panel, Seg, Bars, Meter, Kv, Wait } from "../lib.js";
 import { actType } from "../acts.js";
@@ -23,7 +23,7 @@ function compute(all) {
   const from = buckets[0], to = p.step(last, 1);
   const inWin = list.filter((a) => keyA(a) >= from && keyA(a) < to);
   const mins = buckets.map((b) => inWin.filter((a) => p.bucket(keyA(a)) === b).reduce((s, a) => s + (a.duration_s || 0), 0) / 60);
-  // la media conta i periodi fino a oggi, non quelli prima della prima attività
+  // the average counts the periods up to today, not those before the first activity
   const firstKey = all.length ? p.bucket(keyA(all[all.length - 1])) : today;
   const past = buckets.filter((b) => b <= today && b >= firstKey).length || 1;
   let shown, caption;

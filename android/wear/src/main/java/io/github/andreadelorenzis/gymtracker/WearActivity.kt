@@ -96,10 +96,10 @@ private val HEART = Color(0xFFFF5A5F)
 private val SURFACE = Color(0xFF1F2124)
 private val SURFACE_2 = Color(0xFF2C2F33)
 private val MUTED = Color(0xFF9AA0A6)
-/** Colori delle zone Z1-Z5 (indice 0 = sotto la zona 1). */
+/** Colors of zones Z1-Z5 (index 0 = below zone 1). */
 private val ZONE_COLORS = listOf(Color(0xFFBDC1C6), Color(0xFF8AB4F8), Color(0xFF34A853), Color(0xFFFBBC04), Color(0xFFFA7B17), Color(0xFFEA4335))
 
-/** Schermate fuori dall'allenamento. */
+/** Screens outside the workout. */
 private sealed interface Screen {
     data object Home : Screen
     data class Program(val id: Int) : Screen
@@ -109,24 +109,24 @@ private sealed interface Screen {
     data class HistoryItem(val id: String) : Screen
 }
 
-/** Schermate sopra le pagine dell'allenamento. */
+/** Screens on top of the workout pages. */
 private sealed interface Overlay {
     data class Edit(val ex: Int) : Overlay
     data class Detail(val ex: Int) : Overlay
 }
 
 /**
- * App dell'orologio: allenamento al polso.
- * - Home: i programmi (arrivano dal telefono); toccandone uno: ▶ avvia, obiettivi (serie, ripetizioni, kg solo su
- *   questo orologio), impostazioni.
- * - Allenamento, pagine a scatto: riepilogo (in cima) · dati (durata, battito con zona, calorie) · esercizio attivo
- *   (all'avvio) · esercizi successivi.
- *   Indietro mette in pausa: Riprendi o Termina, come per la corsa. Termina apre il riepilogo dell'allenamento.
- * Gli esercizi si decidono nel builder della dashboard: sull'orologio si cambiano solo serie, ripetizioni e kg,
- * e al telefono va solo l'allenamento registrato.
+ * Watch app: workout on the wrist.
+ * - Home: the programs (they come from the phone); tapping one: ▶ starts, targets (sets, reps, kg only on
+ *   this watch), settings.
+ * - Workout, snapping pages: summary (top) · data (duration, heart rate with zone, calories) · active exercise
+ *   (at start) · next exercises.
+ *   Back pauses: Resume or End, as for a run. End opens the workout summary.
+ * Exercises are decided in the dashboard builder: on the watch only sets, reps and kg change,
+ * and only the recorded workout goes to the phone.
  */
 class WearActivity : ComponentActivity() {
-    // battito e notifica dell'attività in corso: appena concessi, il servizio riparte e li usa
+    // heart rate and ongoing-activity notification: as soon as they are granted, the service restarts and uses them
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (Store(this).active() != null) WorkoutService.start(this)
     }
@@ -135,7 +135,7 @@ class WearActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val needed = buildList {
             add(WorkoutService.HEART_RATE_PERMISSION)
-            add(android.Manifest.permission.ACTIVITY_RECOGNITION)   // calorie di Health Services
+            add(android.Manifest.permission.ACTIVITY_RECOGNITION)   // Health Services calories
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(android.Manifest.permission.POST_NOTIFICATIONS)
         }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isNotEmpty()) askPermissions.launch(needed.toTypedArray())
@@ -150,7 +150,7 @@ private fun WearApp() {
     val version by Store.version.collectAsState()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     LaunchedEffect(Unit) { if (store.active() != null) WorkoutService.start(ctx) }
-    // a ogni ritorno sull'app (non solo all'avvio) si chiede al telefono se c'è un allenamento in corso sul server
+    // at every return to the app (not only at start) the phone is asked whether a workout is in progress on the server
     LifecycleResumeEffect(Unit) {
         val job = CoroutineScope(Dispatchers.IO).launch { WearLink.hello(ctx) }
         onPauseOrDispose { job.cancel() }
@@ -158,7 +158,7 @@ private fun WearApp() {
     val active = remember(version) { store.active() }
     val summary = remember(version) { store.summary() }
 
-    // schermo acceso durante l'allenamento (se scelto nelle impostazioni)
+    // screen on during the workout (if chosen in the settings)
     val keepOn = active != null && store.keepScreenOn
     DisposableEffect(keepOn) {
         val w = (ctx as? Activity)?.window
@@ -199,12 +199,12 @@ private fun WearApp() {
     }
 }
 
-// ---------- persistenza: ogni modifica si salva e parte verso il telefono ----------
+// ---------- persistence: every change is saved and sent to the phone ----------
 
 private fun persist(ctx: android.content.Context, store: Store, s: JSONObject) {
-    store.save(s)                                   // prima sul disco dell'orologio: resta anche se l'app si chiude
+    store.save(s)                                   // first on the watch disk: it stays even if the app closes
     val copy = JSONObject(s.toString())
-    CoroutineScope(Dispatchers.IO).launch { WearLink.push(ctx, store, copy) }   // se il telefono non c'è, riprova più tardi
+    CoroutineScope(Dispatchers.IO).launch { WearLink.push(ctx, store, copy) }   // if the phone is not there, retry later
 }
 
 private fun JSONObject.setsList(): List<JSONObject> = Plan.sets(this).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
@@ -214,7 +214,7 @@ private fun templateExercises(t: JSONObject): List<JSONObject> = (0 until (t.opt
     (0 until exs.length()).map { exs.getJSONObject(it) }
 }
 
-/** "8 rip × 70 kg" (o "30 s"): il fatto per le serie completate, altrimenti l'obiettivo. */
+/** "8 reps × 70 kg" (or "30 s"): the done value for completed sets, otherwise the target. */
 private fun setText(st: JSONObject): String {
     val timed = Plan.timed(st)
     val v1 = Plan.value(st, if (timed) "duration_s" else "reps")?.let { Plan.fmt(it) + if (timed) " s" else " rip" } ?: "–"
@@ -222,9 +222,9 @@ private fun setText(st: JSONObject): String {
     return listOfNotNull(v1, v2).joinToString(" × ")
 }
 
-// ---------- home, programma, obiettivi, impostazioni ----------
+// ---------- home, program, targets, settings ----------
 
-/** Lista con scorrimento a ghiera e il tempo in alto. */
+/** List with bezel scrolling and the time at the top. */
 @Composable
 private fun WatchList(content: ScalingLazyListScope.() -> Unit) {
     val state = rememberScalingLazyListState()
@@ -254,8 +254,8 @@ private fun Home(store: Store, version: Int, onHistory: () -> Unit, open: (Int) 
                     if (resuming) return@ProgramCard
                     resuming = true
                     scope.launch(Dispatchers.IO) {
-                        // si chiede la versione aggiornata (la dashboard può essere andata avanti); se il telefono non
-                        // risponde entro pochi secondi si riprende dall'ultima copia ricevuta
+                        // ask for the updated version (the dashboard may have moved on); if the phone does not
+                        // answer within a few seconds, resume from the last copy received
                         store.resumeAt = System.currentTimeMillis()
                         WearLink.hello(ctx)
                         delay(8000)
@@ -282,7 +282,7 @@ private fun Home(store: Store, version: Int, onHistory: () -> Unit, open: (Int) 
     }
 }
 
-/** "Esercizio 3 di 6 · Panca piana": dove è arrivato l'allenamento da continuare. */
+/** "Exercise 3 of 6 · Bench press": where the workout to continue got to. */
 private fun resumeLabel(s: JSONObject): String {
     val c = JSONObject(s.toString()).also { Plan.initCur(it) }.let { Plan.cur(it) }
     val n = Plan.exercises(s).length()
@@ -301,7 +301,7 @@ private fun ProgramCard(name: String, sub: String, preview: String, highlight: B
     }
 }
 
-/** Pagina del programma: nome, numero di esercizi; obiettivi · ▶ · impostazioni. */
+/** Program page: name, number of exercises; targets · ▶ · settings. */
 @Composable
 private fun ProgramPage(store: Store, t: JSONObject, version: Int, onPlay: () -> Unit, onGoals: () -> Unit, onSettings: () -> Unit) {
     val count = templateExercises(t).size
@@ -325,7 +325,7 @@ private fun ProgramPage(store: Store, t: JSONObject, version: Int, onPlay: () ->
     }
 }
 
-/** Obiettivi del programma, solo su questo orologio: serie, ripetizioni e kg di ogni esercizio. */
+/** Program targets, on this watch only: sets, reps and kg of each exercise. */
 @Composable
 private fun Goals(store: Store, t: JSONObject, version: Int) {
     val id = t.optInt("id")
@@ -368,7 +368,7 @@ private fun Goals(store: Store, t: JSONObject, version: Int) {
     }
 }
 
-/** Impostazioni dell'app (valgono per tutti i programmi). */
+/** App settings (apply to all programs). */
 @Composable
 private fun Settings(store: Store, version: Int) {
     val alerts = listOf(0) + (150..190 step 5).toList()
@@ -394,7 +394,7 @@ private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
     }
 }
 
-// ---------- allenamento ----------
+// ---------- workout ----------
 
 @Composable
 private fun Workout(store: Store, s: JSONObject, version: Int) {
@@ -406,12 +406,12 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
 
     val c = Plan.cur(s)
     val n = Plan.exercises(s).length()
-    // pagine: 0 riepilogo · 1 dati · 2 esercizio attivo · poi gli esercizi da fare
+    // pages: 0 summary · 1 data · 2 active exercise · then the exercises to do
     val upcoming = remember(version) { (0 until n).filter { it != c && !Plan.finished(Plan.ex(s, it)) } }
     val pageCount = ACTIVE_PAGE + 1 + upcoming.size
     val pager = rememberPagerState(initialPage = ACTIVE_PAGE) { pageCount }
 
-    // tornando sull'app (dalla home o dal quadrante) si riparte dall'esercizio attivo
+    // coming back to the app (from the home or the watch face) restarts from the active exercise
     LifecycleResumeEffect(Unit) {
         scope.launch { pager.scrollToPage(ACTIVE_PAGE) }
         onPauseOrDispose { }
@@ -440,7 +440,7 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
                 onEnd = {
                     Plan.resumeWorkout(s)
                     Plan.finish(s, null, s.optString("notes"))
-                    WorkoutService.flushCalories(store, s.getString("id"))   // l'invio finale porta le calorie aggiornate
+                    WorkoutService.flushCalories(store, s.getString("id"))   // the final upload carries the updated calories
                     store.saveSummary(s)
                     save()
                     WorkoutService.stop(ctx)
@@ -452,8 +452,8 @@ private fun Workout(store: Store, s: JSONObject, version: Int) {
 private const val ACTIVE_PAGE = 2
 
 /**
- * Dati dell'allenamento come nell'app Allenamento di Samsung Health: durata senza pause, battito colorato per zona,
- * calorie, FC media e massima. Le zone usano la FC massima della dashboard (arriva dal telefono).
+ * Workout data as in the Samsung Health Exercise app: duration without pauses, heart rate colored by zone,
+ * calories, average and max HR. Zones use the dashboard max HR (it comes from the phone).
  */
 @Composable
 private fun DataPage(store: Store, s: JSONObject) {
@@ -462,7 +462,7 @@ private fun DataPage(store: Store, s: JSONObject) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
     val hrMax = remember { store.hrMax }
-    // media e massimo dai punti salvati (uno ogni 5 s), riletti ogni 5 s
+    // average and max from the saved points (one every 5 s), re-read every 5 s
     val points = remember(now / 5000) { store.hr(s.optString("id")) }
     val zone = hr?.let { HrZones.of(it, hrMax) } ?: 0
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -482,7 +482,7 @@ private fun DataPage(store: Store, s: JSONObject) {
     }
 }
 
-/** Cinque segmenti colorati, quello della zona attuale più alto. */
+/** Five colored segments, the current zone's one taller. */
 @Composable
 private fun ZoneBar(zone: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -494,7 +494,7 @@ private fun ZoneBar(zone: Int) {
     }
 }
 
-/** Tempo in ogni zona (riepilogo finale). */
+/** Time in each zone (final summary). */
 @Composable
 private fun ZoneTimes(points: List<Pair<Long, Int>>, hrMax: Int) {
     val t = HrZones.times(points, hrMax)
@@ -513,7 +513,7 @@ private fun ZoneTimes(points: List<Pair<Long, Int>>, hrMax: Int) {
     }
 }
 
-/** Battito e durata, sempre visibili, curvi lungo il bordo in alto. */
+/** Heart rate and duration, always visible, curved along the top edge. */
 @Composable
 private fun StatusBar(s: JSONObject) {
     val hr by WorkoutService.heartRate.collectAsState()
@@ -526,7 +526,7 @@ private fun StatusBar(s: JSONObject) {
     )
 }
 
-/** Pagine a scatto; la corona/ghiera gira una pagina alla volta. */
+/** Snapping pages; the crown/bezel turns one page at a time. */
 @Composable
 private fun PagerWithCrown(pager: PagerState, pageCount: Int, page: @Composable (Int) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -542,7 +542,7 @@ private fun PagerWithCrown(pager: PagerState, pageCount: Int, page: @Composable 
         }
         true
     }.focusRequester(focus).focusable()) { p ->
-        // in alto lo spazio per battito e durata curvi
+        // room at the top for the curved heart rate and duration
         Box(Modifier.fillMaxSize().padding(top = 42.dp, bottom = 10.dp), contentAlignment = Alignment.Center) { page(p) }
     }
 }
@@ -558,7 +558,7 @@ private fun PageDots(current: Int, count: Int) {
     }
 }
 
-/** Esercizio attivo: serie (✎ per cambiarle), obiettivo della serie, annulla / completa / prossimo esercizio. */
+/** Active exercise: sets (✎ to change them), target of the set, undo / complete / next exercise. */
 @Composable
 private fun ActivePage(store: Store, s: JSONObject, c: Int, onChange: () -> Unit, onEdit: (Int) -> Unit) {
     val ctx = LocalContext.current
@@ -578,7 +578,7 @@ private fun ActivePage(store: Store, s: JSONObject, c: Int, onChange: () -> Unit
     val normal = sets.count { it.optString("set_type") != "warmup" }
     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (Plan.grouped(e)) Plan.giro(s, c).let { (n, tot) -> Text("CIRCUITO · GIRO $n DI $tot", fontSize = 9.sp, color = ACCENT, letterSpacing = 1.sp) }
+        if (Plan.grouped(e)) Plan.roundOf(s, c).let { (n, tot) -> Text("CIRCUITO · GIRO $n DI $tot", fontSize = 9.sp, color = ACCENT, letterSpacing = 1.sp) }
         Text(e.optString("name"), fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val label = when {
@@ -607,7 +607,7 @@ private fun ActivePage(store: Store, s: JSONObject, c: Int, onChange: () -> Unit
     }
 }
 
-/** Ripetizioni × kg della serie attiva (solo da leggere: si cambiano con ✎). */
+/** Reps × kg of the active set (read only: changed with ✎). */
 @Composable
 private fun ValuesPill(st: JSONObject) {
     val timed = Plan.timed(st)
@@ -625,7 +625,7 @@ private fun ValuesPill(st: JSONObject) {
     }
 }
 
-/** Esercizio successivo: numero di serie e ✎ (serie, poi ripetizioni e kg di ognuna). */
+/** Next exercise: number of sets and ✎ (sets, then reps and kg of each). */
 @Composable
 private fun UpcomingPage(s: JSONObject, i: Int, onEdit: () -> Unit) {
     val e = Plan.ex(s, i)
@@ -641,7 +641,7 @@ private fun UpcomingPage(s: JSONObject, i: Int, onEdit: () -> Unit) {
     }
 }
 
-/** Riepilogo: tutti gli esercizi, con l'attivo e i completati in evidenza. Tocco per il dettaglio. */
+/** Summary: all exercises, with the active and completed ones highlighted. Tap for the detail. */
 @Composable
 private fun SummaryPage(s: JSONObject, c: Int, onOpen: (Int) -> Unit) {
     val n = Plan.exercises(s).length()
@@ -666,7 +666,7 @@ private fun SummaryPage(s: JSONObject, c: Int, onOpen: (Int) -> Unit) {
     }
 }
 
-/** Riga di una serie: numero (R = riscaldamento, ✓ = fatta), ripetizioni × kg, battito medio. */
+/** Row of a set: number (W = warm-up, ✓ = done), reps × kg, average heart rate. */
 @Composable
 private fun SetRow(st: JSONObject, number: Int, onClick: (() -> Unit)? = null) {
     val warm = st.optString("set_type") == "warmup"
@@ -683,8 +683,8 @@ private fun SetRow(st: JSONObject, number: Int, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Numeri delle serie: le serie di riscaldamento non contano. */
-/** Serie fatta di un circuito nel riepilogo: esercizio e valori sulla stessa riga. */
+/** Set numbers: warm-up sets do not count. */
+/** Done set of a circuit in the summary: exercise and values on the same row. */
 @Composable
 private fun CircuitRow(name: String, st: JSONObject) {
     Row(Modifier.fillMaxWidth().background(SURFACE, RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
@@ -702,7 +702,7 @@ private fun setNumbers(sets: List<JSONObject>): List<Int> {
     return sets.map { if (it.optString("set_type") != "warmup") ++n else 0 }
 }
 
-/** Dettaglio di un esercizio: serie, ripetizioni, peso, battito. */
+/** Detail of an exercise: sets, reps, weight, heart rate. */
 @Composable
 private fun Detail(e: JSONObject, back: () -> Unit) {
     val sets = e.setsList()
@@ -715,12 +715,12 @@ private fun Detail(e: JSONObject, back: () -> Unit) {
 }
 
 /**
- * Modifica di un esercizio: rotella del numero di serie → elenco delle serie → tocco su una serie → rotelle di
- * ripetizioni (o secondi) e kg di quella serie. Indietro torna al passo precedente.
+ * Editing an exercise: wheel for the number of sets → list of sets → tap on a set → wheels for
+ * reps (or seconds) and kg of that set. Back returns to the previous step.
  */
 @Composable
 private fun ExerciseEditor(e: JSONObject, onChange: () -> Unit, onClose: () -> Unit) {
-    var step by remember { mutableIntStateOf(-2) }                     // -2 serie · -1 elenco · j valori della serie j
+    var step by remember { mutableIntStateOf(-2) }                     // -2 sets · -1 list · j values of set j
     var tick by remember { mutableIntStateOf(0) }
     BackHandler { if (step >= 0) step = -1 else onClose() }
     val sets = e.setsList()
@@ -746,7 +746,7 @@ private fun ExerciseEditor(e: JSONObject, onChange: () -> Unit, onClose: () -> U
     }
 }
 
-/** Rotella per il numero di serie. */
+/** Wheel for the number of sets. */
 @Composable
 private fun SetsWheel(e: JSONObject, done: (Int) -> Unit) {
     val count = e.setsList().size.coerceAtLeast(1)
@@ -761,14 +761,14 @@ private fun SetsWheel(e: JSONObject, done: (Int) -> Unit) {
     }
 }
 
-/** Rotelle per ripetizioni (o secondi) e kg di una serie. */
+/** Wheels for reps (or seconds) and kg of a set. */
 @Composable
 private fun ValuesWheel(st: JSONObject, title: String, done: (Double, Double?) -> Unit) {
     val timed = Plan.timed(st)
     val step1 = if (timed) 5 else 1
-    val max1 = if (timed) 120 else 100                                // 0..600 s o 0..100 ripetizioni
+    val max1 = if (timed) 120 else 100                                // 0..600 s or 0..100 reps
     val v1 = ((Plan.value(st, if (timed) "duration_s" else "reps") ?: if (timed) 30.0 else 10.0) / step1).toInt().coerceIn(0, max1)
-    val kgOptions = 501                                                // 0..250 kg a passi di 0,5
+    val kgOptions = 501                                                // 0..250 kg in steps of 0.5
     val v2 = ((Plan.value(st, "weight_kg") ?: 0.0) * 2).toInt().coerceIn(0, kgOptions - 1)
     val p1 = rememberPickerState(initialNumberOfOptions = max1 + 1, initiallySelectedOption = v1)
     val p2 = rememberPickerState(initialNumberOfOptions = kgOptions, initiallySelectedOption = v2)
@@ -794,7 +794,7 @@ private fun ValuesWheel(st: JSONObject, title: String, done: (Double, Double?) -
     }
 }
 
-/** Pausa (tasto indietro): Riprendi o Termina. */
+/** Pause (back button): Resume or End. */
 @Composable
 private fun PauseOverlay(onResume: () -> Unit, onEnd: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)).clickable(enabled = true, onClick = {}), contentAlignment = Alignment.Center) {
@@ -814,9 +814,9 @@ private fun PauseOverlay(onResume: () -> Unit, onEnd: () -> Unit) {
     }
 }
 
-// ---------- riepilogo finale ----------
+// ---------- final summary ----------
 
-/** Dopo «Termina»: tempo, battito (medio, massimo, andamento) ed esercizi fatti con le serie. */
+/** After «End»: time, heart rate (average, max, trend) and exercises done with their sets. */
 @Composable
 private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
     val hr = remember(s) { store.hr(s.optString("id")) }
@@ -824,7 +824,7 @@ private fun FinishSummary(store: Store, s: JSONObject, close: () -> Unit) {
     SummaryView("Allenamento finito", s, hr, Plan.elapsedMs(s, endMs) / 1000, remember(s) { store.calories(s.optString("id")) }, store.hrMax, close)
 }
 
-/** Un allenamento dello storico: lo stesso riepilogo di fine allenamento, con i dati arrivati dal server. */
+/** A workout from the history: the same end-of-workout summary, with the data from the server. */
 @Composable
 private fun HistoryDetail(store: Store, h: JSONObject, close: () -> Unit) {
     val hr = remember(h) {
@@ -835,7 +835,7 @@ private fun HistoryDetail(store: Store, h: JSONObject, close: () -> Unit) {
     SummaryView(historyDate(h), h, hr, h.optLong("duration_s"), kcal, store.hrMax, close)
 }
 
-/** Storico: gli ultimi allenamenti completati (anche quelli fatti dalla dashboard), dal più recente. */
+/** History: the latest completed workouts (including those done from the dashboard), most recent first. */
 @Composable
 private fun History(store: Store, version: Int, open: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -861,13 +861,13 @@ private fun History(store: Store, version: Int, open: (String) -> Unit) {
     }
 }
 
-/** "sab 28 nov · 18:05" nell'ora dell'orologio. */
+/** "sab 28 nov · 18:05" in the watch's time. */
 private fun historyDate(h: JSONObject): String = runCatching {
     Instant.parse(h.getString("started_at")).atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM · HH:mm", java.util.Locale.ITALIAN))
 }.getOrDefault("")
 
-/** Riepilogo di un allenamento: durata, battito, calorie, grafico e zone, serie fatte per esercizio. */
+/** Summary of a workout: duration, heart rate, calories, chart and zones, sets done per exercise. */
 @Composable
 private fun SummaryView(title: String, s: JSONObject, hr: List<Pair<Long, Int>>, elapsed: Long, kcal: Double?, hrMax: Int, close: () -> Unit) {
     BackHandler(onBack = close)
@@ -889,17 +889,17 @@ private fun SummaryView(title: String, s: JSONObject, hr: List<Pair<Long, Int>>,
         }
         if (hr.size >= 2) item { HrChart(hr) }
         if (hr.size >= 2) item { ZoneTimes(hr, hrMax) }
-        // blocchi nell'ordine dell'allenamento: i circuiti divisi per giro, gli altri esercizio per esercizio
+        // blocks in workout order: circuits split by round, the others exercise by exercise
         exercises.groupBy { it.optInt("block_index") }.values.forEach { block ->
             if (Plan.grouped(block.first())) {
-                val giri = sortedMapOf<Int, MutableList<Pair<String, JSONObject>>>()
+                val doneRounds = sortedMapOf<Int, MutableList<Pair<String, JSONObject>>>()
                 block.forEach { e ->
                     e.setsList().forEachIndexed { j, st ->
-                        if (st.optString("status") == "done") giri.getOrPut(st.optInt("n", j)) { mutableListOf() } += e.optString("name") to st
+                        if (st.optString("status") == "done") doneRounds.getOrPut(st.optInt("n", j)) { mutableListOf() } += e.optString("name") to st
                     }
                 }
-                item { Text("CIRCUITO · ${giri.size} ${if (giri.size == 1) "GIRO" else "GIRI"}", fontSize = 10.sp, color = ACCENT, letterSpacing = 1.sp, modifier = Modifier.padding(top = 8.dp)) }
-                giri.entries.forEachIndexed { k, (_, rows) ->
+                item { Text("CIRCUITO · ${doneRounds.size} ${if (doneRounds.size == 1) "GIRO" else "GIRI"}", fontSize = 10.sp, color = ACCENT, letterSpacing = 1.sp, modifier = Modifier.padding(top = 8.dp)) }
+                doneRounds.entries.forEachIndexed { k, (_, rows) ->
                     item { Text("Giro ${k + 1}", fontSize = 11.sp, color = MUTED, modifier = Modifier.padding(top = 2.dp)) }
                     rows.forEach { (name, st) -> item { CircuitRow(name, st) } }
                 }
@@ -922,7 +922,7 @@ private fun Stat(value: String, label: String, color: Color = HEART) {
     }
 }
 
-/** Andamento del battito durante l'allenamento. */
+/** Heart-rate trend during the workout. */
 @Composable
 private fun HrChart(points: List<Pair<Long, Int>>) {
     val t0 = points.first().first
@@ -947,7 +947,7 @@ private fun HrChart(points: List<Pair<Long, Int>>) {
     }
 }
 
-// ---------- componenti ----------
+// ---------- components ----------
 
 @Composable
 private fun RoundIcon(text: String, sizeDp: Int, color: Color, enabled: Boolean = true, onClick: () -> Unit) {

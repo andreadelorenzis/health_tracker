@@ -1,7 +1,7 @@
-// Report settimanali scritti dall'assistente (coach e alimentazione): stessa card, cambiano endpoint e titolo.
+// Weekly reports written by the assistant (coach and nutrition): same card, endpoint and title change.
 import { html, useState, useEffect, getJson, authFetch, F, dateOf, fail, Panel } from "./lib.js";
 
-// markdown minimo e sicuro (niente innerHTML): titoli, elenchi, grassetto, codice, paragrafi
+// minimal and safe markdown (no innerHTML): headings, lists, bold, code, paragraphs
 export function Md({ text }) {
   const inline = (s) => s.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((p) => (p.startsWith("**") ? html`<b>${p.slice(2, -2)}</b>` : p.startsWith("`") ? html`<code>${p.slice(1, -1)}</code>` : p));
   const out = [];

@@ -1,9 +1,9 @@
-"""Agent loop indipendente dal provider.
+"""Provider-independent agent loop.
 
-  messaggio utente → modello → tool di lettura eseguiti subito → modello → ... → risposta
-                                └ tool di scrittura: anteprima + STOP, finché l'utente non conferma
+  user message → model → read tools run right away → model → ... → reply
+                         └ write tools: preview + STOP, until the user confirms
 
-Tutto ciò che succede viene passato a `emit(evento)`: la route lo manda in streaming alla dashboard.
+Everything that happens is passed to `emit(event)`: the route streams it to the dashboard.
 """
 import json
 import threading
@@ -24,9 +24,9 @@ from .tools import TOOLS, ToolError, allowed
 from .tools import write as write_tools
 from .types import Msg, ProviderError
 
-MAX_ITERATIONS = 10          # chiamate al modello per ogni messaggio dell'utente
-MAX_WRITES = 5               # azioni di scrittura proposte per ogni messaggio
-MAX_RESULT_CHARS = 30_000    # oltre, il risultato di un tool viene troncato
+MAX_ITERATIONS = 10          # model calls per user message
+MAX_WRITES = 5               # write actions proposed per user message
+MAX_RESULT_CHARS = 30_000    # beyond this, a tool result is truncated
 
 Emit = Callable[[dict], None]
 _locks: dict[int, threading.Lock] = defaultdict(threading.Lock)
@@ -69,12 +69,12 @@ def _gym_context() -> str:
         from .tools.gym_tools import active_session_prompt
         with Session(get_engine()) as s:
             return active_session_prompt(s)
-    except Exception as e:  # il contesto della palestra non deve mai impedire la chat
+    except Exception as e:  # the gym context must never block the chat
         print(f"[agent] contesto palestra non disponibile: {e!r}", flush=True)
         return ""
 
 
-# ---------- persistenza ----------
+# ---------- persistence ----------
 
 def _history(s: Session, conv_id: int) -> list[Msg]:
     rows = s.exec(select(AgentMessage).where(AgentMessage.conversation_id == conv_id)
@@ -137,7 +137,7 @@ def _args_label(args: dict) -> str:
 # ---------- loop ----------
 
 def _exec_read(s: Session, t, call, step) -> dict | list:
-    """Esegue un tool di lettura; gli errori diventano un risultato {"error": ...} per il modello."""
+    """Runs a read tool; errors become an {"error": ...} result for the model."""
     step("🔧", f"{t.name}({_args_label(call.args)})")
     try:
         result = _jsonable(t.fn(s, t.validate(call.args)))
@@ -146,7 +146,7 @@ def _exec_read(s: Session, t, call, step) -> dict | list:
         s.rollback()
         result = {"error": str(e)}
         step("⚠️", f"{t.name}: {e}", "warn")
-    except Exception as e:  # un bug in un tool non deve far cadere la chat
+    except Exception as e:  # a bug in a tool must not bring the chat down
         s.rollback()
         print(f"[agent] errore in {t.name}: {e!r}", flush=True)
         result = {"error": f"Errore interno del tool: {e}"}
@@ -155,9 +155,9 @@ def _exec_read(s: Session, t, call, step) -> dict | list:
 
 
 def run_readonly(entry: registry.ModelEntry, system: str, prompt: str, on_step=None) -> tuple[str, dict]:
-    """Una richiesta autonoma con i soli tool di lettura: niente conversazione salvata, niente scritture.
+    """A standalone request with read tools only: no saved conversation, no writes.
 
-    La usa il report del coach. Ritorna (testo finale, uso dei token).
+    Used by the coach report. Returns (final text, token usage).
     """
     provider = registry.get_provider(entry)
     tools = {t.name: t for t in allowed(entry.tool_set, allow_write=False)}
@@ -242,7 +242,7 @@ def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: 
                     writes += 1
                     pending.append(action)
                     emit({"type": "pending", "action": action_public(action)})
-                    continue                     # la risposta al modello arriva alla conferma
+                    continue                     # the reply to the model arrives on confirmation
                 except (ToolError, ServiceError) as e:
                     s.rollback()
                     result = {"error": str(e)}
@@ -257,7 +257,7 @@ def _run(s: Session, conv: AgentConversation, entry: registry.ModelEntry, emit: 
 
 
 def _guard(fn):
-    """Errori del provider o inattesi diventano un evento "error" invece di rompere lo stream."""
+    """Provider or unexpected errors become an "error" event instead of breaking the stream."""
     def wrapper(*args, emit: Emit, **kw):
         try:
             return fn(*args, emit=emit, **kw)
@@ -281,7 +281,7 @@ def _reject_pending(s: Session, conv_id: int, reason: str):
 
 
 def _call_meta(s: Session, conv_id: int, call_id: str) -> dict:
-    """Meta della tool call originale (es. l'id di Gemini), da ripetere nella risposta."""
+    """Meta of the original tool call (e.g. the Gemini id), to repeat in the reply."""
     for m in reversed(_history(s, conv_id)):
         for c in m.tool_calls:
             if c.id == call_id:
@@ -303,16 +303,22 @@ def chat(conversation_id: int | None, model_id: str | None, text: str, *, emit: 
             s.refresh(conv)
         emit({"type": "start", "conversation_id": conv.id, "model": entry.label})
         with _locks[conv.id]:
-            conv.model_id = entry.id             # si può cambiare modello a metà conversazione
+            conv.model_id = entry.id             # the model can be changed mid-conversation
             s.add(conv)
             _reject_pending(s, conv.id, "L'utente ha scritto un nuovo messaggio invece di confermare")
             _append(s, conv.id, Msg(role="user", text=text.strip()))
+            try:                                  # local only, not in the repository: fake replies for video clips
+                from . import scripted
+            except ImportError:
+                scripted = None
+            if scripted is not None and scripted.ENABLED:
+                return scripted.run(s, conv, emit, _append)
             _run(s, conv, entry, emit)
 
 
 def execute_action(s: Session, action: AgentAction, approve: bool) -> dict:
-    """Esegue (o rifiuta) un'azione in attesa e ne salva esito e come annullarla. Restituisce il risultato per
-    il modello. La usano la conferma in chat e le proposte arrivate dall'MCP (agent/proposals.py)."""
+    """Runs (or rejects) a pending action and saves its outcome and how to undo it. Returns the result for
+    the model. Used by the chat confirmation and by proposals coming from the MCP (agent/proposals.py)."""
     if approve:
         stored = json.loads(action.args)
         t = TOOLS[action.tool]

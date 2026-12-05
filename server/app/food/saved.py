@@ -1,8 +1,8 @@
-"""«I miei pasti»: pasti salvati e registrazione con un tocco di un pasto salvato o di una voce del catalogo.
+"""«I miei pasti»: saved meals and one-tap logging of a saved meal or a catalog item.
 
-Niente IA: le voci hanno già i valori per 100 g, registrare significa solo copiarle in un pasto. Se in quel giorno
-c'è già un pasto dello stesso tipo, le voci si aggiungono a quello (es. l'integratore della colazione), altrimenti
-si crea il pasto all'orario tipico (o a quello indicato).
+No AI: items already have their values per 100 g, logging just means copying them into a meal. If that day
+already has a meal of the same type, the items are added to it (e.g. the breakfast supplement), otherwise
+the meal is created at the typical time (or the given one).
 """
 import re
 from datetime import date, datetime
@@ -43,7 +43,7 @@ class SavedMealIn(BaseModel):
 
 
 class ApplyIn(BaseModel):
-    """Dove registrare: giorno locale (default oggi), tipo di pasto, ora HH:MM facoltativa."""
+    """Where to log: local day (default today), meal type, optional HH:MM time."""
     day: date | None = None
     meal_type: str
     time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -59,7 +59,7 @@ class ApplyIn(BaseModel):
         return v
 
 
-# ---------- pasti salvati ----------
+# ---------- saved meals ----------
 
 def _items(session: Session, saved_id: int) -> list[SavedMealItem]:
     return list(session.exec(select(SavedMealItem).where(SavedMealItem.saved_meal_id == saved_id)
@@ -109,7 +109,7 @@ def create_saved(session: Session, payload: SavedMealIn) -> dict:
 
 
 def update_saved(session: Session, saved_id: int, changes: dict) -> dict:
-    """Cambia nome, tipo, note e/o sostituisce le voci (solo i campi presenti)."""
+    """Changes name, type, notes and/or replaces the items (only the fields present)."""
     sm = _get(session, saved_id)
     current = get_saved(session, saved_id)
     try:
@@ -152,7 +152,7 @@ def restore_saved(session: Session, snap: dict) -> dict:
 
 
 def from_meal(session: Session, meal_id: int, name: str | None = None, meal_type: str | None = None) -> dict:
-    """Salva un pasto dello storico come pasto salvato (copia le voci)."""
+    """Saves a meal from the history as a saved meal (copies the items)."""
     meal = session.get(Meal, meal_id)
     if not meal:
         raise NotFound(f"Pasto {meal_id} non trovato")
@@ -163,7 +163,7 @@ def from_meal(session: Session, meal_id: int, name: str | None = None, meal_type
         items=[MealItemIn(**i.model_dump(include=set(_ITEM_FIELDS))) for i in items]))
 
 
-# ---------- registrazione con un tocco ----------
+# ---------- one-tap logging ----------
 
 def _scaled(it: dict, factor: float) -> dict:
     if factor == 1:
@@ -172,7 +172,7 @@ def _scaled(it: dict, factor: float) -> dict:
 
 
 def _log(session: Session, items: list[dict], where: ApplyIn, raw_text: str, saved_meal_id: int | None = None) -> dict:
-    """Aggiunge le voci al pasto di quel tipo in quel giorno, o crea il pasto. Restituisce anche come annullare."""
+    """Adds the items to the meal of that type on that day, or creates the meal. Also returns how to undo."""
     day_ = where.day or meal_day.now_local().date()
     at = meal_day.meal_datetime(where.meal_type, day_, where.time)
     return service.log_meal(session, MealIn(eaten_at=at, meal_type=where.meal_type, raw_text=raw_text, source="saved",
@@ -199,7 +199,7 @@ _GRAMS_PER_UNIT = re.compile(r"1\s*[^\d≈=]*?(?:≈|=|~)\s*([\d]+(?:[.,]\d+)?)\
 
 
 def grams_per_unit(c: CatalogItem) -> float | None:
-    """Grammi di una unità dalle note del catalogo, es. «1 capsula ≈ 1 g» → 1.0, «1 perla = 500 mg» → 0.5."""
+    """Grams of a unit from the catalog notes, e.g. «1 capsula ≈ 1 g» → 1.0, «1 perla = 500 mg» → 0.5."""
     m = _GRAMS_PER_UNIT.search(c.notes or "")
     if not m:
         return None
@@ -208,7 +208,7 @@ def grams_per_unit(c: CatalogItem) -> float | None:
 
 
 def catalog_item_entry(c: CatalogItem, amount: float | None = None) -> dict:
-    """Voce di pasto da una voce del catalogo, con la dose fissa se la quantità non è indicata."""
+    """Meal item from a catalog item, with the fixed dose if the amount is not given."""
     amount = amount or c.default_amount
     unit = (c.default_unit or "g").strip()
     if not amount:
@@ -240,7 +240,7 @@ def apply_catalog(session: Session, catalog_id: int, where: ApplyIn) -> dict:
 
 
 def log_item(session: Session, item_id: int, where: ApplyIn) -> dict:
-    """Registra di nuovo una voce dello storico, con la sua quantità o con quella indicata (nella stessa unità)."""
+    """Logs a history item again, with its amount or the given one (in the same unit)."""
     it = service.get_meal_item(session, item_id)
     entry = it.model_dump(include=set(_ITEM_FIELDS))
     if where.amount and it.amount:
@@ -252,8 +252,8 @@ _WEIGHT_UNITS = {"g", "mg", "mcg", "µg", "microgrammi", "ml"}
 
 
 def item_to_catalog(session: Session, item_id: int, name: str | None = None) -> dict:
-    """Copia una voce dello storico nel catalogo (I miei pasti → Alimenti o Integratori): valori per 100 g,
-    quantità come porzione abituale; per i pezzi una nota «1 pz ≈ 118 g», così si possono registrare a pezzi."""
+    """Copies a history item into the catalog (I miei pasti → Alimenti or Integratori): values per 100 g,
+    amount as the usual serving; for pieces a note «1 pz ≈ 118 g», so they can be logged in pieces."""
     it = service.get_meal_item(session, item_id)
     unit = (it.unit or "g").strip()
     notes = f"1 {unit} ≈ {round(it.amount_g / it.amount, 3):g} g"         if unit.casefold() not in _WEIGHT_UNITS and it.amount and it.amount_g else ""
@@ -263,7 +263,7 @@ def item_to_catalog(session: Session, item_id: int, name: str | None = None) -> 
 
 
 def taken_today(session: Session) -> set[int]:
-    """Id del catalogo degli integratori già registrati oggi."""
+    """Catalog ids of the supplements already logged today."""
     today = datetime.now(config.LOCAL_TZ).date()
     lo, hi = service.day_bounds(today, today)
     rows = session.exec(select(MealItem.ref_id).join(Meal, Meal.id == MealItem.meal_id)

@@ -1,13 +1,13 @@
-"""Analisi derivate: carico di allenamento e prontezza, obiettivi nutrizionali.
+"""Derived analyses: training load and readiness, nutrition goals.
 
-Carico (metodo sRPE): ogni attività vale minuti × intensità (scala 1-10). L'intensità viene dalla fatica
-percepita della sessione di palestra se c'è, altrimenti dalla FC media rispetto alla FC massima, altrimenti da
-un valore tipico per il tipo di attività. Rapporto acuto/cronico = carico degli ultimi 7 giorni / media
-settimanale delle ultime 4 settimane: 0,8-1,3 è la zona di solito considerata sicura, sopra 1,5 il rischio
-di sovraccarico cresce.
+Load (sRPE method): each activity is worth minutes × intensity (1-10 scale). Intensity comes from the perceived
+exertion of the gym session if available, otherwise from average HR relative to max HR, otherwise from
+a typical value for the activity type. Acute/chronic ratio = load of the last 7 days / weekly average
+of the last 4 weeks: 0.8-1.3 is the zone usually considered safe, above 1.5 the risk
+of overload grows.
 
-Prontezza (0-100): HRV e FC nel sonno della notte rispetto alla propria media dei 30 giorni prima, più la
-durata del sonno rispetto a 7 ore e mezza. È una stima semplice, non un dato medico.
+Readiness (0-100): HRV and HR during the night's sleep relative to your own average of the previous 30 days, plus
+sleep duration relative to 7.5 hours. It is a simple estimate, not medical data.
 """
 import json
 from typing import Literal
@@ -70,7 +70,7 @@ def _daily_metric(session: Session, metric: str, start: date, end: date) -> dict
 
 
 def _night_hrv(session: Session, start: date, end: date) -> dict[date, float]:
-    """HRV media durante il sonno principale di ogni notte (giorno del risveglio), dai valori RMSSD."""
+    """Average HRV during the main sleep of each night (wake-up day), from the RMSSD values."""
     out = {}
     sleeps = session.exec(select(SleepSession).where(SleepSession.is_nap == False,  # noqa: E712
                                                      SleepSession.end_time >= datetime.combine(start - timedelta(days=1), datetime.min.time()),
@@ -103,7 +103,7 @@ def _z(value, history: list[float]) -> float | None:
 def load_and_readiness(session: Session, days: int = 60) -> dict:
     end = _today()
     start = end - timedelta(days=days - 1)
-    first = start - timedelta(days=35)                    # storia per il carico cronico e per le medie di base
+    first = start - timedelta(days=35)                    # history for the chronic load and the baseline averages
     load = daily_load(session, first, end)
     hrv = _daily_metric(session, "sleeping_hrv", first, end) or {}
     hrv_night = _night_hrv(session, first, end)
@@ -164,15 +164,15 @@ def load_api(days: int = Query(60, ge=14, le=365), session: Session = Depends(ge
     return load_and_readiness(session, days)
 
 
-# ---------- obiettivi nutrizionali ----------
+# ---------- nutrition goals ----------
 
 GOALS_KEY = "nutrition_goals"
 
 
 GOAL_TYPES = {"healthy": "Dieta sana (default)", "cut": "Dimagrire", "maintain": "Mantenere", "bulk": "Mettere su massa"}
 
-# Obiettivi della dieta sana per un adulto medio, usati per ogni valore che l'utente non imposta: assunzioni di
-# riferimento UE (Reg. 1169/2011, allegato XIII) per 2000 kcal, più le fibre raccomandate da EFSA (25 g).
+# Healthy-diet goals for an average adult, used for every value the user does not set: EU reference
+# intakes (Reg. 1169/2011, Annex XIII) for 2000 kcal, plus the fiber recommended by EFSA (25 g).
 DEFAULT_TARGETS = {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
 
 
@@ -202,12 +202,12 @@ KCAL_PER_G = {"protein": 4, "carbs": 4, "fat": 9}
 
 
 def fill_targets(own: dict) -> dict:
-    """Obiettivi completi dai valori impostati dall'utente (None = non impostato).
+    """Full goals from the values set by the user (None = not set).
 
-    I macro impostati restano fissi; le kcal che avanzano si dividono tra proteine, carboidrati e grassi non impostati
-    nella proporzione della dieta sana (in kcal: proteine 200, carboidrati 1040, grassi 630), così la somma dei macro
-    torna sempre alle calorie. Le fibre si scalano sulle calorie. Senza niente di impostato valgono i riferimenti UE
-    così come sono (50/260/70 g, che sommati fanno 1870 kcal: il resto delle 2000 sono fibre e arrotondamenti).
+    Set macros stay fixed; the kcal left over are split among the protein, carbs and fat not set
+    in the healthy-diet proportion (in kcal: protein 200, carbs 1040, fat 630), so the sum of the macros
+    always matches the calories. Fiber scales with calories. With nothing set, the EU references apply
+    as they are (50/260/70 g, which add up to 1870 kcal: the rest of the 2000 is fiber and rounding).
     """
     if not any(own.get(k) for k in ("calories", *KCAL_PER_G)):
         return {k: own.get(k) or v for k, v in DEFAULT_TARGETS.items()}
@@ -243,7 +243,7 @@ def save_goals(session: Session, goals: Goals) -> dict:
 
 
 def goal_progress(session: Session, days: int = 7) -> dict:
-    """Giorni recenti rispetto agli obiettivi, con l'avviso sulle proteine nei giorni di palestra."""
+    """Recent days against the goals, with the protein alert on gym days."""
     from .food.service import meals_daily
     from .gym.models import WorkoutSession
     g = get_goals(session)

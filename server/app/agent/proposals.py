@@ -1,12 +1,12 @@
-"""Proposte di modifica dai client MCP (es. «registra il pranzo» da Claude Desktop).
+"""Edit proposals from MCP clients (e.g. «log lunch» from Claude Desktop).
 
-L'MCP non scrive mai nel database: un tool di scrittura chiamato via MCP calcola solo l'anteprima, come in chat,
-e salva un'azione in attesa (AgentAction con source="mcp"). Si approva o si rifiuta solo dalla dashboard, che
-ha la sua autenticazione: nessun tool MCP può confermare. Le azioni approvate finiscono nel registro delle
-modifiche dell'assistente, con «Annulla modifica».
+The MCP never writes to the database: a write tool called via MCP only computes the preview, as in chat,
+and saves a pending action (AgentAction with source="mcp"). It is approved or rejected only from the dashboard, which
+has its own authentication: no MCP tool can confirm. Approved actions end up in the assistant's change
+log, with «Undo change».
 
-Protezioni: MCP_PROPOSALS spento di default (l'MCP resta in sola lettura) e al massimo MCP_PROPOSALS_MAX
-proposte in attesa. Nel caso peggiore chi ha il token MCP crea proposte da scartare, ma non tocca i dati.
+Safeguards: MCP_PROPOSALS off by default (the MCP stays read-only) and at most MCP_PROPOSALS_MAX
+pending proposals. In the worst case whoever has the MCP token creates proposals to discard, but cannot touch the data.
 """
 import json
 import uuid
@@ -34,7 +34,7 @@ def pending_count(session: Session) -> int:
 
 
 def create(session: Session, name: str, arguments: dict) -> dict:
-    """Valida, calcola l'anteprima (senza scrivere) e salva la proposta in attesa."""
+    """Validates, computes the preview (without writing) and saves the pending proposal."""
     if not config.MCP_PROPOSALS:
         raise ToolError("Le proposte di modifica via MCP sono disattivate (MCP_PROPOSALS)")
     tool = next((t for t in write_tools() if t.name == name), None)

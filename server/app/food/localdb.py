@@ -1,15 +1,15 @@
-"""Formato di foods.db, il DB alimenti locale (alternativo a TiDB).
+"""Format of foods.db, the local food DB.
 
-Lo usano sia il server (ricerca) sia scripts/food_db/build_food_db.py (creazione), così schema e quantizzazione
-dei vettori restano gli stessi da tutte e due le parti.
+Used both by the server (search) and by scripts/food_db/build_food_db.py (creation), so schema and vector
+quantization stay the same on both sides.
 
-- foods: una riga per alimento (rowid 1..N senza buchi, id testuale = barcode OFF o fdcId), con il vettore int8
-  per il riordino col coseno.
-- foods_bits: i vettori binari (segni, 48 byte per alimento) in blocchi contigui di BITS_CHUNK righe, in ordine di
-  rowid. Il server li carica in memoria una volta (circa 150 MB per 3 M alimenti) e fa il KNN di Hamming con numpy:
-  non dipende dalla velocità del disco (su Docker Desktop la cartella montata da Windows è lenta).
-- foods_fts: FTS5 su name e brand (external content su foods).
-- meta: chiave/valore (version, embedding_model, conteggi...).
+- foods: one row per food (rowid 1..N without gaps, text id = OFF barcode or fdcId), with the int8 vector
+  for cosine re-ranking.
+- foods_bits: the binary vectors (signs, 48 bytes per food) in contiguous chunks of BITS_CHUNK rows, in rowid
+  order. The server loads them into memory once (about 150 MB for 3 M foods) and does the Hamming KNN with numpy:
+  it does not depend on disk speed (on Docker Desktop the folder mounted from Windows is slow).
+- foods_fts: FTS5 on name and brand (external content on foods).
+- meta: key/value (version, embedding_model, counts...).
 """
 import sqlite3
 
@@ -46,29 +46,29 @@ def normalize(v: np.ndarray) -> np.ndarray:
 
 
 def to_int8(v: np.ndarray) -> np.ndarray:
-    """Vettori normalizzati -> int8 (per il riordino col coseno)."""
+    """Normalized vectors -> int8 (for cosine re-ranking)."""
     return np.clip(np.rint(v * 127.0), -127, 127).astype(np.int8)
 
 
 def to_bits(v: np.ndarray) -> np.ndarray:
-    """Vettori -> 48 byte di segni (per il KNN di Hamming)."""
+    """Vectors -> 48 bytes of signs (for the Hamming KNN)."""
     return np.packbits(v > 0, axis=-1)
 
 
 def write_bits(conn: sqlite3.Connection, bits: np.ndarray):
-    """Tutti i vettori binari (N x 48 uint8, riga i = rowid i+1) in blocchi contigui."""
+    """All the binary vectors (N x 48 uint8, row i = rowid i+1) in contiguous chunks."""
     for chunk, start in enumerate(range(0, len(bits), BITS_CHUNK)):
         conn.execute("INSERT INTO foods_bits VALUES (?, ?)", (chunk, bits[start:start + BITS_CHUNK].tobytes()))
 
 
 def read_bits(conn: sqlite3.Connection) -> np.ndarray:
-    """N x 6 uint64 (48 byte per riga), riga i = rowid i+1."""
+    """N x 6 uint64 (48 bytes per row), row i = rowid i+1."""
     data = b"".join(r[0] for r in conn.execute("SELECT data FROM foods_bits ORDER BY chunk"))
     return np.frombuffer(data, dtype=np.uint8).reshape(-1, BITS_BYTES).view(np.uint64)
 
 
 def hamming_top(index: np.ndarray, query_bits: np.ndarray, k: int) -> np.ndarray:
-    """Rowid dei k vettori più vicini (distanza di Hamming), dal più vicino."""
+    """Rowids of the k nearest vectors (Hamming distance), nearest first."""
     q = np.ascontiguousarray(query_bits, dtype=np.uint8).reshape(-1).view(np.uint64)
     dist = np.bitwise_count(index ^ q).sum(axis=1, dtype=np.uint16)
     k = min(k, len(dist))

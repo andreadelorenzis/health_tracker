@@ -1,18 +1,18 @@
-"""Import dello storico dall'export di Samsung Health (Impostazioni > Scarica dati personali).
+"""Import of the history from the Samsung Health export (Settings > Download personal data).
 
-Struttura tipica dell'export (ZIP o cartella estratta):
-  samsunghealth_<utente>_<data>/
+Typical structure of the export (ZIP or extracted folder):
+  samsunghealth_<user>_<date>/
     com.samsung.shealth.exercise.<timestamp>.csv
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.live_data.json
     jsons/com.samsung.shealth.exercise/<x>/<datauuid>.com.samsung.health.exercise.location_data.json
-    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.additional_internal.json   (tecnica di corsa, tipi degli intervalli)
-    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.live_data_internal.json    (intervallo di ogni campione)
-    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.sensing_status.json        (soglie di FC dell'allenamento)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.additional_internal.json   (running technique, interval types)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.live_data_internal.json    (interval of each sample)
+    jsons/com.samsung.shealth.exercise/<x>/<datauuid>.sensing_status.json        (workout HR thresholds)
 
-Il CSV ha una prima riga di metadati, poi l'header. Le colonne possono avere il prefisso
-"com.samsung.health.exercise." (lo togliamo). Gli orari sono in UTC.
+The CSV has a first metadata row, then the header. Columns can have the prefix
+"com.samsung.health.exercise." (we strip it). Times are in UTC.
 
-Uso da CLI:  python -m app.importers.samsung_export /percorso/export.zip [--dry-run]
+CLI usage:  python -m app.importers.samsung_export /path/export.zip [--dry-run]
 """
 import csv
 import io
@@ -27,10 +27,10 @@ from sqlmodel import Session
 
 from ..ingest import DYNAMICS_KEYS, CadenceIn, DynamicsIn, HrIn, IntervalIn, RouteIn, RunIn, SpeedIn, upsert_run
 
-# exercise_type di Samsung Health -> tipo usato dal server (gli stessi nomi li manda l'app Android).
-# Codici non elencati -> "other". 10001-10099 sono esercizi di forza (pesi, corpo libero).
+# Samsung Health exercise_type -> type used by the server (the Android app sends the same names).
+# Codes not listed -> "other". 10001-10099 are strength exercises (weights, bodyweight).
 SAMSUNG_TYPES = {
-    0: "other",            # "Altro allenamento" / personalizzato
+    0: "other",            # "Other workout" / custom
     1001: "walking",
     1002: "running",
     11007: "cycling",
@@ -39,7 +39,7 @@ SAMSUNG_TYPES = {
     9002: "yoga",
     15005: "elliptical",
 }
-AUTO_SOURCE_TYPE = "4"     # source_type 4 = rilevato in automatico dall'orologio
+AUTO_SOURCE_TYPE = "4"     # source_type 4 = detected automatically by the watch
 
 
 def samsung_type(code: int) -> str:
@@ -51,7 +51,7 @@ PREFIXES = ("com.samsung.health.exercise.", "com.samsung.shealth.exercise.")
 
 
 class ExportReader:
-    """Accesso uniforme a ZIP o cartella."""
+    """Uniform access to a ZIP or a folder."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -81,7 +81,7 @@ def _strip(col: str) -> str:
 def parse_exercise_csv(raw: bytes) -> list[dict]:
     text = raw.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
-    # salta la riga di metadati se presente (es. "com.samsung.shealth.exercise,6315004,3")
+    # skips the metadata row if present (e.g. "com.samsung.shealth.exercise,6315004,3")
     if lines and "start_time" not in lines[0]:
         lines = lines[1:]
     reader = csv.reader(io.StringIO("\n".join(lines)))
@@ -120,7 +120,7 @@ def _ms(v) -> datetime | None:
 
 
 def _load_raw(reader: ExportReader, uuid: str, kind: str):
-    # ".live_data.json" non deve prendere anche "live_data_internal.json"
+    # ".live_data.json" must not also catch "live_data_internal.json"
     names = reader.find(lambda n: uuid in n and n.endswith(f".{kind}.json"))
     if not names:
         return None
@@ -140,14 +140,14 @@ def _load_obj(reader: ExportReader, uuid: str, kind: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-# colonne del CSV -> metriche in più dell'attività
+# CSV columns -> extra metrics of the activity
 CSV_METRICS = {
     "vo2_max": "vo2_max", "sweat_loss": "sweat_loss_ml", "max_cadence": "max_cadence", "max_speed": "max_speed_mps",
     "min_heart_rate": "min_hr", "altitude_loss": "altitude_loss_m", "max_altitude": "max_altitude_m",
     "min_altitude": "min_altitude_m", "incline_distance": "incline_distance_m", "decline_distance": "decline_distance_m",
     "mean_power": "mean_power_w", "max_power": "max_power_w",
 }
-INVALID_SCORE = 3          # Myotest: campione senza misura (pausa, segnale assente)
+INVALID_SCORE = 3          # Myotest: sample without a measurement (pause, no signal)
 
 
 def extra_metrics(row: dict, sensing: dict) -> dict:
@@ -161,7 +161,7 @@ def extra_metrics(row: dict, sensing: dict) -> dict:
 
 
 def dynamics(additional: dict) -> dict:
-    """Tecnica di corsa calcolata dall'orologio (servizio "Myotest" in additional_internal)."""
+    """Running technique computed by the watch ("Myotest" service in additional_internal)."""
     out = {}
     for service in additional.get("data") or []:
         if service.get("service_name") != "Myotest":
@@ -180,13 +180,13 @@ def dynamics(additional: dict) -> dict:
     return out
 
 
-# tipo di intervallo nel servizio "Interval Training" di additional_internal
+# interval type in the "Interval Training" service of additional_internal
 INTERVAL_KINDS = {1: "work", 2: "recovery", 3: "extra"}
 
 
 def intervals(additional: dict, internal: list, live: list) -> list[IntervalIn]:
-    """Ripetute e recuperi esatti: live_data_internal dice a quale intervallo appartiene ogni campione,
-    additional_internal il tipo di ogni intervallo, live_data la distanza percorsa campione per campione."""
+    """Exact intervals and recoveries: live_data_internal says which interval each sample belongs to,
+    additional_internal the type of each interval, live_data the distance covered sample by sample."""
     kinds = {}
     for service in additional.get("data") or []:
         if service.get("service_name") == "Interval Training":
@@ -204,7 +204,7 @@ def intervals(additional: dict, internal: list, live: list) -> list[IntervalIn]:
     order = sorted(first, key=first.get)
     if not order:
         return []
-    bounds = [first[k] for k in order] + [last_ms]           # ogni intervallo finisce dove inizia il successivo
+    bounds = [first[k] for k in order] + [last_ms]           # each interval ends where the next one starts
     out = []
     for j, k in enumerate(order):
         a, b = bounds[j], max(bounds[j + 1], bounds[j])
@@ -288,8 +288,8 @@ def read_runs(path: Path) -> list[RunIn]:
 
 
 def _split_bad_merges(session: Session) -> int:
-    """Elimina le attività in cui la vecchia dedup aveva fuso due sessioni diverse dello stesso export
-    (es. una corsa annullata dopo 5 s e quella vera). L'import che segue le ricrea separate."""
+    """Deletes the activities where the old dedup had merged two different sessions of the same export
+    (e.g. a run cancelled after 5 s and the real one). The import that follows recreates them separately."""
     from sqlalchemy import func
     from sqlmodel import select
     from ..models import Run, RunSource
@@ -310,7 +310,7 @@ def import_export(session: Session, path: Path) -> dict:
         _, status = upsert_run(session, r)
         counts[status] += 1
     session.commit()
-    # tutto il resto dell'export: sonno, metriche di salute e righe grezze
+    # everything else in the export: sleep, health metrics and raw rows
     from .samsung_data import import_health_data
     counts["health_data"] = import_health_data(session, ExportReader(path))
     return counts

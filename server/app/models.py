@@ -8,20 +8,20 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# tipi che contano come corsa: solo questi finiscono nella pagina Corse, nei record e nei best effort
+# types that count as a run: only these end up in the Runs page, in records and in best efforts
 RUN_TYPES = ("running", "treadmill")
 
 
 class Run(SQLModel, table=True):
-    """Un'attività (corsa, camminata, altro allenamento...). I datetime sono salvati in UTC (naive).
+    """An activity (run, walk, other workout...). Datetimes are stored in UTC (naive).
 
-    La tabella si chiama ancora "run" per compatibilità con i DB esistenti.
+    The table is still called "run" for compatibility with existing DBs.
     """
     id: int | None = Field(default=None, primary_key=True)
     start_time: NaiveDatetime = Field(index=True)
     end_time: NaiveDatetime
     exercise_type: str = "running"          # running | treadmill | walking | hiking | cycling | swimming | strength | yoga | elliptical | other
-    auto_detected: bool = False             # rilevata in automatico dall'orologio (es. camminata)
+    auto_detected: bool = False             # detected automatically by the watch (e.g. a walk)
     title: str | None = None
     distance_m: float | None = None
     duration_s: float | None = None
@@ -30,14 +30,14 @@ class Run(SQLModel, table=True):
     steps: int | None = None
     avg_hr: float | None = None
     max_hr: float | None = None
-    avg_cadence: float | None = None        # passi/min
+    avg_cadence: float | None = None        # steps/min
     has_route: bool = False
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class RunSource(SQLModel, table=True):
-    """Collega un id esterno (Health Connect / Samsung) alla corsa: permette l'upsert e la dedup."""
+    """Links an external id (Health Connect / Samsung) to the run: enables upsert and dedup."""
     id: int | None = Field(default=None, primary_key=True)
     run_id: int = Field(foreign_key="run.id", index=True, ondelete="CASCADE")
     source: str                              # health_connect | samsung_export
@@ -63,15 +63,15 @@ class CadenceSample(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     run_id: int = Field(foreign_key="run.id", index=True, ondelete="CASCADE")
     ts: NaiveDatetime
-    spm: float                               # passi al minuto
+    spm: float                               # steps per minute
 
 
 class RunExtra(SQLModel, table=True):
-    """Metriche in più di un'attività, come JSON: {"metrics": {chiave: valore}, "dynamics": {...}}.
+    """Extra metrics of an activity, as JSON: {"metrics": {key: value}, "dynamics": {...}}.
 
-    - metrics: valori singoli (VO2max, sudore perso, cadenza massima, soglie di FC...), chiavi in ingest.EXTRA_KEYS;
-    - dynamics: tecnica di corsa dell'orologio (rigidità, tempo di contatto...), per metrica
-      {"overall_score", "score_ratio", "samples": [[secondi dall'inizio, valore, punteggio], ...]}.
+    - metrics: single values (VO2max, sweat loss, max cadence, HR thresholds...), keys in ingest.EXTRA_KEYS;
+    - dynamics: the watch's running technique (stiffness, contact time...), per metric
+      {"overall_score", "score_ratio", "samples": [[seconds from start, value, score], ...]}.
     """
     run_id: int = Field(foreign_key="run.id", primary_key=True, ondelete="CASCADE")
     data: str = "{}"
@@ -87,30 +87,30 @@ class RoutePoint(SQLModel, table=True):
 
 
 class Meal(SQLModel, table=True):
-    """Un pasto confermato dalla dashboard. eaten_at in UTC (naive)."""
+    """A meal confirmed from the dashboard. eaten_at in UTC (naive)."""
     id: int | None = Field(default=None, primary_key=True)
     eaten_at: NaiveDatetime = Field(index=True)
     meal_type: str | None = None             # colazione | spuntino mattina | pranzo | spuntino pomeriggio | cena | spuntino sera
-    raw_text: str = ""                       # frase originale scritta o dettata
+    raw_text: str = ""                       # original sentence, written or dictated
     source: str = "dashboard"
-    saved_meal_id: int | None = None         # registrato da un pasto salvato (per i pasti più usati)
+    saved_meal_id: int | None = None         # logged from a saved meal (for the most used meals)
     created_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class MealItem(SQLModel, table=True):
-    """Un alimento o integratore di un pasto. I valori final_* sono ricalcolati dal server."""
+    """A food or supplement of a meal. The final_* values are recomputed by the server."""
     id: int | None = Field(default=None, primary_key=True)
     meal_id: int = Field(foreign_key="meal.id", index=True, ondelete="CASCADE")
     kind: str = "food"                       # food | supplement
-    source: str = "db"                       # db (TiDB) | catalog (catalogo personale)
-    ref_id: str | None = None                # barcode / id FDC / "catalog:<id>"
+    source: str = "db"                       # db (food DB) | catalog (personal catalog)
+    ref_id: str | None = None                # barcode / FDC id / "catalog:<id>"
     name: str
     brand: str | None = None
-    amount: float                            # quantità come detta dall'utente
+    amount: float                            # amount as said by the user
     unit: str = "g"                          # g | mg | ml | capsule | UI ...
-    amount_g: float = 0                      # grammi usati per i calcoli
-    estimated_amount: bool = False           # grammi stimati da "1 banana", "2 fette"...
-    food_group: str = ""                     # food/groups.py GROUPS; "" = da classificare
+    amount_g: float = 0                      # grams used for the computations
+    estimated_amount: bool = False           # grams estimated from "1 banana", "2 fette"...
+    food_group: str = ""                     # food/groups.py GROUPS; "" = to classify
     base_calories_100g: float = 0
     base_protein_100g: float = 0
     base_carbs_100g: float = 0
@@ -124,27 +124,27 @@ class MealItem(SQLModel, table=True):
 
 
 class CatalogItem(SQLModel, table=True):
-    """Catalogo personale: integratori e alimenti abituali, cercati prima di TiDB."""
+    """Personal catalog: supplements and usual foods, searched before the food DB."""
     id: int | None = Field(default=None, primary_key=True)
     name: str
-    aliases: str = ""                        # separati da virgola
+    aliases: str = ""                        # comma-separated
     kind: str = "supplement"                 # food | supplement
     default_unit: str = "g"
-    default_amount: float = 0                # dose fissa (integratori) o porzione abituale; 0 = non indicata
+    default_amount: float = 0                # fixed dose (supplements) or usual serving; 0 = not given
     food_group: str = ""
     calories_100g: float = 0
     protein_100g: float = 0
     carbs_100g: float = 0
     fat_100g: float = 0
     fiber_100g: float = 0
-    notes: str = ""                          # es. "1 capsula ≈ 1 g", lo legge anche l'AI
+    notes: str = ""                          # e.g. "1 capsula ≈ 1 g", the AI reads it too
 
 
 class SavedMeal(SQLModel, table=True):
-    """Pasto salvato («I miei pasti»), da registrare di nuovo con un tocco."""
+    """Saved meal («I miei pasti»), to log again with one tap."""
     id: int | None = Field(default=None, primary_key=True)
     name: str
-    meal_type: str | None = None             # tipo proposto quando lo si registra
+    meal_type: str | None = None             # type suggested when it is logged
     notes: str = ""
     use_count: int = 0
     last_used_at: NaiveDatetime | None = None
@@ -152,7 +152,7 @@ class SavedMeal(SQLModel, table=True):
 
 
 class SavedMealItem(SQLModel, table=True):
-    """Voce di un pasto salvato: stessi campi di MealItem, senza i valori finali (si ricalcolano registrando)."""
+    """Item of a saved meal: same fields as MealItem, without the final values (recomputed when logging)."""
     id: int | None = Field(default=None, primary_key=True)
     saved_meal_id: int = Field(foreign_key="savedmeal.id", index=True, ondelete="CASCADE")
     kind: str = "food"
@@ -173,23 +173,23 @@ class SavedMealItem(SQLModel, table=True):
 
 
 class FoodAnalysis(SQLModel, table=True):
-    """Analisi di un testo di pasti, eseguita in background: sopravvive a ricarica della pagina e cambio scheda.
+    """Analysis of a meal text, run in the background: survives page reload and tab switch.
 
-    running → done | error; closed quando la bozza viene salvata o scartata (o sostituita da una nuova analisi).
+    running → done | error; closed when the draft is saved or discarded (or replaced by a new analysis).
     """
     id: int | None = Field(default=None, primary_key=True)
     status: str = Field(default="running", index=True)
     query: str = ""
     steps: str = "[]"                        # JSON [{icon, text, level, t}]
-    result: str = ""                         # JSON {"meals": [...]} di day.plan_meals
-    draft: str = ""                          # JSON della bozza modificata nell'anteprima (formato del client)
+    result: str = ""                         # JSON {"meals": [...]} from day.plan_meals
+    draft: str = ""                          # JSON of the draft edited in the preview (client format)
     error: str = ""
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class AgentConversation(SQLModel, table=True):
-    """Una chat con l'assistente. I messaggi sono nel formato neutro (agent/types.py)."""
+    """A chat with the assistant. Messages are in the neutral format (agent/types.py)."""
     id: int | None = Field(default=None, primary_key=True)
     model_id: str
     title: str = ""
@@ -201,38 +201,38 @@ class AgentMessage(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     conversation_id: int = Field(foreign_key="agentconversation.id", index=True, ondelete="CASCADE")
     seq: int
-    data: str                                # JSON del Msg neutro
+    data: str                                # JSON of the neutral Msg
 
 
 class AgentAction(SQLModel, table=True):
-    """Audit di ogni scrittura proposta dall'assistente: argomenti, esito e come annullarla.
+    """Audit of every write proposed by the assistant: arguments, outcome and how to undo it.
 
-    Niente FK verso la conversazione: il log resta anche se la chat viene cancellata.
+    No FK to the conversation: the log stays even if the chat is deleted.
     """
     id: int | None = Field(default=None, primary_key=True)
-    conversation_id: int = Field(index=True)     # 0 per le proposte arrivate dall'MCP (nessuna chat)
-    source: str = "agent"                        # agent (chat della dashboard) | mcp (proposta da approvare)
+    conversation_id: int = Field(index=True)     # 0 for proposals coming from the MCP (no chat)
+    source: str = "agent"                        # agent (dashboard chat) | mcp (proposal to approve)
     tool_call_id: str
     tool: str
-    args: str                                # JSON degli argomenti validati (quelli mostrati all'utente)
-    preview: str = ""                        # JSON dell'anteprima mostrata nella card di conferma
+    args: str                                # JSON of the validated arguments (those shown to the user)
+    preview: str = ""                        # JSON of the preview shown in the confirmation card
     status: str = "pending"                  # pending | approved | rejected | failed | undone
-    result: str = ""                         # JSON del risultato restituito al modello
-    undo: str = ""                           # JSON {"kind": ..., ...} per annullare
+    result: str = ""                         # JSON of the result returned to the model
+    undo: str = ""                           # JSON {"kind": ..., ...} to undo
     model_id: str = ""
     created_at: NaiveDatetime = Field(default_factory=utcnow)
     decided_at: NaiveDatetime | None = None
 
 
 class Setting(SQLModel, table=True):
-    """Impostazioni dell'app salvate sul server (es. il layout della Dashboard), come JSON."""
+    """App settings saved on the server (e.g. the Dashboard layout), as JSON."""
     key: str = Field(primary_key=True)
     value: str = ""
     updated_at: NaiveDatetime = Field(default_factory=utcnow)
 
 
 class CoachReport(SQLModel, table=True):
-    """Report settimanale scritto dall'assistente. week_start = lunedì della settimana (data locale ISO)."""
+    """Weekly report written by the assistant. week_start = Monday of the week (local ISO date)."""
     id: int | None = Field(default=None, primary_key=True)
     week_start: str = Field(unique=True, index=True)
     model_id: str = ""
@@ -242,7 +242,7 @@ class CoachReport(SQLModel, table=True):
 
 
 class NutritionReport(SQLModel, table=True):
-    """Report settimanale dell'alimentazione (nutrition_report.py), stessa forma di CoachReport."""
+    """Weekly nutrition report (nutrition_report.py), same shape as CoachReport."""
     id: int | None = Field(default=None, primary_key=True)
     week_start: str = Field(unique=True, index=True)
     model_id: str = ""
@@ -252,9 +252,9 @@ class NutritionReport(SQLModel, table=True):
 
 
 class BestEffort(SQLModel, table=True):
-    """Miglior tempo su una distanza dentro una corsa (precalcolato all'ingest)."""
+    """Best time over a distance within a run (precomputed at ingest)."""
     id: int | None = Field(default=None, primary_key=True)
     run_id: int = Field(foreign_key="run.id", index=True, ondelete="CASCADE")
     distance_m: int = Field(index=True)
     time_s: float
-    estimated: bool = False                  # True = stimato dal passo medio (niente stream)
+    estimated: bool = False                  # True = estimated from the average pace (no streams)

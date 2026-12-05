@@ -1,4 +1,4 @@
-// Altri dati (fuori dal menu, si apre dalle Impostazioni): metriche di Samsung Health e dataset grezzi.
+// Other data (outside the menu, opened from Settings): Samsung Health metrics and raw datasets.
 import { html, signal, useState, ls, todayKey, addDays, dateOf, cap, n0, short, F, useApi, go, PageHead, Panel, Seg, Bars, Line, Kv, Wait, usePage } from "../lib.js";
 
 const range = signal(ls.get("dataRange", "30"));

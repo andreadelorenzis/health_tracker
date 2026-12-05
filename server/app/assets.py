@@ -1,11 +1,11 @@
-"""Risorse grandi scaricate al primo avvio nel volume data/: il DB alimenti e le immagini degli esercizi.
+"""Large resources downloaded on first start into the data/ volume: the food DB and the exercise images.
 
-Non stanno nel repository né nell'immagine Docker. Se mancano e l'URL è configurato, all'avvio un thread:
-  1. legge il checksum (URL + ".sha256", oppure *_SHA256 nel .env, che ha la precedenza);
-  2. scarica il pacchetto in data/<nome>.part calcolando lo sha256 (riprende con Range se il server lo supporta);
-  3. con checksum diverso cancella il .part e si ferma (riprova al riavvio successivo);
-  4. installa in uno spazio temporaneo e solo alla fine sposta con un rename atomico.
-Un download interrotto non lascia mai un foods.db a metà, né il segno .complete delle immagini.
+They are neither in the repository nor in the Docker image. If missing and the URL is configured, at startup a thread:
+  1. reads the checksum (URL + ".sha256", or *_SHA256 in .env, which takes precedence);
+  2. downloads the pack into data/<name>.part computing the sha256 (resumes with Range if the server supports it);
+  3. on a checksum mismatch deletes the .part and stops (retries at the next restart);
+  4. installs into a temporary place and only at the end moves it with an atomic rename.
+An interrupted download never leaves a half foods.db, nor the .complete marker of the images.
 """
 import gzip
 import hashlib
@@ -31,13 +31,13 @@ TIMEOUT = 30
 class Asset:
     name: str
     label: str
-    filename: str                                   # nome del pacchetto scaricato (per il .part)
+    filename: str                                   # name of the downloaded pack (for the .part)
     url: Callable[[], str]
     sha256: Callable[[], str]
     installed: Callable[[], bool]
-    install: Callable[[Path], None]                 # pacchetto verificato -> installato
-    space_factor: float                             # spazio libero richiesto, in multipli del pacchetto
-    workdir: Callable[[], Path]                     # dove scaricare il .part (stesso disco della destinazione)
+    install: Callable[[Path], None]                 # pack verified -> installed
+    space_factor: float                             # free space required, in multiples of the pack
+    workdir: Callable[[], Path]                     # where to download the .part (same disk as the destination)
     on_ready: Callable[[], None] | None = None
     state: dict = field(default_factory=lambda: {"status": "idle"})
 
@@ -46,7 +46,7 @@ class AssetError(RuntimeError):
     pass
 
 
-# ---------- DB alimenti ----------
+# ---------- food DB ----------
 
 def _install_foods(package: Path):
     target = config.food_db_path()
@@ -74,12 +74,12 @@ def _foods_ready():
     search._meta_cache.clear()
     search._bits_cache.clear()
     try:
-        search.warmup()                              # modello e indice in memoria prima della prima ricerca
+        search.warmup()                              # model and index in memory before the first search
     except Exception as e:
         print(f"[assets] ricerca alimenti non preparata: {e}")
 
 
-# ---------- immagini degli esercizi ----------
+# ---------- exercise images ----------
 
 def exercises_dir() -> Path:
     return config.DATA_DIR / "exercises"
@@ -106,12 +106,12 @@ def _install_images(package: Path):
         files = [p for p in tmp.rglob("*") if p.is_file() and p != manifest_path]
         if len(files) != manifest.get("files"):
             raise AssetError(f"pacchetto immagini incompleto: {len(files)} file invece di {manifest.get('files')}")
-        # file per file con rename atomici; le immagini già scaricate al volo vengono sostituite
+        # file by file with atomic renames; images already downloaded on the fly are replaced
         for p in files:
             dest = target / p.relative_to(tmp)
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(p, dest)
-        # il segno di completamento si scrive per ultimo
+        # the completion marker is written last
         done = target / ".complete"
         done.with_suffix(".tmp").write_text(json.dumps(manifest), encoding="utf-8")
         os.replace(done.with_suffix(".tmp"), done)
@@ -134,53 +134,9 @@ _lock = threading.Lock()
 
 # ---------- download ----------
 
-GITHUB_API = "https://api.github.com"
-_GITHUB_RELEASE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)$")
-
-
 def _open(url: str, headers: dict | None = None):
-    m = _GITHUB_RELEASE.match(url)
-    if m and config.GITHUB_TOKEN:
-        return _open_github_asset(*m.groups(), headers or {})
     req = urllib.request.Request(url, headers={"User-Agent": "health-tracker", **(headers or {})})
     return urllib.request.urlopen(req, timeout=TIMEOUT)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def _open_github_asset(owner: str, repo: str, tag: str, name: str, headers: dict):
-    """Asset di una release di un repository privato: l'URL della pagina non accetta il token, serve l'API.
-
-    L'API risponde con un redirect a un indirizzo firmato (temporaneo), che si segue senza il token.
-    """
-    import urllib.error
-    auth = {"Authorization": f"Bearer {config.GITHUB_TOKEN}", "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "health-tracker"}
-    req = urllib.request.Request(f"{GITHUB_API}/repos/{owner}/{repo}/releases/tags/{tag}",
-                                 headers={**auth, "Accept": "application/vnd.github+json"})
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            release = json.load(r)
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 404):
-            raise AssetError(f"release {tag} di {owner}/{repo} non accessibile (errore {e.code}): "
-                             "controlla GITHUB_TOKEN e il nome del tag") from e
-        raise
-    asset = next((a for a in release.get("assets") or [] if a.get("name") == name), None)
-    if asset is None:
-        raise AssetError(f"{name} non trovato nella release {tag} di {owner}/{repo}")
-    req = urllib.request.Request(asset["url"], headers={**auth, "Accept": "application/octet-stream"})
-    try:
-        return urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT)
-    except urllib.error.HTTPError as e:
-        location = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
-        if not location:
-            raise
-    signed = urllib.request.Request(location, headers={"User-Agent": "health-tracker", **headers})
-    return urllib.request.urlopen(signed, timeout=TIMEOUT)
 
 
 def _expected_sha256(asset: Asset) -> str:
@@ -198,7 +154,7 @@ def _set(asset: Asset, **kw):
 
 
 def _download(asset: Asset, part: Path) -> str:
-    """Scarica (o riprende) il pacchetto nel .part e restituisce il suo sha256."""
+    """Downloads (or resumes) the pack into the .part and returns its sha256."""
     import urllib.error
     h = hashlib.sha256()
     have = part.stat().st_size if part.exists() else 0
@@ -206,12 +162,12 @@ def _download(asset: Asset, part: Path) -> str:
     try:
         r = _open(asset.url(), headers)
     except urllib.error.HTTPError as e:
-        if have and e.code == 416:                         # .part già lungo quanto (o più) del file: si ricomincia
+        if have and e.code == 416:                         # .part already as long as (or longer than) the file: start over
             part.unlink()
             return _download(asset, part)
         raise
     with r:
-        if have and r.status == 206:                      # ripresa: l'hash parte dai byte già scaricati
+        if have and r.status == 206:                      # resume: the hash starts from the bytes already downloaded
             with part.open("rb") as f:
                 while chunk := f.read(CHUNK):
                     h.update(chunk)
@@ -242,7 +198,7 @@ def _download(asset: Asset, part: Path) -> str:
 
 
 def fetch(asset: Asset) -> bool:
-    """Scarica e installa una risorsa. True se installata; gli errori finiscono nello stato e nei log."""
+    """Downloads and installs a resource. True if installed; errors end up in the status and the logs."""
     part = asset.workdir() / f"{asset.filename}.part"
     try:
         part.parent.mkdir(parents=True, exist_ok=True)
@@ -279,7 +235,7 @@ def run_pending():
 
 
 def start() -> bool:
-    """All'avvio: scarica in background le risorse che mancano. False se non c'è niente da fare."""
+    """At startup: downloads the missing resources in the background. False if there is nothing to do."""
     if not config.AUTO_DOWNLOAD or not pending():
         return False
     for a in pending():

@@ -1,14 +1,14 @@
-// Palestra: Riepilogo, Programmi (con editor), Esercizi, Storico, Misure e foto.
+// Gym: Summary, Programs (with editor), Exercises, History, Measurements and photos.
 import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateOf, weekStart, cap, n0, n1, short, F, dur, hmS, localInput,
   useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, later, ask, go,
   PageHead, Panel, Seg, Bars, Line, Meter, Kv, Wait, Loading, Dialog, Icon, IconBtn, usePage } from "../lib.js";
 
 export const TABS = [["#/gym", "Riepilogo"], ["#/gym/templates", "Programmi"], ["#/gym/exercises", "Esercizi"], ["#/gym/history", "Storico"], ["#/gym/body", "Misure e foto"]];
 export const KINDS = { straight: "Serie classiche", circuit: "Circuito", emom: "EMOM", amrap: "AMRAP", interval: "Intervalli" };
-// superserie e circuito sono la stessa cosa: esercizi alternati, una serie a testa (il giro N è la serie N di ognuno)
+// superset and circuit are the same thing: alternating exercises, one set each (round N is set N of each one)
 export const kindLabel = (k) => (k === "superset" ? KINDS.circuit : KINDS[k] || k);
 const isCircuit = (k) => k === "superset" || k === "circuit";
-// i circuiti dei programmi vecchi avevano «giri» che ripetono le serie: diventano serie, un giro per serie
+// circuits of old programs had «rounds» repeating the sets: they become sets, one round per set
 const flatRounds = (b) => (isCircuit(b.kind) ? { ...b, kind: "circuit", exercises: b.exercises.map((e) => ({ ...e, sets: Array.from({ length: b.rounds || 1 }, () => e.sets).flat() })), rounds: 1 } : b);
 export const SET_TYPES = { warmup: "Riscaldamento", normal: "Normale", drop: "Drop set", failure: "A cedimento", amrap: "Max ripetizioni" };
 export const kg = (v) => (v == null ? "" : `${Number(v).toLocaleString("it-IT", { maximumFractionDigits: 2 })} kg`);
@@ -33,7 +33,7 @@ export async function startWorkout(templateId) {
   catch (e) { fail("Non riesco ad avviare l'allenamento", e); }
 }
 
-// ---------- scelta di un esercizio dalla libreria (anche crearne uno nuovo) ----------
+// ---------- picking an exercise from the library (or creating a new one) ----------
 export const pickState = signal(null);
 export const pickExercise = () => new Promise((resolve) => { pickState.value = { resolve }; });
 export function Picker() {
@@ -60,7 +60,7 @@ export function Picker() {
     <div class="actions"><button type="button" class="btn" onClick=${() => close(null)}>Annulla</button></div><//>`;
 }
 
-// ---------- Riepilogo ----------
+// ---------- Summary ----------
 const lastAgo = (s) => { if (!s) return "–"; const d = Math.round((dateOf(todayKey()) - dateOf(s.local_start.slice(0, 10))) / 864e5); return d === 0 ? "oggi" : d === 1 ? "ieri" : `${d} giorni fa`; };
 function SessionsTable({ list, records }) {
   const recIds = new Set(records || []);
@@ -95,7 +95,7 @@ export function Overview() {
       </aside></div><${Picker} />`; }}<//>`;
 }
 
-// ---------- Programmi ----------
+// ---------- Programs ----------
 export function Templates() {
   const r = useApi(["/api/gym/templates", "/api/gym/templates?archived=true", "/api/gym/sessions/active"]);
   const [hidden, setHidden] = useState([]);
@@ -170,7 +170,7 @@ export function TemplateEditor({ params }) {
       <span style="display:flex;gap:8px"><a class="btn" href="#/gym/templates">Annulla</a><button class="btn primary" onClick=${save}>Salva programma</button></span></div><${Picker} />`;
 }
 
-// ---------- Esercizi ----------
+// ---------- Exercises ----------
 export function Exercises() {
   const [q, setQ] = useState(ls.get("gymQ", "")), [m, setM] = useState(ls.get("gymMuscle", "")), [qq, setQq] = useState(q), [dlg, setDlg] = useState(null);
   useEffect(() => { const t = setTimeout(() => { setQq(q); ls.set("gymQ", q); }, 300); return () => clearTimeout(t); }, [q]);
@@ -223,7 +223,7 @@ function Progress({ h }) {
       : html`<div class="empty">Non hai ancora fatto questo esercizio.</div>`}<//>`;
 }
 
-// ---------- Storico ----------
+// ---------- History ----------
 export function History() {
   const r = useApi("/api/gym/sessions?limit=500");
   return html`<${PageHead} title="Palestra" tabs=${TABS} current="#/gym/history" /><${Wait} r=${r}>${({ sessions }) => html`<${HistoryList} list=${sessions} />`}<//>`;
@@ -233,7 +233,7 @@ function HistoryList({ list }) {
   return html`<${Panel} title="Tutte le sessioni" right=${html`<span class="right">${list.length}</span>`}>${list.length ? html`<${SessionsTable} list=${part} />${pager}` : html`<div class="empty">Ancora nessun allenamento registrato.</div>`}<//>`;
 }
 
-// riepilogo: le serie raggruppate per blocco; nei circuiti nell'ordine in cui sono state fatte
+// summary: sets grouped by block; in circuits in the order they were done
 const sessionBlocks = (list) => { const out = []; for (const e of list) { const last = out[out.length - 1]; if (last && last.bi === e.block_index) last.ex.push(e); else out.push({ bi: e.block_index, kind: e.block_kind, name: e.block_name || "", ex: [e] }); } return out; };
 const SetCells = ({ x }) => html`<td>${x.status === "done" ? setDone(x) || "✓" : x.status === "skipped" ? "saltata" : "–"}</td>
   <td class="n muted">${x.rest_taken_s != null ? dur(x.rest_taken_s) : ""}</td><td class="n muted">${x.hr_avg ? `${n0(x.hr_avg)}/${n0(x.hr_max)}` : ""}</td>`;
@@ -244,7 +244,7 @@ function ExerciseRows({ e, records }) {
     ${e.sets.map((x) => html`<tr class=${x.status === "skipped" ? "muted" : ""}><td class="mono muted">${x.set_type === "warmup" ? "R" : ++n}</td><td>${setTarget(x)}</td><${SetCells} x=${x} /></tr>`)}</tbody>`;
 }
 function CircuitRows({ b, records }) {
-  // prima le serie fatte, nell'ordine in cui sono state completate; poi le altre, giro per giro
+  // first the sets done, in the order they were completed; then the others, round by round
   const all = b.ex.flatMap((e) => e.sets.map((x, j) => ({ e, x, j })));
   const done = all.filter((r) => r.x.status === "done" && r.x.completed_at).sort((a, c) => a.x.completed_at.localeCompare(c.x.completed_at));
   const rest = all.filter((r) => !done.includes(r)).sort((a, c) => a.j - c.j);
@@ -276,7 +276,7 @@ export function Session({ params }) {
         <button class="btn sm" style="color:var(--danger)" onClick=${del}>Elimina</button></div>`; }}<//>`;
 }
 
-// ---------- Misure e foto ----------
+// ---------- Measurements and photos ----------
 export function Body() {
   const r = useApi("/api/gym/measurements"), mr = useApi("/api/gym/media", { auth: true });
   const [f, setF] = useState({ kind: "waist", value: "", ts: localInput() }), [hidden, setHidden] = useState([]);
@@ -298,7 +298,7 @@ function MeasureList({ list, onDel }) {
   return html`<${Panel} title="Tutte le misure" right=${html`<span class="right">${list.length}</span>`}>${list.length ? html`<table><tbody>${part.map((x) => html`<tr class="hov" key=${x.id}><td>${short(x.local_time)}</td><td>${x.label}</td><td class="n"><b>${n1(x.value)}</b> ${x.unit}</td>
     <td class="acts"><${IconBtn} icon="trash" kind="danger" tip="Elimina" onClick=${() => onDel(x)} /></td></tr>`)}</tbody></table>${pager}` : html`<div class="empty">Nessuna misura.</div>`}<//>`;
 }
-// le foto si caricano con il token, come blob: non sono mai file pubblici
+// photos are loaded with the token, as blobs: they are never public files
 const blobs = new Map();
 const blobUrl = async (id) => blobs.get(id) || blobs.set(id, URL.createObjectURL(await (await authFetch(`/api/gym/media/${id}/file`)).blob())).get(id);
 function MediaThumb({ x }) {

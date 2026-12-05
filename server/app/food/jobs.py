@@ -1,8 +1,8 @@
-"""Analisi dei pasti in background.
+"""Meal analysis in the background.
 
-Il thread dell'analisi non dipende dalla richiesta HTTP: scrive passi e risultato nella tabella FoodAnalysis e il
-client li legge a intervalli. Ricaricando la pagina o cambiando scheda l'analisi continua, e il client la riprende
-dal punto in cui è arrivata. Anche la bozza modificata nell'anteprima sta qui, così le correzioni non si perdono.
+The analysis thread does not depend on the HTTP request: it writes steps and result into the FoodAnalysis table and the
+client reads them at intervals. Reloading the page or switching tab the analysis continues, and the client picks it up
+from where it got to. The draft edited in the preview lives here too, so corrections are not lost.
 """
 import json
 import threading
@@ -18,8 +18,8 @@ from ..timeutil import iso
 from . import log
 
 OPEN = ("running", "done", "error")
-MAX_DRAFT = 300_000                          # caratteri: una bozza vera ne occupa pochi KB
-_lock = threading.Lock()                     # i passi arrivano da più thread (due pasti analizzati insieme)
+MAX_DRAFT = 300_000                          # characters: a real draft takes a few KB
+_lock = threading.Lock()                     # steps arrive from several threads (two meals analyzed together)
 
 
 def _public(a: FoodAnalysis, after: int = 0) -> dict:
@@ -38,7 +38,7 @@ def _get(session: Session, analysis_id: int) -> FoodAnalysis:
 
 
 def _update(analysis_id: int, fn) -> None:
-    """Modifica la riga in una sessione propria (siamo nel thread dell'analisi)."""
+    """Updates the row in its own session (we are in the analysis thread)."""
     with _lock, Session(get_engine()) as s:
         a = s.get(FoodAnalysis, analysis_id)
         if a is None:
@@ -60,7 +60,7 @@ def _run(analysis_id: int, query: str, plan) -> None:
 
     def finish(**fields):
         def apply(a: FoodAnalysis):
-            if a.status != "running":            # chiusa nel frattempo (nuova analisi o Annulla): non riaprirla
+            if a.status != "running":            # closed in the meantime (new analysis or Cancel): do not reopen it
                 return
             for k, v in fields.items():
                 setattr(a, k, v)
@@ -76,7 +76,7 @@ def _run(analysis_id: int, query: str, plan) -> None:
 
 
 def start(session: Session, query: str, plan=None) -> dict:
-    """Crea l'analisi e la avvia in un thread; un'eventuale analisi precedente ancora aperta viene chiusa."""
+    """Creates the analysis and starts it in a thread; a previous analysis still open is closed."""
     query = (query or "").strip()
     if len(query) < 3:
         raise ServiceError("Testo troppo corto")
@@ -125,7 +125,7 @@ def close(session: Session, analysis_id: int) -> dict:
 
 
 def recover(session: Session) -> None:
-    """All'avvio: le analisi rimaste «running» sono morte col processo; quelle chiuse da più di 30 giorni si buttano."""
+    """At startup: analyses left «running» died with the process; those closed more than 30 days ago are thrown away."""
     for a in session.exec(select(FoodAnalysis).where(FoodAnalysis.status == "running")).all():
         a.status, a.error = "error", "Analisi interrotta dal riavvio del server: riprova"
         session.add(a)

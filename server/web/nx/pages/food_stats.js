@@ -1,4 +1,4 @@
-// Pasti → Analisi: punteggio, medie contro obiettivo, andamento, tipo di pasto, più frequenti, integratori, report IA.
+// Meals → Analysis: score, averages against goal, trend, meal type, most frequent, supplements, AI report.
 import { html, signal, useState, useEffect, ls, n0, n1, short, addDays, todayKey, useApi, go, fail, PageHead, Panel, Seg, Spark, Bars, HBars, Wait, Loading } from "../lib.js";
 import { MACROS, LABEL, UNIT, MEAL_TYPES, fmtK, qty, daily, goals, loadFood } from "./food_common.js";
 import { TABS, day } from "./food.js";
@@ -79,7 +79,7 @@ function SuppCalendar() {
     <p class="note">Ogni quadratino è un giorno, oggi è a destra. La costanza conta i giorni dal primo in cui compare nel periodo.</p></div><//>`;
 }
 
-// calorie giorno per giorno; clic su un giorno = lo apre nel Registro
+// calories day by day; click on a day = opens it in the Log
 const kcalPeriod = signal(Number(ls.get("kcalPeriod", 30)));
 function KcalChart() {
   useEffect(() => { if (!daily.value) loadFood().catch((e) => fail("Pasti non caricati", e)); }, []);

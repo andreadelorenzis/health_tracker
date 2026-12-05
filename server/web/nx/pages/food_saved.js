@@ -1,4 +1,4 @@
-// Pasti → I miei pasti: pasti salvati, alimenti e integratori del catalogo, registrazione con un tocco.
+// Meals → My meals: saved meals, catalog foods and supplements, one-tap logging.
 import { html, useState, useEffect, n0, n1, cap, send, authFetch, notify, fail, later, PageHead, Panel, Seg, Dialog, IconBtn, Loading, usePage, go } from "../lib.js";
 import { MACROS, LABEL, MEAL_TYPES, fmtK, sumVals, qty, cleanItem, draftItem, catalog, loadFood, logDialog, logAndReport, logCatalog, AddItems, ItemsTable, FoodOverlays } from "./food_common.js";
 import { useApi } from "../lib.js";
@@ -27,8 +27,8 @@ function SavedEditor({ initial, onClose }) {
 
 function SavedMeals() {
   const r = useApi("/api/food/saved");
-  const [editing, setEditing] = useState(null);      // null, "new" o id
-  const [hidden, setHidden] = useState([]);           // eliminati in attesa di conferma
+  const [editing, setEditing] = useState(null);      // null, "new" or id
+  const [hidden, setHidden] = useState([]);           // deleted, waiting for confirmation
   const list = (r.data?.meals || []).filter((m) => !hidden.includes(m.id));
   const { part, pager } = usePage(list, 15, ["‹ Precedenti", "Successivi ›"]);
   const current = editing && editing !== "new" ? list.find((m) => m.id === editing) : null;

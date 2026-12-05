@@ -1,4 +1,4 @@
-"""Carico e prontezza, obiettivi nutrizionali, backup del database."""
+"""Load and readiness, nutrition goals, database backup."""
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -20,7 +20,7 @@ def z(dt):
 def test_training_load_ratio_and_alert(client):
     now = datetime.now(timezone.utc).replace(hour=7, minute=0, second=0, microsecond=0)
     runs = []
-    # quattro settimane leggere (una corsa a settimana), poi una settimana molto pesante
+    # four light weeks (one run per week), then a very heavy week
     for w in range(1, 5):
         runs.append(make_run(f"easy{w}", start=now - timedelta(days=7 * w + 3), km=5, with_route=False, with_hr=False))
     for d in range(6):
@@ -51,7 +51,7 @@ def test_readiness_from_hrv_resting_hr_and_sleep(client):
     t = out["today"]
     assert t["readiness"] >= 75 and t["hrv"] == 95 and t["resting_hr"] == 48 and t["hrv_z"] > 1
 
-    with Session(get_engine()) as s:                                  # notte pessima: HRV giù, FC su
+    with Session(get_engine()) as s:                                  # terrible night: HRV down, HR up
         health.upsert_metrics(s, [{"metric": "sleeping_hrv", "ts": good, "value": 60, "source": "t"},
                                   {"metric": "sleeping_hr", "ts": good, "value": 58, "source": "t"}])
         s.commit()
@@ -62,26 +62,26 @@ def test_unset_macros_fill_the_calories_left():
     from app.insights import fill_targets
     t = fill_targets({"calories": 2150, "protein": 118, "carbs": None, "fat": None, "fiber": None})
     assert (t["carbs"], t["fat"]) == (261, 70)
-    assert abs(t["protein"] * 4 + t["carbs"] * 4 + t["fat"] * 9 - 2150) < 10          # la somma torna alle calorie
+    assert abs(t["protein"] * 4 + t["carbs"] * 4 + t["fat"] * 9 - 2150) < 10          # the sum matches the calories
     t = fill_targets({"calories": 2150, "protein": 118, "carbs": None, "fat": 80, "fiber": 30})
     assert t["carbs"] == 240 and t["fiber"] == 30                                      # (2150 − 472 − 720) / 4
     assert fill_targets({k: None for k in ("calories", "protein", "carbs", "fat", "fiber")}) ==         {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
 
 
 def test_nutrition_goals_and_gym_day_alert(client):
-    first = client.get("/api/food/goals").json()                # mai impostati: dieta sana, valori predefiniti
+    first = client.get("/api/food/goals").json()                # never set: healthy diet, default values
     assert first["goals"]["goal"] == "healthy" and all(first["defaults"].values())
     assert first["targets"] == {"calories": 2000, "protein": 50, "carbs": 260, "fat": 70, "fiber": 25}
     client.post("/api/gym/measurements", json={"kind": "weight", "value": 75})
     out = client.put("/api/food/goals", json={"goal": "maintain", "calories": 2500, "protein_g_per_kg": 2}).json()
     assert out["weight_kg"] == 75 and out["targets"]["protein"] == 150 and out["targets"]["calories"] == 2500
-    # le 1900 kcal dopo le proteine vanno a carboidrati e grassi nella proporzione della dieta sana
+    # the 1900 kcal after protein go to carbs and fat in the healthy-diet proportion
     assert (out["targets"]["carbs"], out["targets"]["fat"]) == (296, 80)
     assert out["defaults"] == {"calories": False, "protein": False, "carbs": True, "fat": True, "fiber": True}
 
-    client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g di proteine
+    client.post("/api/meals", json={"items": [fake_item()]})                       # ~105 kcal, 1 g of protein
     sid = str(uuid.uuid4())
-    # oggi in ora locale anche subito dopo mezzanotte: inizia al più tardi alla mezzanotte locale
+    # today in local time even right after midnight: it starts at local midnight at the latest
     now = datetime.now(timezone.utc)
     midnight = datetime.now(config.LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
     start = max(now - timedelta(hours=1), midnight)
@@ -96,7 +96,7 @@ def test_nutrition_goals_and_gym_day_alert(client):
 
 
 def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
-    # HDD non preparato (manca il file HEALTH_BACKUPS): si ripiega su data/backups e lo si segnala
+    # HDD not prepared (HEALTH_BACKUPS file missing): falls back to data/backups and reports it
     monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "hdd-non-montato"))
     listing = client.get("/api/backups").json()
     assert listing["warning"] and listing["dir"].endswith("backups") and "hdd" not in listing["dir"]
@@ -116,22 +116,22 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
     out = client.post(f"/api/backups/{b['name']}/restore").json()
     assert out["safety_backup"].endswith("-prima-del-ripristino.db")
     names = [x["name"] for x in client.get("/api/backups").json()["backups"]]
-    assert out["safety_backup"] in names and b["name"] in names              # stesso giorno: restano entrambi
-    # ripristinare il "prima del ripristino" stesso: funziona e ne resta uno solo, con lo stato appena sostituito
+    assert out["safety_backup"] in names and b["name"] in names              # same day: both stay
+    # restoring the "before restore" itself: it works and only one remains, with the state just replaced
     out2 = client.post(f"/api/backups/{out['safety_backup']}/restore").json()
     assert len(client.get("/api/activities").json()["activities"]) == 2
     names = [x["name"] for x in client.get("/api/backups").json()["backups"]]
     assert [n for n in names if n.endswith("-prima-del-ripristino.db")] == [out2["safety_backup"]]
     safety = next(x for x in client.get("/api/backups").json()["backups"] if x["name"] == out2["safety_backup"])
     assert safety["restore"]["restored_from"] == out["safety_backup"] and safety["restore"]["restored_at"]
-    assert not list((tmp_path / "bk").glob(f"{out['safety_backup']}.json"))      # tolto insieme al suo backup
+    assert not list((tmp_path / "bk").glob(f"{out['safety_backup']}.json"))      # removed together with its backup
     client.post(f"/api/backups/{b['name']}/restore")
-    assert len(client.get("/api/activities").json()["activities"]) == 1          # tornato come al backup
+    assert len(client.get("/api/activities").json()["activities"]) == 1          # back as in the backup
     assert client.post("/api/backups/passwd/restore").status_code == 404
     assert client.post("/api/backups/health-20990101-000000.db/restore").status_code == 404
     assert client.get("/api/backups", headers={"Authorization": ""}).status_code == 401
 
-    # rotazione: 7 giornalieri + 4 settimanali
+    # rotation: 7 daily + 4 weekly
     folder = tmp_path / "bk"
     for p in folder.glob("*.db"):
         p.unlink()
@@ -141,7 +141,7 @@ def test_backup_rotation_and_restore(client, tmp_path, monkeypatch):
     backup.rotate()
     kept = sorted(p.name for p in folder.glob("*.db"))
     assert len(kept) == 11 and kept[-1] == "health-20261113-030000.db"
-    # "prima del ripristino": se ne tiene solo l'ultimo, e un automatico dello stesso giorno non lo cancella
+    # "before restore": only the last one is kept, and an automatic one of the same day does not delete it
     for i in range(3):
         (folder / f"health-20261113-04{i:02d}00-prima-del-ripristino.db").write_bytes(b"x")
     backup.rotate()
@@ -154,13 +154,13 @@ def test_maybe_backup_once_a_day_from_midnight(client, tmp_path, monkeypatch):
     (tmp_path / "bk2" / "HEALTH_BACKUPS").write_text("")
     monkeypatch.setattr(config, "BACKUP_DIR", str(tmp_path / "bk2"))
     now = datetime.now(config.LOCAL_TZ)
-    backup.make_backup(backup.SAFETY, rotate_after=False)                           # questo non conta
+    backup.make_backup(backup.SAFETY, rotate_after=False)                           # this one does not count
     made = backup.maybe_backup(now.replace(hour=0, minute=0))
     assert made is not None and backup.NAME.match(made["name"]).group(3) is None
-    assert backup.maybe_backup(now) is None                                         # già fatto oggi
+    assert backup.maybe_backup(now) is None                                         # already done today
     assert not backup.has_daily_backup((now - timedelta(days=1)).strftime("%Y%m%d"))
 
-    # un manuale dopo l'automatico: la rotazione tiene il manuale e il giorno resta coperto (niente doppioni)
+    # a manual one after the automatic one: rotation keeps the manual one and the day stays covered (no duplicates)
     manual = backup.make_backup("manuale")
     assert backup.maybe_backup(now) is None
     assert [b["name"] for b in backup.list_backups() if backup.NAME.match(b["name"]).group(3) != backup.SAFETY] == [manual["name"]]

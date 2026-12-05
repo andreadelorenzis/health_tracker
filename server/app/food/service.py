@@ -1,4 +1,4 @@
-"""Logica dei pasti e del catalogo personale, condivisa da route HTTP e tool dell'agente."""
+"""Meal and personal catalog logic, shared by HTTP routes and agent tools."""
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
@@ -14,7 +14,7 @@ from . import day as meal_day, groups
 MACROS = ("calories", "protein", "carbs", "fat", "fiber")
 
 
-# ---------- schemi di input ----------
+# ---------- input schemas ----------
 
 class MealItemIn(BaseModel):
     kind: str = "food"
@@ -40,7 +40,7 @@ class MealItemIn(BaseModel):
 
 
 class MealIn(BaseModel):
-    eaten_at: datetime | None = None         # senza fuso = ora locale
+    eaten_at: datetime | None = None         # without timezone = local time
     meal_type: str | None = None
     raw_text: str = ""
     source: str = "dashboard"
@@ -71,7 +71,7 @@ class CatalogIn(BaseModel):
     @field_validator("name", "aliases", "default_unit", "notes", mode="before")
     @classmethod
     def _strip(cls, v):
-        # «L-teanina » e «L-teanina» sarebbero due integratori diversi nelle analisi
+        # «L-teanina » and «L-teanina» would be two different supplements in the analyses
         return v.strip() if isinstance(v, str) else v
 
     @field_validator("kind")
@@ -87,7 +87,7 @@ class CatalogIn(BaseModel):
         return self
 
 
-# ---------- pasti ----------
+# ---------- meals ----------
 
 def _totals(items) -> dict:
     return {m: round(sum(getattr(i, m) or 0 for i in items), 1) for m in MACROS}
@@ -103,7 +103,7 @@ def meal_dict(meal: Meal, items: list[MealItem]) -> dict:
 
 
 def _apply_finals(item: MealItem):
-    """I valori finali li ricalcola il server: non ci fidiamo dei conti del modello."""
+    """Final values are recomputed by the server: we do not trust the model's math."""
     for m in MACROS:
         base = getattr(item, f"base_{m}_100g") or 0
         setattr(item, f"base_{m}_100g", base)
@@ -111,8 +111,8 @@ def _apply_finals(item: MealItem):
 
 
 def normalize_unit(item) -> None:
-    """Un alimento contato a pezzi («1 banana») non può essere «1 g» se i grammi stimati sono 118: è «1 pz».
-    Rete di sicurezza per quando il modello sbaglia l'unità; vale per MealItem e per i dict delle bozze."""
+    """A food counted in pieces («1 banana») cannot be «1 g» if the estimated grams are 118: it is «1 pz».
+    Safety net for when the model gets the unit wrong; applies to MealItem and to draft dicts."""
     get = (lambda k: item.get(k)) if isinstance(item, dict) else (lambda k: getattr(item, k))
     if (get("kind") or "food") != "food" or get("unit") != "g" or not get("estimated_amount"):
         return
@@ -155,15 +155,15 @@ def create_meal(session: Session, payload: MealIn) -> dict:
 
 
 def target_meal(session: Session, day_: date, meal_type: str) -> Meal | None:
-    """Il primo pasto di quel tipo in quel giorno locale."""
+    """The first meal of that type on that local day."""
     lo, hi = day_bounds(day_, day_)
     return session.exec(select(Meal).where(Meal.eaten_at >= lo, Meal.eaten_at < hi, Meal.meal_type == meal_type)
                         .order_by(Meal.eaten_at)).first()
 
 
 def log_meal(session: Session, payload: MealIn) -> dict:
-    """Aggiunge le voci al pasto dello stesso tipo nello stesso giorno, che tiene il suo orario, o crea il pasto.
-    Restituisce {meal, created, undo}."""
+    """Adds the items to the meal of the same type on the same day, which keeps its time, or creates the meal.
+    Returns {meal, created, undo}."""
     at = payload.eaten_at or datetime.now(config.LOCAL_TZ)
     existing = target_meal(session, (local(at) if at.tzinfo else at).date(), payload.meal_type) if payload.meal_type else None
     if not existing:
@@ -217,7 +217,7 @@ def get_meal_item(session: Session, item_id: int) -> MealItem:
 
 
 class Per100(BaseModel):
-    """Valori per 100 g di una voce, da correggere a mano (es. fibre mancanti nel DB). Tutti facoltativi."""
+    """Values per 100 g of an item, to correct by hand (e.g. fiber missing in the DB). All optional."""
     base_calories_100g: float | None = Field(None, ge=0, le=950, description="kcal per 100 g")
     base_protein_100g: float | None = Field(None, ge=0, le=100, description="Proteine g per 100 g")
     base_carbs_100g: float | None = Field(None, ge=0, le=100, description="Carboidrati g per 100 g")
@@ -229,8 +229,8 @@ class Per100(BaseModel):
 
 
 def grams_override(item, amount_g, amount, unit):
-    """Solo i grammi indicati («erano 200 g»): una voce in g, o un alimento a pezzi, diventa «200 g».
-    Restituisce (amount, unit) da applicare; per le altre unità (capsule, mg…) non cambia nulla."""
+    """Only the grams given («erano 200 g»): an item in g, or a food in pieces, becomes «200 g».
+    Returns (amount, unit) to apply; for other units (capsules, mg…) nothing changes."""
     if amount_g is not None and amount is None and unit is None and \
             (item.unit == "g" or (item.kind == "food" and item.unit == "pz")):
         return amount_g, "g"
@@ -238,7 +238,7 @@ def grams_override(item, amount_g, amount, unit):
 
 
 def scaled_grams(item, amount: float) -> float | None:
-    """Grammi per una nuova quantità nella stessa unità: «2 pz» di una voce da «1 pz (≈25 g)» sono 50 g."""
+    """Grams for a new amount in the same unit: «2 pz» of an item of «1 pz (≈25 g)» are 50 g."""
     if item.unit == "g":
         return amount
     if item.unit == "mg":
@@ -251,7 +251,7 @@ def scaled_grams(item, amount: float) -> float | None:
 def update_meal_item(session: Session, item_id: int, amount_g: float | None = None,
                      amount: float | None = None, unit: str | None = None, per100: dict | None = None,
                      name: str | None = None) -> dict:
-    """Corregge nome, quantità e/o valori per 100 g di una voce; i valori finali si ricalcolano."""
+    """Corrects name, amount and/or values per 100 g of an item; final values are recomputed."""
     item = get_meal_item(session, item_id)
     if name is not None:
         name = " ".join(name.split())
@@ -271,7 +271,7 @@ def update_meal_item(session: Session, item_id: int, amount_g: float | None = No
         item.amount_g = amount_g
         item.estimated_amount = False
     elif amount is not None and unit in (None, item.unit) and (g := scaled_grams(item, amount)) is not None:
-        item.amount_g = g                        # stessa unità: i grammi seguono la quantità
+        item.amount_g = g                        # same unit: grams follow the amount
     if amount is not None:
         item.amount = amount
     if unit is not None:
@@ -283,7 +283,7 @@ def update_meal_item(session: Session, item_id: int, amount_g: float | None = No
 
 
 def delete_meal_item(session: Session, item_id: int) -> dict:
-    """Elimina una voce; se era l'ultima elimina anche il pasto."""
+    """Deletes an item; if it was the last one it deletes the meal too."""
     item = get_meal_item(session, item_id)
     meal_id = item.meal_id
     session.delete(item)
@@ -295,7 +295,7 @@ def delete_meal_item(session: Session, item_id: int) -> dict:
 
 
 def move_meal_item(session: Session, item_id: int, meal_id: int) -> dict:
-    """Sposta una voce in un altro pasto; se il pasto di partenza resta vuoto lo elimina."""
+    """Moves an item to another meal; if the source meal is left empty it deletes it."""
     item = get_meal_item(session, item_id)
     if not session.get(Meal, meal_id):
         raise NotFound(f"Pasto {meal_id} non trovato")
@@ -313,7 +313,7 @@ def move_meal_item(session: Session, item_id: int, meal_id: int) -> dict:
 
 
 def meal_snapshot(session: Session, meal_id: int) -> dict:
-    """Copia completa (pasto + voci) per poter annullare una modifica."""
+    """Full copy (meal + items) so a change can be undone."""
     meal = session.get(Meal, meal_id)
     if not meal:
         raise NotFound(f"Pasto {meal_id} non trovato")
@@ -322,7 +322,7 @@ def meal_snapshot(session: Session, meal_id: int) -> dict:
 
 
 def restore_meal(session: Session, snap: dict) -> dict:
-    """Riporta il pasto esattamente com'era nello snapshot (stessi id)."""
+    """Restores the meal exactly as it was in the snapshot (same ids)."""
     meal_id = snap["meal"]["id"]
     if existing := session.get(Meal, meal_id):
         session.delete(existing)
@@ -336,7 +336,7 @@ def restore_meal(session: Session, snap: dict) -> dict:
 
 
 def day_bounds(start: date | None, end: date | None):
-    """Giorni locali -> limiti UTC naive."""
+    """Local days -> naive UTC bounds."""
     lo = to_utc_naive(datetime.combine(start, datetime.min.time())) if start else None
     hi = to_utc_naive(datetime.combine(end + timedelta(days=1), datetime.min.time())) if end else None
     return lo, hi
@@ -367,7 +367,7 @@ def list_meals(session: Session, start: date | None = None, end: date | None = N
 
 
 def meals_daily(session: Session, days: int = 30) -> list[dict]:
-    """Totali per giorno (locale), inclusi i giorni vuoti, più gli integratori presi."""
+    """Totals per (local) day, empty days included, plus the supplements taken."""
     today = datetime.now(config.LOCAL_TZ).date()
     first = today - timedelta(days=days - 1)
     meals, by_meal = load_meals(session, first, today)
@@ -404,13 +404,13 @@ def catalog_id(ref_id: str | None) -> int | None:
 
 
 def supplement_key(i) -> tuple[tuple, str]:
-    """Chiave di raggruppamento di un integratore: la voce del catalogo quando c'è (il nome può variare),
-    altrimenti il nome; sempre con l'unità, che non si somma tra unità diverse."""
+    """Grouping key of a supplement: the catalog item when there is one (the name can vary),
+    otherwise the name; always with the unit, which is not summed across different units."""
     cid = catalog_id(i.ref_id) if i.source == "catalog" else None
     return ((f"catalog:{cid}" if cid else i.name.strip().casefold()), i.unit), i.name.strip()
 
 
-# ---------- catalogo personale ----------
+# ---------- personal catalog ----------
 
 def list_catalog(session: Session) -> list[dict]:
     items = session.exec(select(CatalogItem).order_by(CatalogItem.kind.desc(), CatalogItem.name)).all()
@@ -425,7 +425,7 @@ def get_catalog_item(session: Session, item_id: int) -> CatalogItem:
 
 
 def _check_unique_name(session: Session, name: str, kind: str, exclude_id: int | None = None):
-    """Due voci con lo stesso nome dividerebbero le analisi (es. la costanza di un integratore) in due."""
+    """Two items with the same name would split the analyses (e.g. a supplement's consistency) in two."""
     for other in session.exec(select(CatalogItem).where(CatalogItem.kind == kind)).all():
         if other.id != exclude_id and other.name.strip().casefold() == name.strip().casefold():
             raise ServiceError(f"«{other.name}» c'è già nel catalogo: modifica quella voce")
@@ -443,7 +443,7 @@ def add_catalog_item(session: Session, payload: CatalogIn) -> dict:
 def update_catalog_item(session: Session, item_id: int, changes: dict) -> dict:
     item = get_catalog_item(session, item_id)
     try:
-        data = CatalogIn(**{**item.model_dump(exclude={"id"}), **changes})   # rivalida tutto
+        data = CatalogIn(**{**item.model_dump(exclude={"id"}), **changes})   # revalidates everything
     except ValidationError as e:
         raise ServiceError(f"Valori non validi: {e.errors()[0]['loc']} {e.errors()[0]['msg']}")
     _check_unique_name(session, data.name, data.kind, exclude_id=item_id)

@@ -54,7 +54,7 @@ def fake_run(i: int, start: datetime, km: float, pace: float, hr_avg: float) -> 
         ts = (start + timedelta(seconds=t)).isoformat()
         warm = min(1, t / 600)
         pts.append({"t": ts, "lat": lat, "lon": lon, "alt": 120 + 9 * math.sin(t / 700 + i) + 5 * math.sin(t / 230 + 2 * i)})
-        drift = 6 * t / max(total, 1)                 # deriva cardiaca nel corso dell'uscita
+        drift = 6 * t / max(total, 1)                 # cardiac drift during the run
         hr.append({"t": ts, "bpm": int(100 + warm * (hr_avg - 103 + drift) + rnd.uniform(-2.5, 2.5))})
         speed.append({"t": ts, "mps": round(v, 3)})
         t += 5
@@ -68,7 +68,7 @@ def fake_run(i: int, start: datetime, km: float, pace: float, hr_avg: float) -> 
 
 
 def seed_runs(api: Api, days: list[date]) -> set[date]:
-    """Dalla più recente (ieri) all'indietro: c'è sempre una corsa nella settimana in corso."""
+    """From the most recent (yesterday) backwards: there is always a run in the current week."""
     runs, run_days, i, k = [], set(), 0, len(days) - 1
     while k >= 0:
         d = days[k]
@@ -91,7 +91,7 @@ def seed_runs(api: Api, days: list[date]) -> set[date]:
 
 # ---------- gym ----------
 
-# esercizio, kg iniziali, ripetizioni, serie, kg in più ogni due settimane
+# exercise, starting kg, reps, sets, extra kg every two weeks
 FULL_BODY_A = [("Barbell_Squat", 60, 5, 4, 2.5), ("Barbell_Bench_Press_-_Medium_Grip", 52.5, 6, 4, 2.5),
                ("Bent_Over_Barbell_Row", 45, 8, 3, 2.5), ("Plank", None, None, 3, 0)]
 FULL_BODY_B = [("Barbell_Deadlift", 80, 5, 3, 5), ("Standing_Military_Press", 32.5, 6, 4, 1.25),
@@ -144,11 +144,11 @@ def seed_gym(api: Api, days: list[date], run_days: set[date]):
     rnd = random.Random(11)
     n, flip = 0, False
     for k, d in enumerate(days):
-        if d.weekday() not in (1, 4):                 # martedì e venerdì
+        if d.weekday() not in (1, 4):                 # Tuesday and Friday
             continue
         start = at(d, 18, 30, 30)
         if start + timedelta(hours=1, minutes=30) > datetime.now(LOCAL):
-            continue                                  # niente allenamenti nel futuro
+            continue                                  # no workouts in the future
         name, plan, tid = ("Full body B", FULL_BODY_B, tb["id"]) if flip else ("Full body A", FULL_BODY_A, ta["id"])
         flip = not flip
         api.call("PUT", f"/api/gym/sessions/{uuid.uuid4()}", session_doc(tid, name, plan, start, k // 14, rnd))
@@ -192,7 +192,7 @@ def seed_sleep_and_metrics(api: Api, days: list[date], run_days: set[date]):
     rnd = random.Random(5)
     points = []
     for k, d in enumerate(days):
-        midnight = f"{d.isoformat()}T00:00:00"     # metriche giornaliere: mezzanotte locale scritta come UTC
+        midnight = f"{d.isoformat()}T00:00:00"     # daily metrics: local midnight written as UTC
         fitness = k / len(days)
         steps = rnd.randint(6500, 11000) + (9000 if d in run_days else 0)
         points += [
@@ -206,7 +206,7 @@ def seed_sleep_and_metrics(api: Api, days: list[date], run_days: set[date]):
             {"metric": "sleeping_hrv", "t": midnight, "value": round(52 + 10 * fitness + rnd.uniform(-8, 8))},
             {"metric": "energy_score", "t": midnight, "value": rnd.randint(62, 94)},
         ]
-        if k >= len(days) - 14:                    # ultime due settimane: battito durante il giorno
+        if k >= len(days) - 14:                    # last two weeks: daytime heart rate
             for h in range(0, 24, 1):
                 bpm = 54 + (14 if 8 <= h <= 22 else 0) + rnd.uniform(-4, 6)
                 points.append({"metric": "heart_rate", "t": at(d, h).astimezone(timezone.utc).replace(tzinfo=None).isoformat(),
@@ -318,13 +318,13 @@ def seed_meals(api: Api, days: list[date]):
             plan[1] = ("pranzo", 13, 30, ["pasta", "crudo", "insalata", "olio"])
         for meal_type, hh, mm, foods in plan:
             if at(d, hh, mm) > datetime.now(LOCAL):
-                continue                              # niente pasti nel futuro
+                continue                              # no meals in the future
             items = [item(k, rnd) for k in foods]
             text = ", ".join(f"{i['amount']:g} {i['unit']} {i['name'].lower()}" for i in items)
             api.call("POST", "/api/meals", {"eaten_at": at(d, hh, mm, 15).replace(tzinfo=None).isoformat(),
                                             "meal_type": meal_type, "raw_text": text, "items": items})
             meals += 1
-        # integratori del catalogo: creatina quasi sempre, omega 3 spesso, vitamina D d'inverno a giorni alterni
+        # catalog supplements: creatine almost always, omega 3 often, vitamin D in winter every other day
         for name, chance, amount in (("Creatina monoidrato", 0.92, 5), ("Omega 3", 0.75, 2), ("Vitamina D3", 0.5, 2000)):
             if name in catalog and rnd.random() < chance:
                 api.call("POST", f"/api/food/catalog/{catalog[name]['id']}/apply",

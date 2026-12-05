@@ -1,11 +1,11 @@
-# --- Segreti ---
-# contiene INGEST_TOKEN (.env.example invece va committato)
+# --- Secrets ---
+# contains INGEST_TOKEN (.env.example is committed instead)
 .env
 
-# --- Dati personali di salute ---
-# database SQLite (health.db, -wal, -shm)
+# --- Personal health data ---
+# SQLite database (health.db, -wal, -shm)
 /data/
-# export di Samsung Health, se lo estrai fuori da data/
+# Samsung Health export, if you extract it outside data/
 samsunghealth_*/
 samsunghealth_*.zip
 *.db
@@ -25,7 +25,7 @@ android/build/
 android/app/build/
 android/app/release/
 android/captures/
-# percorso dell'SDK sul tuo PC
+# SDK path on your PC
 android/local.properties
 android/wear/build/
 android/.idea/
@@ -33,14 +33,17 @@ android/.idea/
 *.iml
 *.apk
 *.aab
-# Samsung Health Data SDK: licenza Samsung, si scarica da developer.samsung.com
+# Samsung Health Data SDK: Samsung license, download it from developer.samsung.com
 android/samsung-health-data-sdk-*/
 android/app/libs/*.aar
-# chiavi di firma
+# signing keys
 *.jks
 *.keystore
 
-# --- Editor / sistema ---
+# --- Editor / system ---
 .vscode/
 .DS_Store
 Thumbs.db
+
+# local fake assistant replies for video clips
+server/app/agent/scripted.py

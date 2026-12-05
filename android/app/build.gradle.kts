@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.kotlin.plugin.parcelize") // richiesto dal Samsung Health Data SDK
+    id("org.jetbrains.kotlin.plugin.parcelize") // required by the Samsung Health Data SDK
 }
 
 android {
@@ -20,7 +20,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // uso personale: firmiamo la release con la chiave debug per poterla installare
+            // personal use: the release is signed with the debug key so it can be installed
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -41,11 +41,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("com.google.android.gms:play-services-wearable:18.2.0") // ponte con l'app dell'orologio
-    // Samsung Health Data SDK: il file .aar si scarica da developer.samsung.com (licenza Samsung,
-    // non va nel repository) e si copia in app/libs/
+    implementation("com.google.android.gms:play-services-wearable:18.2.0") // bridge to the watch app
+    // Samsung Health Data SDK: download the .aar from developer.samsung.com (Samsung license,
+    // not in the repository) and copy it into app/libs/
     implementation(files("libs/samsung-health-data-api-1.1.0.aar"))
-    implementation("com.google.code.gson:gson:2.11.0") // dipendenze dell'SDK
+    implementation("com.google.code.gson:gson:2.11.0") // SDK dependencies
     implementation("androidx.databinding:databinding-runtime:8.7.3")
     implementation("androidx.databinding:databinding-adapters:8.7.3")
 }

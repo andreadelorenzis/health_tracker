@@ -1,4 +1,4 @@
-"""Workout tracker: esercizi, blueprint, sessioni, collegamento alle attività, misure, media."""
+"""Workout tracker: exercises, blueprints, sessions, link to activities, measurements, media."""
 import io
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -28,7 +28,7 @@ def z(dt):
 def test_exercise_library(client):
     r = client.get("/api/gym/exercises?q=panca").json()["exercises"]
     assert any(e["id"] == "Dumbbell_Bench_Press" and e["name"] == "Panca piana con manubri" for e in r)
-    assert client.get("/api/gym/exercises?q=bench press").json()["exercises"]          # anche in inglese
+    assert client.get("/api/gym/exercises?q=bench press").json()["exercises"]          # in English too
     legs = client.get("/api/gym/exercises?muscle=quadricipiti&limit=300").json()["exercises"]
     assert legs and all("quadriceps" in e["primary_muscles"] for e in legs)
     d = client.get("/api/gym/exercises/Barbell_Squat").json()
@@ -40,7 +40,7 @@ def test_exercise_library(client):
     patched = client.patch(f"/api/gym/exercises/{custom['id']}", json={"video_url": "https://youtu.be/x"}).json()
     assert patched["video_url"] == "https://youtu.be/x"
     assert client.patch("/api/gym/exercises/Barbell_Squat", json={"video_url": "javascript:x"}).status_code == 400
-    assert client.delete("/api/gym/exercises/Barbell_Squat").status_code == 400          # solo i personalizzati
+    assert client.delete("/api/gym/exercises/Barbell_Squat").status_code == 400          # custom ones only
     assert client.delete(f"/api/gym/exercises/{custom['id']}").status_code == 200
 
 
@@ -62,18 +62,18 @@ def test_session_is_a_copy_and_blocks_blueprint_edits(client):
     t = client.post("/api/gym/templates", json=BLUEPRINT).json()
     s = client.post("/api/gym/sessions", json={"template_id": t["id"]}).json()
     assert s["status"] == "in_progress" and s["name"] == "Spinta A"
-    assert [len(e["sets"]) for e in s["exercises"]] == [3, 3, 3]               # superset: una serie per giro
+    assert [len(e["sets"]) for e in s["exercises"]] == [3, 3, 3]               # superset: one set per round
     assert [x["round"] for x in s["exercises"][1]["sets"]] == [1, 2, 3]
     active = client.get("/api/gym/sessions/active").json()["session"]
     assert active["template_blocks"][1]["kind"] == "superset" and active["template_blocks"][1]["rounds"] == 3
     assert s["exercises"][0]["sets"][0]["set_type"] == "warmup" and s["exercises"][0]["sets"][1]["rest_s"] == 120
 
-    # durante l'allenamento i blueprint non si toccano, e non si apre una seconda sessione
+    # during the workout blueprints are not touched, and no second session is opened
     assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 409
     assert client.post("/api/gym/templates", json=BLUEPRINT).status_code == 409
     assert client.post("/api/gym/sessions", json={}).status_code == 409
 
-    # modifica della sessione: serie fatta con valori diversi, una serie in più
+    # session edit: set done with different values, one more set
     doc = client.get(f"/api/gym/sessions/{s['id']}").json()
     put = {k: doc[k] for k in ("template_id", "name", "started_at", "status", "notes")}
     put["exercises"] = [{k: e[k] for k in ("exercise_id", "block_index", "block_kind", "rest_s", "notes", "sets")} for e in doc["exercises"]]
@@ -82,23 +82,23 @@ def test_session_is_a_copy_and_blocks_blueprint_edits(client):
     put["exercises"][0]["sets"].append({"id": str(uuid.uuid4()), "target_reps": 6, "target_weight_kg": 75})
     saved = client.put(f"/api/gym/sessions/{s['id']}", json=put).json()
     assert saved["sets_done"] == 1 and len(saved["exercises"][0]["sets"]) == 4
-    assert client.put(f"/api/gym/sessions/{s['id']}", json=put).json()["sets_total"] == saved["sets_total"]  # idempotente
-    assert client.get(f"/api/gym/templates/{t['id']}").json()["set_count"] == 9                    # blueprint intatto
+    assert client.put(f"/api/gym/sessions/{s['id']}", json=put).json()["sets_total"] == saved["sets_total"]  # idempotent
+    assert client.get(f"/api/gym/templates/{t['id']}").json()["set_count"] == 9                    # blueprint untouched
 
-    # fine: niente attività Samsung sovrapposta -> ne crea una di tipo "workout"
+    # end: no overlapping Samsung activity -> creates one of type "workout"
     put["status"] = "completed"
     done = client.put(f"/api/gym/sessions/{s['id']}", json=put).json()
     assert done["status"] == "completed" and done["run_id"]
     run = client.get(f"/api/runs/{done['run_id']}").json()
     assert run["exercise_type"] == "workout" and run["gym_session"]["id"] == s["id"]
-    assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 200         # ora si può
+    assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 200         # now it is allowed
 
-    # aggiorna il blueprint con quanto fatto
+    # updates the blueprint with what was done
     updated = client.post(f"/api/gym/sessions/{s['id']}/to-template", json={"template_id": t["id"]}).json()
     bench = updated["blocks"][0]["exercises"][0]["sets"]
     assert len(bench) == 4 and bench[1]["reps"] == 10 and bench[1]["weight_kg"] == 72.5
 
-    # scartata/eliminata: l'attività creata dalla palestra sparisce
+    # discarded/deleted: the activity created by the gym disappears
     assert client.delete(f"/api/gym/sessions/{s['id']}").status_code == 200
     assert client.get(f"/api/runs/{done['run_id']}").status_code == 404
 
@@ -118,12 +118,12 @@ def test_links_overlapping_samsung_workout_and_heart_rate(client):
                {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100,
                 "started_at": z(start + timedelta(minutes=10)), "completed_at": z(start + timedelta(minutes=12))}]}]}
     out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
-    assert out["run_id"] == run_id                                         # nessuna attività nuova
+    assert out["run_id"] == run_id                                         # no new activity
     s = out["exercises"][0]["sets"][0]
-    assert s["hr_avg"] == 111 and s["hr_max"] == 112                       # campioni tra il minuto 10 e 12
+    assert s["hr_avg"] == 111 and s["hr_max"] == 112                       # samples between minute 10 and 12
     assert len(client.get("/api/activities?include_short=true").json()["activities"]) == 1
 
-    # record: una sessione successiva più pesante
+    # record: a later, heavier session
     sid2 = str(uuid.uuid4())
     doc2 = {**doc, "started_at": z(start + timedelta(minutes=70)), "ended_at": z(start + timedelta(minutes=100)),
             "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 110}]}]}
@@ -138,49 +138,49 @@ def test_links_overlapping_samsung_workout_and_heart_rate(client):
 
 
 def test_current_exercise_is_kept_for_resuming_on_another_device(client):
-    """La dashboard salva l'esercizio a cui è arrivata (cur_ex): l'orologio riprende da lì, e viceversa."""
+    """The dashboard saves the exercise it reached (cur_ex): the watch resumes from there, and vice versa."""
     sid = str(uuid.uuid4())
     ex = lambda: {"exercise_id": "Barbell_Squat", "sets": [{"id": str(uuid.uuid4())}]}
     doc = {"started_at": "2026-11-10T18:00:00", "exercises": [ex(), ex(), ex()], "cur_ex": 1}
     assert client.put(f"/api/gym/sessions/{sid}", json=doc).json()["cur_ex"] == 1
     assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] == 1
-    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": -1, "source": "wear"})        # tutti finiti
+    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": -1, "source": "wear"})        # all finished
     assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] == -1
-    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": 7})                           # fuori elenco: ignorato
+    client.put(f"/api/gym/sessions/{sid}", json={**doc, "cur_ex": 7})                           # not in the list: ignored
     assert client.get("/api/gym/sessions/active").json()["session"]["cur_ex"] is None
 
 
 def test_revision_and_stale_copy_keeps_sets_done_elsewhere(client):
-    """Dashboard e orologio guardano la revisione; una copia vecchia non riporta «da fare» le serie fatte altrove."""
+    """Dashboard and watch watch the revision; an old copy does not bring back to «to do» sets done elsewhere."""
     assert client.get("/api/gym/sessions/active/rev").json() == {"id": None, "rev": None}
     sid, a, b = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
     doc = {"started_at": "2026-11-10T18:00:00", "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": a}, {"id": b}]}]}
     r1 = client.put(f"/api/gym/sessions/{sid}", json=doc).json()["rev"]
     assert client.get("/api/gym/sessions/active/rev").json() == {"id": sid, "rev": r1}
-    # l'orologio completa la prima serie partendo da r1
+    # the watch completes the first set starting from r1
     watch = {**doc, "rev": r1, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
         {"id": a, "status": "done", "reps": 5, "weight_kg": 100}, {"id": b}]}]}
     r2 = client.put(f"/api/gym/sessions/{sid}", json=watch).json()["rev"]
     assert r2 == r1 + 1
-    # la dashboard, ancora su r1, cambia i kg della seconda: la prima resta fatta
+    # the dashboard, still on r1, changes the kg of the second: the first stays done
     web = {**doc, "rev": r1, "exercises": [{"exercise_id": "Barbell_Squat", "sets": [
         {"id": a}, {"id": b, "target_weight_kg": 105}]}]}
     out = client.put(f"/api/gym/sessions/{sid}", json=web).json()
     sets = out["exercises"][0]["sets"]
     assert out["rev"] == r2 + 1 and sets[0]["status"] == "done" and sets[0]["weight_kg"] == 100
     assert sets[1]["target_weight_kg"] == 105
-    # chi è aggiornato può riaprire una serie
+    # whoever is up to date can reopen a set
     reopen = {**doc, "rev": out["rev"]}
     assert client.put(f"/api/gym/sessions/{sid}", json=reopen).json()["exercises"][0]["sets"][0]["status"] == "planned"
 
 
 def test_history_for_the_watch(client):
-    """Storico dell'orologio: solo gli allenamenti completati, con le sole serie fatte."""
+    """Watch history: only completed workouts, with only the sets done."""
     done = str(uuid.uuid4())
     sets = [{"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100}, {"id": str(uuid.uuid4()), "target_reps": 5}]
     client.put(f"/api/gym/sessions/{done}", json={"name": "Gambe", "started_at": "2026-11-10T18:00:00Z", "ended_at": "2026-11-10T19:00:00Z",
                                                   "status": "completed", "exercises": [{"exercise_id": "Barbell_Squat", "sets": sets}]})
-    client.put(f"/api/gym/sessions/{uuid.uuid4()}", json={"started_at": "2026-11-11T18:00:00Z", "exercises": []})   # in corso
+    client.put(f"/api/gym/sessions/{uuid.uuid4()}", json={"started_at": "2026-11-11T18:00:00Z", "exercises": []})   # in progress
     h = client.get("/api/gym/sessions/history").json()["sessions"]
     assert [x["id"] for x in h] == [done]
     assert h[0]["exercises"] == [{"name": "Squat con bilanciere", "block_index": 0, "block_kind": "straight",
@@ -210,7 +210,7 @@ def test_measurements_and_private_media(client, tmp_path, monkeypatch):
     up = client.post("/api/gym/media", files=files, data={"tag": "fronte"}).json()
     assert up["kind"] == "photo" and up["tag"] == "fronte"
     assert client.get(f"/api/gym/media/{up['id']}/file").content.startswith(b"\xff\xd8")
-    # le foto non sono mai pubbliche, nemmeno in lettura
+    # photos are never public, not even for reading
     assert client.get(f"/api/gym/media/{up['id']}/file", headers={"Authorization": ""}).status_code == 401
     assert client.get("/api/gym/media", headers={"Authorization": ""}).status_code == 401
     bad = {"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")}
@@ -230,7 +230,7 @@ def test_samsung_workout_arriving_later_takes_over_the_link(client):
     gym_run = client.put(f"/api/gym/sessions/{sid}", json=doc).json()["run_id"]
     assert client.get(f"/api/runs/{gym_run}").json()["exercise_type"] == "workout"
 
-    # l'orologio sincronizza dopo: allenamento di forza sovrapposto, con la FC
+    # the watch syncs afterwards: overlapping strength workout, with HR
     w = make_run("sh-later", start=start - timedelta(minutes=1), km=0.001, pace_s=3_600_000, with_route=False)
     w.update(exercise_type="strength", end_time=z(start + timedelta(minutes=52)), distance_m=None,
              hr=[{"t": z(start + timedelta(minutes=m)), "bpm": 90 + m} for m in range(52)])
@@ -243,7 +243,7 @@ def test_samsung_workout_arriving_later_takes_over_the_link(client):
 
 
 def test_save_structure_from_active_session(client):
-    """«Salva programma» durante l'allenamento: aggiorna il blueprint (o ne crea uno) e la sessione riparte da lì."""
+    """«Salva programma» during the workout: updates the blueprint (or creates one) and the session restarts from there."""
     t = client.post("/api/gym/templates", json=BLUEPRINT).json()
     s = client.post("/api/gym/sessions", json={"template_id": t["id"]}).json()
     doc = client.get(f"/api/gym/sessions/{s['id']}").json()
@@ -251,26 +251,26 @@ def test_save_structure_from_active_session(client):
     put["exercises"] = [{k: e[k] for k in ("exercise_id", "block_index", "block_kind", "rest_s", "notes", "sets")} for e in doc["exercises"]]
     bench = put["exercises"][0]["sets"]
     bench[2].update(target_reps=6, target_weight_kg=75)
-    bench[1].update(status="skipped")                                    # saltata oggi: resta nella struttura
+    bench[1].update(status="skipped")                                    # skipped today: it stays in the structure
     put["exercises"][0]["sets"].append({"id": str(uuid.uuid4()), "target_reps": 5, "target_weight_kg": 80})
-    put["exercises"][0]["block_name"] = "Petto"                         # blocco rinominato durante l'allenamento
+    put["exercises"][0]["block_name"] = "Petto"                         # block renamed during the workout
     client.put(f"/api/gym/sessions/{s['id']}", json=put)
     assert client.get(f"/api/gym/sessions/{s['id']}").json()["exercises"][0]["block_name"] == "Petto"
 
-    # gli altri blueprint restano bloccati, questo si aggiorna
+    # the other blueprints stay locked, this one gets updated
     assert client.put(f"/api/gym/templates/{t['id']}", json=BLUEPRINT).status_code == 409
     out = client.post(f"/api/gym/sessions/{s['id']}/to-template", json={"template_id": t["id"]}).json()
     sets = out["blocks"][0]["exercises"][0]["sets"]
     assert [(x["reps"], x["weight_kg"]) for x in sets] == [(10, 40), (8, 70), (6, 75), (5, 80)]
-    # circuito: ogni serie è un giro, il programma tiene tutte le serie con un giro solo
+    # circuit: each set is a round, the program keeps all the sets with a single round
     assert out["blocks"][1]["kind"] == "circuit" and out["blocks"][1]["rounds"] == 1 and out["name"] == "Spinta A"
     assert [len(e["sets"]) for e in out["blocks"][1]["exercises"]] == [3, 3]
     assert out["blocks"][0]["name"] == "Petto"
     active = client.get("/api/gym/sessions/active").json()["session"]
     assert active["status"] == "in_progress"
-    assert len(active["template_blocks"][0]["exercises"][0]["sets"]) == 4   # le modifiche ora si contano da qui
+    assert len(active["template_blocks"][0]["exercises"][0]["sets"]) == 4   # changes are now counted from here
 
-    # allenamento libero: crea un programma nuovo e la sessione ci si collega
+    # free workout: creates a new program and the session links to it
     client.put(f"/api/gym/sessions/{s['id']}", json={**put, "status": "discarded"})
     free = client.post("/api/gym/sessions", json={}).json()
     fdoc = {"name": free["name"], "started_at": free["started_at"], "status": "in_progress", "exercises": [
@@ -294,10 +294,10 @@ def test_generic_watch_activity_becomes_workout_and_stays_so(client):
                {"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 100, "completed_at": z(t2),
                 "rest_taken_s": 150}]}]}
     out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
-    assert [s["rest_taken_s"] for s in out["exercises"][0]["sets"]] == [None, 150]       # recupero salvato
+    assert [s["rest_taken_s"] for s in out["exercises"][0]["sets"]] == [None, 150]       # rest saved
     act = client.get(f"/api/runs/{out['run_id']}").json()
     assert act["exercise_type"] == "workout" and act["gym_session"]["id"] == sid
-    # l'orologio risincronizza la stessa attività come "altro": resta palestra
+    # the watch re-syncs the same activity as "other": it stays gym
     client.post("/api/ingest/runs", json={"runs": [watch]})
     assert client.get(f"/api/runs/{out['run_id']}").json()["exercise_type"] == "workout"
     assert client.get("/api/gym/sessions?limit=1").json()["sessions"][0]["rpe"] == 7
@@ -330,9 +330,9 @@ def _done_session(start, minutes, **extra):
 
 def test_link_needs_80_percent_of_the_longer_interval(client):
     base = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=3)
-    cases = [  # (inizio sessione rispetto all'orologio, durata sessione, collegata?)
-        (timedelta(minutes=-5), 60, True),      # palestra partita 5 min prima: 55/60
-        (timedelta(minutes=5), 60, True),       # orologio partito prima: 55/60
+    cases = [  # (session start relative to the watch, session duration, linked?)
+        (timedelta(minutes=-5), 60, True),      # gym started 5 min earlier: 55/60
+        (timedelta(minutes=5), 60, True),       # watch started earlier: 55/60
         (timedelta(0), 76, False),              # 60/76 = 79%
         (timedelta(minutes=-13), 60, False),    # 47/60
     ]
@@ -355,16 +355,16 @@ def test_walk_inside_the_session_is_not_linked(client):
 def test_watch_app_data_becomes_the_activity(client):
     start = datetime.now(timezone.utc).replace(microsecond=0, second=0) - timedelta(days=1)
     ms = int(start.timestamp() * 1000)
-    hr = [[ms + i * 5000, 100 + i % 40] for i in range(60 * 12)]          # un punto ogni 5 s per un'ora
+    hr = [[ms + i * 5000, 100 + i % 40] for i in range(60 * 12)]          # one point every 5 s for an hour
     sid = str(uuid.uuid4())
     doc = _done_session(start, 60, hr=hr + [[ms, 999]], calories=310.5, active_s=3300)
     out = client.put(f"/api/gym/sessions/{sid}", json=doc).json()
     act = client.get(f"/api/runs/{out['run_id']}").json()
     assert act["exercise_type"] == "workout" and act["sources"] == ["gym"]
-    assert len(act["hr"]) == 600                                            # 720 campioni, ridotti per il grafico
+    assert len(act["hr"]) == 600                                            # 720 samples, downsampled for the chart
     assert act["max_hr"] == 139 and act["calories"] == 310.5 and act["duration_s"] == 3300
-    assert out["exercises"][0]["sets"][0]["hr_avg"] is not None             # FC della serie dai campioni
-    # di nuovo dall'orologio: nessun duplicato; dalla dashboard (senza dati dell'orologio): restano
+    assert out["exercises"][0]["sets"][0]["hr_avg"] is not None             # set HR from the samples
+    # again from the watch: no duplicate; from the dashboard (without watch data): they stay
     client.put(f"/api/gym/sessions/{sid}", json=doc)
     client.put(f"/api/gym/sessions/{sid}", json={k: v for k, v in doc.items() if k not in ("hr", "calories", "active_s")})
     again = client.get(f"/api/runs/{out['run_id']}").json()
@@ -385,7 +385,7 @@ def test_samsung_data_wins_watch_app_fills_the_gaps(client):
     client.post("/api/ingest/runs", json={"runs": [_watch_run("full", start, 60, hr=100, calories=400)]})
     out = client.put(f"/api/gym/sessions/{uuid.uuid4()}", json=_done_session(start, 58, hr=hr, calories=200)).json()
     act = client.get(f"/api/runs/{out['run_id']}").json()
-    assert act["calories"] == 400 and act["max_hr"] == 109                  # dati di Samsung, non sovrascritti
+    assert act["calories"] == 400 and act["max_hr"] == 109                  # Samsung data, not overwritten
 
     later = start + timedelta(hours=4)
     client.post("/api/ingest/runs", json={"runs": [_watch_run("bare", later, 60)]})

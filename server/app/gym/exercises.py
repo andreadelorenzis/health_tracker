@@ -1,9 +1,9 @@
-"""Libreria esercizi: free-exercise-db (github.com/yuhonas/free-exercise-db, Unlicense / pubblico dominio).
+"""Exercise library: free-exercise-db (github.com/yuhonas/free-exercise-db, Unlicense / public domain).
 
-Il JSON è nel repository (gym/data/exercises.json), così la tabella si popola da sola anche senza rete.
-Le immagini arrivano tutte insieme al primo avvio come pacchetto (assets.py, EXERCISE_IMAGES_URL) in data/exercises/.
-Se una manca ancora (pacchetto non configurato o in download) si scarica alla prima richiesta, sempre dallo
-stesso commit di free-exercise-db da cui è fatto il pacchetto.
+The JSON is in the repository (gym/data/exercises.json), so the table fills itself even without network.
+The images all arrive together on first start as a pack (assets.py, EXERCISE_IMAGES_URL) in data/exercises/.
+If one is still missing (pack not configured or downloading) it is downloaded on the first request, always from the
+same free-exercise-db commit the pack is made from.
 """
 import json
 import os
@@ -22,7 +22,7 @@ from ..errors import NotFound, ServiceError
 from .models import Exercise
 
 DATA = Path(__file__).parent / "data"
-# commit fisso: le immagini non cambiano se il repository di origine viene modificato (stesso del pacchetto)
+# pinned commit: images do not change if the source repository is modified (same as the pack)
 IMAGES_COMMIT = "f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5"
 IMAGE_BASE = f"https://raw.githubusercontent.com/yuhonas/free-exercise-db/{IMAGES_COMMIT}/exercises/"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -45,7 +45,7 @@ CATEGORY_IT = {
 }
 
 
-# id -> (vecchio nome italiano, nuovo nome, alias per la ricerca)
+# id -> (old Italian name, new name, search aliases)
 RENAMED = {
     "Split_Squat_with_Dumbbells": ("Split squat con manubri", "Affondo bulgaro con manubri",
                                    "bulgaro, bulgarian split squat, split squat, affondi bulgari"),
@@ -55,15 +55,15 @@ RENAMED = {
 
 
 def seed_exercises(session: Session) -> int:
-    """Aggiunge gli esercizi del dataset che mancano e i nomi italiani nuovi (non tocca le modifiche fatte a mano)."""
+    """Adds the dataset exercises that are missing and the new Italian names (does not touch hand edits)."""
     data = json.loads((DATA / "exercises.json").read_text(encoding="utf-8"))
     names_it = json.loads((DATA / "exercise_names_it.json").read_text(encoding="utf-8"))
     have = set(session.exec(select(Exercise.id)).all())
-    # nomi italiani aggiunti in seguito: solo dove manca ancora (non tocca quelli modificati a mano)
+    # Italian names added later: only where still missing (does not touch those edited by hand)
     for e in session.exec(select(Exercise).where(Exercise.name_it == "", Exercise.id.in_(list(names_it)))).all():
         e.name_it = names_it[e.id]
         session.add(e)
-    # nomi corretti: si cambiano solo se sono ancora quelli vecchi (non modificati a mano); alias solo se vuoti
+    # corrected names: changed only if they are still the old ones (not edited by hand); aliases only if empty
     for ex_id, (old, new, aliases) in RENAMED.items():
         if (e := session.get(Exercise, ex_id)) is not None:
             if e.name_it in ("", old):
@@ -120,7 +120,7 @@ def search_exercises(session: Session, q: str = "", muscle: str = "", equipment:
             query = query.where(or_(func.lower(Exercise.name_it).like(like), func.lower(Exercise.name_en).like(like),
                                     func.lower(Exercise.aliases).like(like), func.lower(Exercise.id).like(like)))
     if muscle:
-        # accetta anche il nome italiano del muscolo
+        # also accepts the Italian muscle name
         en = next((k for k, v in MUSCLES_IT.items() if v == muscle.lower()), muscle.lower())
         query = query.where(Exercise.primary_muscles.like(f"%{en}%"))
     if equipment:
@@ -128,7 +128,7 @@ def search_exercises(session: Session, q: str = "", muscle: str = "", equipment:
         query = query.where(Exercise.equipment == en)
     if category:
         query = query.where(Exercise.category == category)
-    # prima quelli con il nome italiano (i più comuni), poi in ordine alfabetico
+    # first those with an Italian name (the most common), then alphabetically
     rows = session.exec(query.order_by((Exercise.name_it == "").asc(), Exercise.is_custom.desc(),
                                        func.coalesce(func.nullif(Exercise.name_it, ""), Exercise.name_en))
                         .limit(limit)).all()
@@ -155,7 +155,7 @@ def create_custom(session: Session, data: CustomExerciseIn) -> dict:
 
 
 def update_exercise(session: Session, exercise_id: str, changes: dict) -> dict:
-    """Si possono cambiare nome italiano, alias, note e link al video anche degli esercizi del dataset."""
+    """Italian name, aliases, notes and video link can be changed for dataset exercises too."""
     e = get_exercise(session, exercise_id)
     for k in ("name_it", "aliases", "notes", "video_url"):
         if k in changes and changes[k] is not None:
@@ -177,7 +177,7 @@ def delete_custom(session: Session, exercise_id: str) -> dict:
 
 
 def image_path(session: Session, exercise_id: str, n: int) -> Path:
-    """File dell'immagine n dell'esercizio, scaricato e messo in cache alla prima richiesta."""
+    """File of image n of the exercise, downloaded and cached on the first request."""
     images = json.loads(get_exercise(session, exercise_id).images or "[]")
     if not 0 <= n < len(images):
         raise NotFound("Immagine non trovata")
@@ -194,7 +194,7 @@ def image_path(session: Session, exercise_id: str, n: int) -> Path:
             raise NotFound(f"Immagine non disponibile (serve internet la prima volta): {e}") from e
         if len(data) > MAX_IMAGE_BYTES:
             raise NotFound("Immagine troppo grande")
-        # file temporaneo + rename: un'interruzione non lascia un'immagine troncata in cache
+        # temporary file + rename: an interruption does not leave a truncated image in the cache
         tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.part")
         tmp.write_bytes(data)
         os.replace(tmp, path)

@@ -1,1 +1,1 @@
-"""Workout tracker: esercizi, blueprint, sessioni, progressi, misure e foto."""
+"""Workout tracker: exercises, blueprints, sessions, progress, measurements and photos."""

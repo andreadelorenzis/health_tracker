@@ -1,1 +1,1 @@
-"""Assistente IA della dashboard: agent loop indipendente dal provider, tool di lettura e scrittura."""
+"""Dashboard AI assistant: provider-independent agent loop, read and write tools."""

@@ -1,11 +1,11 @@
-"""Moduli attivabili: attività, corse, palestra, sonno, pasti.
+"""Optional modules: activities, runs, gym, sleep, meals.
 
-Un modulo spento sparisce dal menu e dalla dashboard (su tutti i dispositivi) e i suoi tool non vengono più dati
-all'assistente, al coach e all'MCP. I dati restano, l'importazione continua e le API rispondono ancora: riaccendendo
-il modulo torna tutto com'era.
+A disabled module disappears from the menu and the dashboard (on all devices) and its tools are no longer given
+to the assistant, the coach and the MCP. The data stays, imports continue and the APIs still answer: turning
+the module back on restores everything as it was.
 
-La scelta si salva sul server (Impostazioni → Moduli, `PUT /api/modules` o il tool `set_modules`). Finché non è
-mai stata salvata valgono i moduli della variabile `MODULES` del `.env` (default: tutti).
+The choice is saved on the server (Settings → Modules, `PUT /api/modules` or the `set_modules` tool). Until it
+has ever been saved, the modules of the `MODULES` variable in `.env` apply (default: all).
 """
 import json
 
@@ -19,7 +19,7 @@ from .models import Setting, utcnow
 MODULES = {"activities": "Attività", "runs": "Corse", "gym": "Palestra", "sleep": "Sonno", "food": "Pasti"}
 KEY = "modules"
 
-# modulo di ogni tool dell'assistente; quelli non elencati (ora, schema, SQL, metriche generiche) restano sempre
+# module of each assistant tool; those not listed (time, schema, SQL, generic metrics) always stay
 TOOL_MODULES = {
     "activities": ["list_activities", "get_activity", "add_activity", "update_activity", "delete_activity", "training_load"],
     "runs": ["running_summary", "personal_records"],

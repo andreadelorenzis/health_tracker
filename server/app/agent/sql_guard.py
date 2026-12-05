@@ -1,10 +1,10 @@
-"""Esecuzione di SELECT scritte dal modello, in sola lettura garantita a più livelli.
+"""Execution of SELECTs written by the model, read-only guaranteed at several levels.
 
-1. connessione SQLite separata aperta con mode=ro (il file non è scrivibile da questa connessione)
+1. separate SQLite connection opened with mode=ro (the file is not writable from this connection)
 2. PRAGMA query_only
-3. authorizer: solo SELECT/READ/funzioni; niente ATTACH, PRAGMA, scritture, load_extension
-4. una sola istruzione, che inizia con SELECT o WITH
-5. timeout e limite di righe
+3. authorizer: only SELECT/READ/functions; no ATTACH, PRAGMA, writes, load_extension
+4. a single statement, starting with SELECT or WITH
+5. timeout and row limit
 """
 import re
 import sqlite3
@@ -15,12 +15,12 @@ from .. import config
 
 MAX_ROWS = 200
 TIMEOUT_S = 3.0
-MAX_CELL = 500                                   # caratteri per cella (le colonne JSON possono essere enormi)
+MAX_CELL = 500                                   # characters per cell (JSON columns can be huge)
 
 _ALLOWED = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION,
             getattr(sqlite3, "SQLITE_RECURSIVE", 33)}      # WITH RECURSIVE
 _BLOCKED_FUNCS = {"load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"}
-# tabelle interne dell'assistente: la chat non deve leggere i propri log/snapshot
+# assistant internal tables: the chat must not read its own logs/snapshots
 _HIDDEN_TABLES = {"agentmessage", "agentaction", "agentconversation", "setting", "progressmedia"}
 
 

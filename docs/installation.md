@@ -22,7 +22,6 @@ The food database (`foods.db.gz`, 1.2 GB, 2 GB unpacked) and the exercise images
 - The download stays a `.part` file until the checksum matches. The database is unpacked to `foods.db.tmp` and renamed to `foods.db` only after it opens and looks valid; images are extracted to `data/exercises.tmp/` and the `data/exercises/.complete` marker is written last. An interrupted download never leaves a half-written database: on the next start it resumes (HTTP `Range`) or starts over.
 - A wrong checksum discards the file; the server retries on the next start. Free space is checked first (about 2.8× the database package).
 - `AUTO_DOWNLOAD=false` disables downloads; files can be put in place by hand (`docker cp foods.db health-tracker:/food-db/`). Files already present are never downloaded again.
-- Private GitHub releases work too: set `GITHUB_TOKEN` (fine-grained, read-only *Contents* on that repository). The server goes through the GitHub API and follows the redirect to the signed URL without sending the token there.
 
 ## Running on a home server
 - The container has `restart: unless-stopped`. On Linux, `sudo systemctl enable docker` starts it at boot.

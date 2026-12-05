@@ -1,21 +1,21 @@
-"""Crea foods.db (DB alimenti locale) da Open Food Facts + USDA FoodData Central, e il pacchetto da pubblicare.
+"""Builds foods.db (local food DB) from Open Food Facts + USDA FoodData Central, and the pack to publish.
 
-Sorgenti:
-  - OFF: food.parquet da https://huggingface.co/datasets/openfoodfacts/product-database (licenza ODbL)
-  - FDC: Foundation Foods e SR Legacy in JSON da https://fdc.nal.usda.gov/download-datasets (pubblico dominio)
+Sources:
+  - OFF: food.parquet from https://huggingface.co/datasets/openfoodfacts/product-database (ODbL license)
+  - FDC: Foundation Foods and SR Legacy in JSON from https://fdc.nal.usda.gov/download-datasets (public domain)
 
-Uscita in --out-dir:
-  foods.db              il DB, pronto da mettere in data/
-  foods.db.gz           il pacchetto per la release (lo scarica il server al primo avvio)
-  foods.db.gz.sha256    checksum nel formato di sha256sum
+Output in --out-dir:
+  foods.db              the DB, ready to put in data/
+  foods.db.gz           the pack for the release (the server downloads it on first start)
+  foods.db.gz.sha256    checksum in sha256sum format
 
-Uso (dipendenze in scripts/food_db/requirements.txt):
+Usage (dependencies in scripts/food_db/requirements.txt):
   python scripts/food_db/build_food_db.py --off .../food.parquet --fdc-foundation .../FDC_foundation_foods.json \
       --fdc-sr .../FDC_SR_legacy.json --out-dir .../release [--gpu] [--limit 20000]
 
-Gli id sono quelli delle sorgenti (barcode OFF, fdcId), quindi le voci dei pasti già salvate restano valide.
-Rispetto al vecchio notebook (food_tracker/data_upload_tidb.ipynb) recupera gli alimenti FDC Foundation con
-l'energia solo in 2047/2048, i prodotti OFF senza tag di qualità (NULL) e quelli con l'energia solo in kJ.
+IDs are the sources' ones (OFF barcode, fdcId), so meal items already saved stay valid.
+FDC Foundation foods with energy only in 2047/2048, OFF products without quality tags (NULL) and those with
+energy only in kJ are kept.
 """
 import argparse
 import datetime as dt
@@ -34,7 +34,7 @@ import numpy as np
 
 
 def _load_localdb():
-    """server/app/food/localdb.py caricato come file, senza importare il resto del server."""
+    """server/app/food/localdb.py loaded as a file, without importing the rest of the server."""
     import importlib.util
     path = Path(__file__).resolve().parents[2] / "server" / "app" / "food" / "localdb.py"
     spec = importlib.util.spec_from_file_location("localdb", path)
@@ -49,7 +49,7 @@ connect, normalize, to_bits, to_int8 = _ldb.connect, _ldb.normalize, _ldb.to_bit
 write_bits, read_bits, hamming_top = _ldb.write_bits, _ldb.read_bits, _ldb.hamming_top
 
 KJ_PER_KCAL = 4.184
-FDC_SCANS = 9_999_999          # gli alimenti generici FDC salgono in classifica a parità di punteggio (come prima)
+FDC_SCANS = 9_999_999          # generic FDC foods rank higher on equal score
 
 OFF_SQL = """
 WITH extracted AS (
@@ -98,7 +98,7 @@ WHERE
     AND COALESCE(len(data_quality_errors_tags), 0) = 0
 """
 
-# nutrienti FDC: kcal (1008), Atwater generale e specifico (2047, 2048), kJ (1062)
+# FDC nutrients: kcal (1008), general and specific Atwater (2047, 2048), kJ (1062)
 FDC_ENERGY_KCAL = (1008, 2047, 2048)
 FDC_ENERGY_KJ = 1062
 FDC_MACROS = {"protein": 1003, "fat": 1004, "carbs": 1005, "fiber": 1079}
@@ -167,7 +167,7 @@ def main():
     tmp.unlink(missing_ok=True)
     started = time.time()
 
-    # ---- sorgenti ----
+    # ---- sources ----
     con = duckdb.connect()
     log(f"Filtro OFF da {args.off} ...")
     sql = OFF_SQL + (f" LIMIT {int(args.limit)}" if args.limit else "")
@@ -184,7 +184,7 @@ def main():
     con.register("fdc_rows", pa.Table.from_pylist(fdc))
     con.execute("CREATE TEMP TABLE fdc AS SELECT * FROM fdc_rows")
 
-    # stesso criterio di prima: a parità di id vince OFF (prima occorrenza), poi FDC
+    # on equal id OFF wins (first occurrence), then FDC
     dup_off = con.execute("SELECT count(*) - count(DISTINCT id) FROM off").fetchone()[0]
     clash = con.execute("SELECT count(*) FROM fdc WHERE id IN (SELECT id FROM off)").fetchone()[0]
     con.execute("""
@@ -200,7 +200,7 @@ def main():
     total = con.execute("SELECT count(*) FROM merged").fetchone()[0]
     log(f"Uniti: {total:,} alimenti (id doppi in OFF: {dup_off}, id FDC già presenti in OFF: {clash})")
 
-    # ---- embedding e scrittura ----
+    # ---- embeddings and writing ----
     from fastembed import TextEmbedding
     providers = None
     if args.gpu:
@@ -252,7 +252,7 @@ def main():
     db.commit()
     log("VACUUM ...")
     db.execute("VACUUM")
-    # verifica: il file si riapre in sola lettura e una ricerca vettoriale risponde
+    # check: the file reopens read-only and a vector search answers
     check = db.execute("SELECT count(*) FROM foods").fetchone()[0]
     db.close()
     ro = connect(tmp, readonly=True)

@@ -1,4 +1,4 @@
-"""Adapter Claude, con un server finto (httpx.MockTransport): nessuna rete."""
+"""Claude adapter, with a fake server (httpx.MockTransport): no network."""
 import json
 
 import httpx

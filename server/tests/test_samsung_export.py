@@ -47,7 +47,7 @@ def test_import_endpoint(client, tmp_path):
     with zp.open("rb") as f:
         assert client.post("/api/import/samsung-export", files={"file": ("export.zip", f)}).json()["updated"] == 2
     runs = client.get("/api/runs").json()["runs"]
-    assert len(runs) == 1                          # la pagina Corse vede solo la corsa
+    assert len(runs) == 1                          # the Runs page sees only the run
     assert runs[0]["has_route"] and runs[0]["avg_hr"] > 140
     assert client.get("/api/stats/summary").json()["all_time"]["runs"] == 1
 
@@ -58,20 +58,20 @@ def test_import_endpoint(client, tmp_path):
     assert client.get("/api/activities?start=2025-03-11&end=2025-03-11").json()["activities"][0]["exercise_type"] == "walking"
     types = client.get("/api/activities/types").json()["types"]
     assert {t["type"] for t in types} == {"running", "walking"}
-    # la camminata non deve produrre best effort / record
+    # the walk must not produce best efforts / records
     walk = client.get(f"/api/runs/{acts[0]['id']}").json()
     assert walk["best_efforts"] == []
 
 
 def test_reimport_splits_old_bad_merges(client, tmp_path):
-    """Un DB in cui la vecchia dedup aveva fuso due sessioni dell'export viene sistemato dal re-import."""
+    """A DB where the old dedup had merged two export sessions is fixed by the re-import."""
     from sqlmodel import Session, select
     from app.db import get_engine
     from app.models import Run, RunSource
     zp = build_zip(tmp_path / "export.zip")
     with zp.open("rb") as f:
         client.post("/api/import/samsung-export", files={"file": ("export.zip", f)})
-    with Session(get_engine()) as s:            # simula la fusione sbagliata: camminata attaccata alla corsa
+    with Session(get_engine()) as s:            # simulates the wrong merge: walk attached to the run
         walk_src = s.exec(select(RunSource).where(RunSource.external_id == f"samsung:{UUID_WALK}")).one()
         run_src = s.exec(select(RunSource).where(RunSource.external_id == f"samsung:{UUID_RUN}")).one()
         s.delete(s.get(Run, walk_src.run_id))
@@ -88,12 +88,12 @@ def test_reimport_splits_old_bad_merges(client, tmp_path):
 
 
 def add_running_details(path):
-    """Aggiunge all'export la cadenza nei campioni, la tecnica di corsa (Myotest) e le soglie di FC."""
+    """Adds to the export the cadence in the samples, running technique (Myotest) and HR thresholds."""
     t0 = 1741588200000
     jdir = "samsunghealth_test_20251107/jsons/com.samsung.shealth.exercise/a/"
     live = [{"start_time": t0 + i * 10000, "heart_rate": 150, "speed": 2.78, "cadence": 160 + i % 5} for i in range(180)]
     chart = [{"duration": i * 10000, "value": 30000.0 + i, "score": 1} for i in range(10)] + \
-            [{"duration": 100000, "value": 0.0, "score": 3}]                       # campione senza misura
+            [{"duration": 100000, "value": 0.0, "score": 3}]                       # sample without a measurement
     additional = {"data": [{"service_name": "Myotest", "sampling_rate": 10000, "advanced_metrics": [
         {"data_type": "stiffness", "overall_score": 1, "score_ratio": [10.0, 80.0, 10.0], "chart_data": chart},
         {"data_type": "sconosciuta", "overall_score": 1, "chart_data": chart}]}]}
@@ -114,7 +114,7 @@ def add_running_details(path):
 def test_running_details_from_export(client, tmp_path):
     zp = add_running_details(build_zip(tmp_path / "export.zip"))
     r = read_runs(zp)[0]
-    assert len(r.cadence) == 180 and len(r.hr) == 180          # live_data_internal non sostituisce live_data
+    assert len(r.cadence) == 180 and len(r.hr) == 180          # live_data_internal does not replace live_data
     assert set(r.dynamics) == {"stiffness"} and len(r.dynamics["stiffness"].samples) == 10
     assert r.extra_metrics == {"aerobic_threshold_bpm": 132, "anaerobic_threshold_bpm": 178, "resting_hr_bpm": 53}
     with zp.open("rb") as f:
@@ -125,7 +125,7 @@ def test_running_details_from_export(client, tmp_path):
     st = d["dynamics"]["stiffness"]
     assert st["overall_score"] == 1 and abs(st["mean"] - 30004.5) < 0.01 and len(st["samples"]) == 10
     assert d["extra_metrics"]["anaerobic_threshold_bpm"] == 178
-    # riassunto senza serie (tool dell'assistente): media sì, campioni no
+    # summary without series (assistant tool): average yes, samples no
     from sqlmodel import Session
     from app.activities import run_detail
     from app.db import get_engine

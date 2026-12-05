@@ -1,4 +1,4 @@
-"""Tabelle per sonno, metriche di salute e dati grezzi di Samsung Health. Datetime in UTC naive."""
+"""Tables for sleep, health metrics and Samsung Health raw data. Datetimes in naive UTC."""
 from pydantic import NaiveDatetime
 from sqlalchemy import Index, UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -7,13 +7,13 @@ from ..models import utcnow
 
 
 class SleepSession(SQLModel, table=True):
-    """Un periodo di sonno (notte o pisolino)."""
+    """A sleep period (night or nap)."""
     id: int | None = Field(default=None, primary_key=True)
     start_time: NaiveDatetime = Field(index=True)
     end_time: NaiveDatetime
-    duration_min: float | None = None        # tempo effettivamente dormito
+    duration_min: float | None = None        # time actually slept
     efficiency: float | None = None          # %
-    score: float | None = None               # punteggio Samsung 0-100
+    score: float | None = None               # Samsung score 0-100
     is_nap: bool = False
     awake_min: float = 0
     light_min: float = 0
@@ -36,9 +36,9 @@ class SleepStage(SQLModel, table=True):
 
 
 class Metric(SQLModel, table=True):
-    """Un valore di una metrica (catalogo in healthdata/catalog.py).
+    """A value of a metric (catalog in healthdata/catalog.py).
 
-    Per le metriche giornaliere (passi, calorie...) ts è la mezzanotte del giorno LOCALE scritta come UTC.
+    For daily metrics (steps, calories...) ts is midnight of the LOCAL day written as UTC.
     """
     __table_args__ = (UniqueConstraint("metric", "ts", name="uq_metric_ts"),)
     id: int | None = Field(default=None, primary_key=True)
@@ -49,11 +49,11 @@ class Metric(SQLModel, table=True):
 
 
 class RawRecord(SQLModel, table=True):
-    """Una riga di un dataset di Samsung Health così com'è (JSON), per non perdere nessuna colonna."""
+    """A row of a Samsung Health dataset as it is (JSON), so no column is lost."""
     __table_args__ = (UniqueConstraint("dataset", "external_id", name="uq_raw_dataset_id"),
                       Index("ix_raw_dataset_start", "dataset", "start_time"))
     id: int | None = Field(default=None, primary_key=True)
     dataset: str
     external_id: str
     start_time: NaiveDatetime | None = None
-    data: str                                # JSON delle colonne non vuote
+    data: str                                # JSON of the non-empty columns

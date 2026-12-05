@@ -1,13 +1,13 @@
-// Modalità allenamento. La sessione vive qui come documento completo e a ogni modifica viene risalvata (PUT idempotente),
-// con una copia nel browser finché il server non conferma. Ogni 3 s si guarda la revisione sul server: se l'orologio
-// ha salvato qualcosa, la pagina si aggiorna da sola (se qui non ci sono modifiche in sospeso). Si passa all'esercizio successivo solo con «Esercizio completato».
-// Le modifiche cambiano la sessione; il programma di partenza cambia solo con «Salva programma».
+// Workout mode. The session lives here as a full document and at every change it is saved again (idempotent PUT),
+// with a copy in the browser until the server confirms. Every 3 s the revision on the server is checked: if the watch
+// saved something, the page updates by itself (if there are no pending changes here). It moves to the next exercise only with «Esercizio completato».
+// Changes affect the session; the starting program changes only with «Salva programma».
 import { html, signal, useState, useEffect, ls, cap, n0, dur, hmS, getJson, authFetch, send, notify, fail, ask, go, PageHead, Panel, Kv, Loading, Dialog, Icon, IconBtn } from "../lib.js";
 import { kindLabel, SET_TYPES, kg, setTarget, uuid4, Thumb, Picker, pickExercise } from "./gym.js";
 
 const BACKUP = "workoutBackup";
 const wo = { s: null, cur: null, last: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve(), polling: false };
-const rev = signal(0);               // cresce a ogni modifica: la pagina si ridisegna
+const rev = signal(0);               // grows at every change: the page redraws
 const syncText = signal({ t: "salvato", err: false });
 const open = signal(new Set());
 const bump = () => { rev.value++; };
@@ -20,7 +20,7 @@ function doc() {
   return { template_id: s.template_id, name: s.name, started_at: s.started_at, ended_at: s.ended_at || null, status: s.status, notes: s.notes || "", rpe: s.rpe ?? null, source: "web", cur_ex: wo.cur ?? -1, rev: s.rev ?? null,
     exercises: s.exercises.map((e) => ({ exercise_id: e.exercise_id, block_index: e.block_index, block_kind: e.block_kind, block_name: e.block_name || "", rest_s: e.rest_s ?? null, notes: e.notes || "", sets: e.sets })) };
 }
-// ogni modifica viene salvata subito, in ordine; una copia resta anche nel browser
+// every change is saved right away, in order; a copy also stays in the browser
 function save() {
   const d = doc(), id = wo.s.id, seq = ++wo.seq, base = d.rev;
   writeBackup(true);
@@ -30,7 +30,7 @@ function save() {
     .then((r) => r.json()).then((out) => {
       wo.inflight = false;
       if (wo.s?.id === id && out.rev != null) {
-        // nel frattempo aveva salvato anche l'orologio: il server ha unito le due versioni, si prende la sua
+        // the watch had also saved in the meantime: the server merged the two versions, take its one
         if (seq === wo.seq && base != null && out.rev > base + 1 && out.status === "in_progress") applyServer(out);
         else if (out.rev > (wo.s.rev ?? -1)) wo.s.rev = out.rev;
       }
@@ -42,7 +42,7 @@ function save() {
   return wo.saving;
 }
 
-// ----- struttura: serve a capire se l'allenamento è cambiato rispetto al programma -----
+// ----- structure: used to tell whether the workout changed compared to the program -----
 const num = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
 function structure() {
   const out = []; let prev;
@@ -56,27 +56,27 @@ const tplSets = (b, e) => (b.kind && b.kind !== "straight" ? Array.from({ length
 const tplStructure = (blocks) => JSON.stringify((blocks || []).map((b) => ({ kind: b.kind || "straight", name: b.name || "", ex: b.exercises.map((e) => ({ id: e.exercise_id, sets: tplSets(b, e).map((x) => [x.type || "normal", num(x.reps), num(x.weight_kg), num(x.duration_s)]) })) })));
 const modified = () => (wo.s.template_id ? structure() !== tplStructure(wo.s.template_blocks) : wo.s.exercises.length > 0);
 
-// ----- esercizio corrente, giri, blocchi -----
+// ----- current exercise, rounds, blocks -----
 function setCur(i) { wo.cur = i; wo.s.cur_ex = i ?? -1; ls.set(curKey(), String(i ?? -1)); }
-// l'esercizio corrente sta anche sul server (cur_ex): se l'allenamento è andato avanti sull'orologio, si riparte da lì
+// the current exercise is on the server too (cur_ex): if the workout moved on on the watch, it restarts from there
 function initCur() {
   const ex = wo.s.exercises, first = ex.findIndex((e) => e.sets.some((x) => x.status === "planned"));
   const n = Number.isInteger(wo.s.cur_ex) ? wo.s.cur_ex : Number(ls.get(curKey(), "NaN"));
   wo.cur = n >= 0 && n < ex.length ? n : n === -1 && first < 0 ? null : first >= 0 ? first : null;
 }
-// circuito: gli esercizi del blocco si alternano, una serie a testa; il giro N è la serie N di ognuno
+// circuit: the block's exercises alternate, one set each; round N is set N of each one
 const circ = (e) => !!e && e.block_kind !== "straight";
 const blockIdx = (bi) => wo.s.exercises.map((_, k) => k).filter((k) => wo.s.exercises[k].block_index === bi);
 const hasPlanned = (e) => e.sets.some((x) => x.status === "planned");
-// dopo una serie tocca al prossimo esercizio del blocco, in giro, che ha ancora serie da fare
+// after a set it is the turn of the next exercise of the block, in rotation, that still has sets to do
 function nextInCircuit(from) {
   const idx = blockIdx(wo.s.exercises[from].block_index), p = idx.indexOf(from);
   for (let k = 1; k <= idx.length; k++) { const i = idx[(p + k) % idx.length]; if (hasPlanned(wo.s.exercises[i])) return i; }
   return from;
 }
-// esercizi «vivi»: quello corrente e, in un circuito, tutti gli altri del suo blocco
+// «live» exercises: the current one and, in a circuit, all the others of its block
 const live = (i) => wo.cur != null && (i === wo.cur || (circ(wo.s.exercises[wo.cur]) && wo.s.exercises[i].block_index === wo.s.exercises[wo.cur].block_index));
-function giro(idx) {
+function roundOf(idx) {
   const ex = wo.s.exercises, total = Math.max(0, ...idx.map((i) => ex[i].sets.length));
   const n = Math.min(...idx.map((i) => ex[i].sets.filter((x) => x.status !== "planned").length));
   return { n: Math.min(total, n + 1), total };
@@ -85,7 +85,7 @@ function blocks() { const out = []; wo.s.exercises.forEach((e, i) => { if (!out.
 function renumber() { let n = -1, prev = NaN; for (const e of wo.s.exercises) { if (e.block_index !== prev) { n++; prev = e.block_index; } e.block_index = n; } }
 const isTimed = (x) => x.target_duration_s != null && x.target_reps == null && x.reps == null;
 const val = (x, k) => (x.status === "done" ? x[k] ?? x[`target_${k}`] : x[`target_${k}`]);
-// valore scritto nel campo: accetta la virgola («7,5»); un testo che non è un numero non cancella il valore
+// value typed in the field: accepts the comma («7,5»); text that is not a number does not clear the value
 function put(x, k, raw) {
   const t = String(raw ?? "").trim().replace(",", ".");
   const v = t === "" ? null : Number(t);
@@ -95,7 +95,7 @@ function put(x, k, raw) {
   if (x.status === "done") x[k] = out;
 }
 
-// ----- recupero: dal completamento più recente; «−10 s» toglie tempo se si è dimenticato di completare -----
+// ----- rest: from the most recent completion; «−10 s» removes time if you forgot to complete -----
 function initRest() {
   const done = wo.s.exercises.flatMap((e) => e.sets).filter((x) => x.status === "done" && x.completed_at).map((x) => x.completed_at);
   wo.lastDone = done.length ? done.reduce((a, b) => (new Date(a) > new Date(b) ? a : b)) : null;
@@ -114,7 +114,7 @@ function completeSet(e, x) {
   x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
   x.rest_taken_s = wo.lastDone ? restNow() : null;
   x.completed_at = now; wo.lastDone = now; wo.restAdj = 0; saveRest();
-  // circuito: tocca al prossimo esercizio, e la pagina scorre sulla sua serie da fare
+  // circuit: it is the next exercise's turn, and the page scrolls to its set to do
   if (circ(e)) { setCur(nextInCircuit(wo.s.exercises.indexOf(e))); setTimeout(() => document.querySelector(".wo-ex.current .wo-set.active")?.scrollIntoView({ block: "center", behavior: "smooth" }), 80); }
 }
 function addSet(e) {
@@ -124,7 +124,7 @@ function addSet(e) {
 function completeExercise() {
   const ex = wo.s.exercises, e = ex[wo.cur];
   const idx = e.block_kind !== "straight" ? ex.map((_, i) => i).filter((i) => ex[i].block_index === e.block_index) : [wo.cur];
-  idx.forEach((i) => ex[i].sets.forEach((x) => { if (x.status === "planned") x.status = "skipped"; }));       // le serie non fatte restano come saltate
+  idx.forEach((i) => ex[i].sets.forEach((x) => { if (x.status === "planned") x.status = "skipped"; }));       // the sets not done stay as skipped
   const last = Math.max(...idx), next = ex.findIndex((x, i) => i > last && x.sets.some((st) => st.status === "planned"));
   open.value = new Set(); setCur(next >= 0 ? next : null); save();
   setTimeout(() => document.querySelector(".wo-ex.current")?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
@@ -143,7 +143,7 @@ function removeExercises(indices) {
   else if (current) { const next = ex.findIndex((x, k) => k >= first && x.sets.some((st) => st.status === "planned")); setCur(next >= 0 ? next : null); }
   save();
 }
-// nuovo esercizio in fondo al blocco in corso (nei blocchi già fatti non si aggiunge: per quelli c'è «+ Blocco»)
+// new exercise at the end of the current block (not added to blocks already done: for those there is «+ Blocco»)
 async function addExercise() {
   const list = wo.s.exercises, cur = wo.cur != null ? list[wo.cur] : null;
   if (!cur) return;
@@ -152,14 +152,14 @@ async function addExercise() {
   list.splice(Math.max(...blockIdx(cur.block_index)) + 1, 0, item); renumber(); open.value = new Set();
   save();
 }
-// tipo del blocco: serie classiche o circuito
+// block type: classic sets or circuit
 function setKind(bi, kind) {
   const ex = wo.s.exercises;
   blockIdx(bi).forEach((k) => { ex[k].block_kind = kind; ex[k].sets.forEach((st) => { st.round = 1; }); });
   if (kind !== "straight" && wo.cur != null && ex[wo.cur].block_index === bi && !hasPlanned(ex[wo.cur])) setCur(nextInCircuit(wo.cur));
   open.value = new Set(); save();
 }
-// nuovo blocco dopo il blocco `after` (−1 = in cima, null = in fondo)
+// new block after block `after` (−1 = at the top, null = at the bottom)
 function insertBlock(picked, kind, after) {
   const ex = wo.s.exercises, current = wo.cur != null ? ex[wo.cur] : null;
   const at = after == null ? ex.length : after < 0 ? 0 : Math.max(...blockIdx(after)) + 1;
@@ -194,7 +194,7 @@ async function saveTemplate(name) {
   } catch (e) { fail("Programma non salvato", e); return null; }
 }
 
-// ----- caricamento: la copia nel browser con modifiche non arrivate al server vale più di quella del server -----
+// ----- loading: the browser copy with changes not yet on the server is worth more than the server's -----
 async function load() {
   let session = null, offline = null;
   try { ({ session } = await getJson("/api/gym/sessions/active")); } catch (e) { offline = e; }
@@ -208,8 +208,8 @@ async function load() {
   return true;
 }
 
-// ----- aggiornamenti dall'altro dispositivo (orologio) -----
-// sessione arrivata dal server: prende il posto di quella aperta, tenendo l'esercizio corrente e il recupero
+// ----- updates from the other device (watch) -----
+// session from the server: replaces the open one, keeping the current exercise and the rest
 function applyServer(session) {
   wo.s = { ...session, last: session.last || wo.s.last, template_blocks: session.template_blocks || wo.s.template_blocks };
   const n = session.cur_ex, len = wo.s.exercises.length;
@@ -230,7 +230,7 @@ async function poll() {
       if (session?.id === wo.s?.id && seq === wo.seq && !wo.inflight && !typing()) applyServer(session);
       return;
     }
-    // terminato (o scartato) sull'orologio, o ne è partito un altro
+    // ended (or discarded) on the watch, or another one started
     ls.set(BACKUP, null); ls.set(curKey(), null); ls.set(restKey(), null);
     if (id) { await load(); return; }
     let old = null;
@@ -238,7 +238,7 @@ async function poll() {
     wo.s = null; bump();
     if (old?.status === "completed") { notify("Allenamento terminato sull'altro dispositivo"); go(`#/gym/history/${mine}`); }
     else { notify("L'allenamento non è più in corso"); go("#/gym"); }
-  } catch (_) { /* server non raggiungibile: si riprova al prossimo giro */ }
+  } catch (_) { /* server unreachable: retry at the next round */ }
   finally { wo.polling = false; }
 }
 
@@ -247,13 +247,13 @@ function useTick() {
   useEffect(() => { let k = 0; const h = setInterval(() => {
     t((x) => x + 1);
     if (++k % 3 === 0) poll();
-    // modifiche non arrivate al server: si riprova ogni 20 s
+    // changes not yet on the server: retry every 20 s
     if (wo.s && !wo.inflight && Date.now() - wo.lastTry > 20000 && readBackup()?.pending) save().catch(() => {});
   }, 1000); return () => clearInterval(h); }, []);
 }
 
-// campo numerico che tiene quel che si sta scrivendo: la pagina si ridisegna ogni secondo (durata, recupero) e un
-// campo legato al valore salvato tornerebbe indietro a metà digitazione. Il valore va nella sessione uscendo dal campo.
+// numeric field that keeps what is being typed: the page redraws every second (duration, rest) and a
+// field bound to the saved value would jump back mid-typing. The value goes into the session when leaving the field.
 function Num({ value, onCommit, ...p }) {
   const [draft, setDraft] = useState(null);
   const commit = (ev) => { if (draft === null) return; const v = ev.target.value; setDraft(null); if (v !== String(value ?? "")) onCommit(v); };
@@ -305,7 +305,7 @@ function Exercise({ i }) {
   </div>`;
 }
 
-// nuovo blocco: si scelgono gli esercizi (quanti se ne vuole) e il tipo, serie classiche o circuito
+// new block: you pick the exercises (as many as you want) and the type, classic sets or circuit
 const blockAt = signal(null);
 function BlockDialog({ after, onClose }) {
   const [items, setItems] = useState([]), [kind, setKind] = useState("straight");
@@ -338,7 +338,7 @@ function FinishDialog({ onClose }) {
       if (answer) await saveTemplate(s.template_id ? undefined : answer);
     }
     const rec = out.records || [];
-    // dritti al riepilogo, con un avviso breve al posto della finestra da confermare
+    // straight to the summary, with a short notice instead of the dialog to confirm
     notify(`Allenamento salvato 💪 ${hmS(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg${rec.length ? ` · nuovi record: ${rec.map((r) => `${r.name} (${r.set})`).join(", ")}` : ""}`);
     wo.s = null; go(`#/gym/history/${out.id}`);
   };
@@ -371,7 +371,7 @@ export function Workout() {
         <div class="wo-progress"><span style="width:${pct}%"></span></div></div>
       ${!s.exercises.length && html`<div class="panel empty-big"><b>Allenamento libero</b><br />Aggiungi un blocco con gli esercizi che fai, man mano.<br /><button class="btn primary" style="margin-top:10px" onClick=${() => { blockAt.value = { after: null }; }}>+ Aggiungi blocco</button></div>`}
       ${blocks().map((b, bn) => { const first = s.exercises[b.idx[0]], active = b.idx.includes(wo.cur), finished = b.idx.every((i) => s.exercises[i].sets.length && s.exercises[i].sets.every((x) => x.status !== "planned"));
-        const g = giro(b.idx), addAfter = active ? b.idx[b.idx.length - 1] : -1;
+        const g = roundOf(b.idx), addAfter = active ? b.idx[b.idx.length - 1] : -1;
         return html`<section class="panel wo-block ${active ? "current" : ""} ${finished && !active ? "finished" : ""}" key=${b.bi}>
           <div class="panel-h"><span class="ttl">${first.block_name || `Blocco ${bn + 1}`}</span>${b.kind !== "straight" && html`<span class="tag acc">${kindLabel(b.kind)} · ${active ? `giro ${g.n} di ${g.total}` : `${g.total} giri`}</span>`}${finished && !active && html`<span class="tag">✓ fatto</span>`}
             <span style="flex:1"></span><select class="field sm wo-kind" aria-label="Tipo di blocco" value=${b.kind === "straight" ? "straight" : "circuit"} onChange=${(ev) => setKind(b.bi, ev.target.value)}><option value="straight">Serie classiche</option><option value="circuit">Circuito</option></select><${IconBtn} icon="edit" tip="Rinomina il blocco" onClick=${() => renameBlock(b.bi)} /><${IconBtn} icon="trash" kind="danger" tip="Elimina il blocco" onClick=${() => removeBlock(b.bi)} /></div>

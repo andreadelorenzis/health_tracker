@@ -7,15 +7,15 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Dati dell'orologio, in file JSON nella memoria dell'app: l'allenamento funziona anche senza telefono.
- * - templates.json: programmi ricevuti dal telefono (l'orologio non li modifica)
- * - sessions/<uuid>.json: allenamenti; "synced" = l'ultima versione è arrivata al telefono
- * - hr/<uuid>.csv: battito durante l'allenamento (ms,bpm): grafico del riepilogo e invio al telefono a fine
- *   allenamento. Si cancella solo quando il server ha salvato la sessione completata (anche dopo un crash resta qui)
- * - summary.json: l'ultimo allenamento terminato, finché non si chiude il riepilogo
- * - history.json: storico degli ultimi allenamenti completati (dal server, via telefono): si apre anche senza telefono
- * - offer.json: allenamento in corso sul server da poter continuare qui (home → «Continua»)
- * - preferenze: impostazioni e obiettivi cambiati sull'orologio (per programma)
+ * Watch data, in JSON files in the app storage: workouts work even without the phone.
+ * - templates.json: programs received from the phone (the watch does not change them)
+ * - sessions/<uuid>.json: workouts; "synced" = the latest version reached the phone
+ * - hr/<uuid>.csv: heart rate during the workout (ms,bpm): summary chart and upload to the phone at the end
+ *   of the workout. Deleted only when the server has saved the completed session (it stays here even after a crash)
+ * - summary.json: the last finished workout, until the summary is closed
+ * - history.json: history of the latest completed workouts (from the server, via the phone): opens even without the phone
+ * - offer.json: workout in progress on the server that can be continued here (home → «Continue»)
+ * - preferences: settings and targets changed on the watch (per program)
  */
 class Store(context: Context) {
     private val dir = context.filesDir
@@ -37,7 +37,7 @@ class Store(context: Context) {
     fun template(id: Int?): JSONObject? = id?.let { i -> templates().firstOrNull { it.optInt("id") == i } }
     fun saveTemplates(a: JSONArray) { write(File(dir, "templates.json"), a.toString()); bump() }
 
-    // ---------- obiettivi cambiati sull'orologio: {chiave esercizio: [serie nel formato del programma]} ----------
+    // ---------- targets changed on the watch: {exercise key: [sets in the program format]} ----------
 
     fun overrides(templateId: Int): JSONObject =
         sp.getString("ov_$templateId", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
@@ -47,10 +47,10 @@ class Store(context: Context) {
         bump()
     }
 
-    /** Programma con gli obiettivi dell'orologio: è quello che parte con ▶. */
+    /** Program with the watch targets: it is the one that starts with ▶. */
     fun effective(t: JSONObject): JSONObject = Plan.withOverrides(t, overrides(t.optInt("id")))
 
-    // ---------- allenamenti ----------
+    // ---------- workouts ----------
 
     fun sessions(): List<JSONObject> = (sessionsDir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
         .mapNotNull { f -> runCatching { JSONObject(f.readText()) }.getOrNull() }
@@ -59,14 +59,14 @@ class Store(context: Context) {
     fun active(): JSONObject? = sessions().firstOrNull { it.optString("status") == "in_progress" }
     fun unsynced(): List<JSONObject> = sessions().filter { !it.optBoolean("synced") }
 
-    /** Salva subito ogni modifica; la sessione torna "da inviare al telefono". */
+    /** Saves every change right away; the session goes back to "to send to the phone". */
     fun save(s: JSONObject) {
         s.put("synced", false)
         write(File(sessionsDir, "${s.getString("id")}.json"), s.toString())
         bump()
     }
 
-    /** L'ultima versione è arrivata al telefono (solo se nel frattempo non è cambiata). */
+    /** The latest version reached the phone (only if it did not change in the meantime). */
     fun markSynced(id: String, version: String) {
         val f = File(sessionsDir, "$id.json")
         if (!f.exists()) return
@@ -74,11 +74,11 @@ class Store(context: Context) {
         if (Plan.sameVersion(JSONObject(version), s)) write(f, s.put("synced", true).toString())
     }
 
-    // ---------- storico ----------
+    // ---------- history ----------
 
     fun history(): List<JSONObject> = list("history.json")
 
-    /** Un gruppo dello storico dal telefono: il primo sostituisce quello che c'era, gli altri si aggiungono in coda. */
+    /** A history group from the phone: the first replaces what was there, the others are appended. */
     fun saveHistoryBatch(o: JSONObject) {
         val items = o.optJSONArray("items") ?: JSONArray()
         val keep = if (o.optInt("batch") == 0) emptyList() else history()
@@ -90,7 +90,7 @@ class Store(context: Context) {
         bump()
     }
 
-    /** Revisione confermata dal server: non è una modifica, la sessione non torna «da inviare». */
+    /** Revision confirmed by the server: not a change, the session does not go back to «to send». */
     fun setRev(id: String, rev: Int) {
         val f = File(sessionsDir, "$id.json")
         if (!f.exists()) return
@@ -100,18 +100,18 @@ class Store(context: Context) {
         bump()
     }
 
-    /** Sessione come va mandata al telefono: con durata attiva, calorie e (se completata) battito. */
+    /** Session as it must be sent to the phone: with active duration, calories and (if completed) heart rate. */
     fun outgoing(s: JSONObject): JSONObject = s.optString("id").let { id -> Plan.outgoing(s, hr(id), calories(id)) }
 
-    /** Sessione arrivata dal telefono (iniziata dalla dashboard): già sul server. */
+    /** Session received from the phone (started from the dashboard): already on the server. */
     fun adopt(s: JSONObject) {
         write(File(sessionsDir, "${s.getString("id")}.json"), s.put("synced", true).toString())
         bump()
     }
 
     /**
-     * Allenamento in corso sul server che sull'orologio non c'è (es. iniziato dalla dashboard): la home propone
-     * «Continua». Non si adotta da solo: si sceglie dall'orologio.
+     * Workout in progress on the server that is not on the watch (e.g. started from the dashboard): the home offers
+     * «Continue». It is not adopted by itself: it is chosen from the watch.
      */
     fun offer(): JSONObject? = read("offer.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun saveOffer(s: JSONObject?) {
@@ -120,14 +120,14 @@ class Store(context: Context) {
         bump()
     }
 
-    /** Quando si è toccato «Continua»: la risposta del telefono che arriva subito dopo porta la versione aggiornata e si adotta. */
+    /** When «Continue» was tapped: the phone reply that arrives right after brings the updated version and is adopted. */
     var resumeAt: Long
         get() = sp.getLong("resume_at", 0)
         set(v) = sp.edit().putLong("resume_at", v).apply()
 
     fun delete(id: String) { File(sessionsDir, "$id.json").delete(); cleanupHr(); bump() }
 
-    // ---------- battito e riepilogo finale ----------
+    // ---------- heart rate and final summary ----------
 
     fun appendHr(sessionId: String, ms: Long, bpm: Int) = File(hrDir, "$sessionId.csv").appendText("$ms,$bpm\n")
 
@@ -135,7 +135,7 @@ class Store(context: Context) {
         ?.mapNotNull { l -> l.split(",").takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { t -> b.toIntOrNull()?.let { t to it } } } }
         ?: emptyList()
 
-    /** Battito e calorie restano finché la sessione è sull'orologio (cioè finché il server non l'ha salvata). */
+    /** Heart rate and calories stay as long as the session is on the watch (i.e. until the server has saved it). */
     private fun cleanupHr() {
         val keep = sessions().map { it.optString("id") }.toSet() + listOfNotNull(summary()?.optString("id"))
         hrDir.listFiles()?.filter { it.nameWithoutExtension !in keep }?.forEach { it.delete() }
@@ -143,13 +143,13 @@ class Store(context: Context) {
             .takeIf { it.isNotEmpty() }?.let { old -> sp.edit().apply { old.forEach { remove(it) } }.apply() }
     }
 
-    // ---------- calorie (da Health Services): totale e base, per riprendere dopo un crash ----------
+    // ---------- calories (from Health Services): total and base, to resume after a crash ----------
 
-    /** Calorie dell'allenamento finora; null se l'orologio non le misura. */
+    /** Workout calories so far; null if the watch does not measure them. */
     fun calories(id: String): Double? = sp.getFloat("kcal_total_$id", -1f).takeIf { it >= 0 }?.toDouble()
     fun saveCalories(id: String, total: Double) { sp.edit().putFloat("kcal_total_$id", total.toFloat()).apply() }
 
-    /** Calorie già contate da un esercizio precedente (perso con un crash): si sommano a quello nuovo. */
+    /** Calories already counted from a previous exercise (lost in a crash): added to the new one. */
     fun caloriesBase(id: String): Double = sp.getFloat("kcal_base_$id", 0f).toDouble()
     fun hasCaloriesBase(id: String): Boolean = sp.contains("kcal_base_$id")
     fun saveCaloriesBase(id: String, base: Double) { sp.edit().putFloat("kcal_base_$id", base.toFloat()).apply() }
@@ -157,14 +157,14 @@ class Store(context: Context) {
     fun summary(): JSONObject? = read("summary.json")?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun saveSummary(s: JSONObject) { write(File(dir, "summary.json"), s.toString()); bump() }
 
-    /** Chiude il riepilogo; tiene solo il battito dell'allenamento in corso. */
+    /** Closes the summary; keeps only the heart rate of the workout in progress. */
     fun closeSummary() {
         File(dir, "summary.json").delete()
         cleanupHr()
         bump()
     }
 
-    // ---------- impostazioni (valgono per tutti i programmi) ----------
+    // ---------- settings (apply to all programs) ----------
 
     var vibrateOnSet: Boolean
         get() = sp.getBoolean("vibrate_set", true)
@@ -174,7 +174,7 @@ class Store(context: Context) {
         get() = sp.getBoolean("keep_screen", true)
         set(v) { sp.edit().putBoolean("keep_screen", v).apply(); bump() }
 
-    /** Soglia di battito per l'avviso con vibrazione; 0 = spento. */
+    /** Heart-rate threshold for the vibration alert; 0 = off. */
     var hrAlert: Int
         get() = sp.getInt("hr_alert", 0)
         set(v) { sp.edit().putInt("hr_alert", v).apply(); bump() }
@@ -183,7 +183,7 @@ class Store(context: Context) {
         get() = sp.getString("info", "") ?: ""
         set(v) { sp.edit().putString("info", v).apply(); bump() }
 
-    /** FC massima della dashboard (arriva dal telefono): limiti delle zone. */
+    /** Dashboard max HR (comes from the phone): zone limits. */
     var hrMax: Int
         get() = sp.getInt("hr_max", 190)
         set(v) { if (v in 120..230) sp.edit().putInt("hr_max", v).apply() }
@@ -193,7 +193,7 @@ class Store(context: Context) {
         set(v) = sp.edit().putLong("last_hello", v).apply()
 
     companion object {
-        /** Cambia a ogni modifica dei dati: la UI la osserva e si ridisegna. */
+        /** Changes at every data change: the UI observes it and redraws. */
         val version = MutableStateFlow(0)
         fun bump() { version.value++ }
     }

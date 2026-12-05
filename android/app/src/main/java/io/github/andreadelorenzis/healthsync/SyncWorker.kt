@@ -29,14 +29,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Legge le attività nuove (corse, camminate, allenamenti) da Samsung Health e le manda al server.
- * Se il server non è raggiungibile (fuori casa, PC spento o avviato su Windows) riprova più tardi:
- * i dati restano su Samsung Health, quindi non si perde niente.
+ * Reads new activities (runs, walks, workouts) from Samsung Health and sends them to the server.
+ * If the server is unreachable (away from home, PC off or booted into Windows) it retries later:
+ * the data stays in Samsung Health, so nothing is lost.
  */
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        // periodica, rientro sul Wi-Fi e "Sincronizza ora" sono job diversi: se partono insieme, il secondo lascia perdere
+        // periodic, back-on-Wi-Fi and "Sync now" are different jobs: if they start together, the second one gives up
         if (!running.compareAndSet(false, true)) {
             Log.i(TAG, "sincronizzazione già in corso, salto")
             return Result.success()
@@ -64,9 +64,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val store = HealthDataService.getStore(applicationContext)
         val reader = SamsungHealthReader(store)
         val api = ApiClient(prefs.serverUrl, prefs.token)
-        // se l'attesa dell'uscita dal Wi-Fi è andata persa la riarma (non fa nulla se c'è già)
+        // if the wait for leaving Wi-Fi was lost, re-arm it (does nothing if it is already there)
         WifiWatch.arm(applicationContext)
-        // allenamenti dell'orologio rimasti in attesa (es. fatti senza rete)
+        // watch workouts still pending (e.g. done without network)
         runCatching { GymRelay.flush(applicationContext) }
 
         return try {
@@ -76,10 +76,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
             val until = Instant.now()
             val last = withContext(Dispatchers.IO) { api.lastSync(SOURCE) }
-            // - sincronizzazione interrotta: riprende da dove era rimasta;
-            // - altrimenti 7 giorni prima dell'ultima attività ricevuta, per coprire quelle arrivate in ritardo
-            //   dall'orologio (il server fa upsert, rimandarle non crea duplicati);
-            // - prima volta: ultimi 30 giorni, lo storico arriva dall'import dell'export Samsung.
+            // - interrupted sync: resumes where it stopped;
+            // - otherwise 7 days before the last activity received, to cover those that arrive late
+            //   from the watch (the server upserts, re-sending them creates no duplicates);
+            // - first time: last 30 days, the history comes from the Samsung export import.
             val resume = prefs.resumeFrom
             val since = when {
                 resume > 0 -> Instant.ofEpochMilli(resume)
@@ -88,8 +88,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
             Log.i(TAG, "last-sync=$last, resume=$resume, leggo allenamenti da $since a $until")
 
-            // A blocchi di WINDOW; ogni gruppo inviato fa avanzare resumeFrom, così un'interruzione
-            // (server spento, job fermato dal sistema) non fa ripartire da zero.
+            // In blocks of WINDOW; each group sent advances resumeFrom, so an interruption
+            // (server off, job stopped by the system) does not restart from scratch.
             var sent = 0
             var created = 0
             var withGps = 0
@@ -97,9 +97,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             while (ws < until) {
                 val we = minOf(ws.plus(WINDOW), until)
                 prefs.setStatus("Leggo le attività fino al ${day(we)}…")
-                // ogni allenamento va nel blocco in cui inizia. Leggo fino a un giorno oltre la fine del blocco, perché
-                // il filtro di Samsung non restituisce quelli che finiscono proprio sul bordo: l'ultima attività
-                // ricevuta finisce sempre lì (since = sua fine - 7 giorni) e veniva saltata a ogni sincronizzazione.
+                // each workout goes into the block it starts in. Read up to one day past the end of the block, because
+                // the Samsung filter does not return those ending exactly on the edge: the last activity
+                // received always ends there (since = its end - 7 days) and was skipped at every sync.
                 val workouts = reader.workouts(ws, we.plus(EDGE))
                     .filter { it.startTime >= ws && it.startTime < we }.sortedBy { it.startTime }
                 Log.i(TAG, "${day(ws)}–${day(we)}: ${workouts.size} allenamenti")
@@ -129,7 +129,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             prefs.setStatus("OK: $workoutsMsg$healthMsg")
             Result.success()
         } catch (e: ResolvablePlatformException) {
-            // es. Samsung Health da aggiornare o condizioni da accettare: serve l'app aperta
+            // e.g. Samsung Health needs an update or terms to accept: the app must be open
             Log.w(TAG, "Samsung Health richiede un'azione", e)
             prefs.setStatus("Samsung Health richiede un'azione: apri HealthSync e premi \"Concedi permessi\" (${e.errorMessage})")
             Result.failure()
@@ -157,7 +157,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             prefs.setStatus("Server non raggiungibile, riprovo più tardi (${e.message})")
             Result.retry()
         } catch (e: CancellationException) {
-            throw e // job annullato da WorkManager: non è un errore
+            throw e // job cancelled by WorkManager: not an error
         } catch (e: Exception) {
             Log.e(TAG, "sincronizzazione fallita", e)
             prefs.setStatus("Errore: ${e.javaClass.simpleName}: ${e.message}")
@@ -166,9 +166,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     /**
-     * Sonno e metriche (frequenza cardiaca, passi, peso...). Riparte 2 giorni prima dell'ultimo dato ricevuto:
-     * il server fa upsert, quindi rimandare non crea doppioni. Prima volta: ultimi 30 giorni.
-     * Legge solo i tipi per cui c'è il permesso; se un tipo dà errore lo salta e prosegue.
+     * Sleep and metrics (heart rate, steps, weight...). Restarts 2 days before the last data point received:
+     * the server upserts, so re-sending creates no duplicates. First time: last 30 days.
+     * Reads only the types that have permission; if a type fails it is skipped and the rest continues.
      */
     private suspend fun syncHealth(
         store: com.samsung.android.sdk.health.data.HealthDataStore, api: ApiClient, prefs: Prefs, until: Instant,
@@ -228,11 +228,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val NOW = "healthsync-now"
 
         private const val ON_WIFI = "healthsync-wifi"
-        // per lo storico in app: chi ha avviato la sincronizzazione
+        // for the in-app history: who started the sync
         private const val TAG_MANUAL = "trigger-manual"
         private const val TAG_WIFI = "trigger-wifi"
 
-        /** Ogni 30 minuti sul Wi-Fi: raccoglie i dati che l'orologio passa al telefono quando è già connesso. */
+        /** Every 30 minutes on Wi-Fi: collects the data the watch passes to the phone when it is already connected. */
         fun schedulePeriodic(context: Context) {
             val req = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
@@ -242,7 +242,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
-        /** Il telefono è tornato su un Wi-Fi: sincronizza subito (non interrompe una sincronizzazione in corso). */
+        /** The phone is back on a Wi-Fi: sync right away (does not interrupt a sync in progress). */
         fun syncOnWifi(context: Context) {
             val req = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())

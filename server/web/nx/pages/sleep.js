@@ -1,4 +1,4 @@
-// Sonno: notte selezionata (ipnogramma), fasi e orari per notte, medie, recupero notturno, elenco.
+// Sleep: selected night (hypnogram), stages and times per night, averages, overnight recovery, list.
 import { html, signal, useState, useEffect, useWidth, ls, todayKey, addDays, dateOf, cap, n0, n1, short, F, hmin, clock, useApi, getJson,
   PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Kv, Loading, ErrorBox, usePage, SvgTip, Dialog, send, fail, ask, notify } from "../lib.js";
 
@@ -10,14 +10,14 @@ const STAGES = [
 ];
 const scoreColor = (v) => (v == null ? "var(--muted)" : v >= 80 ? "var(--ok)" : v >= 65 ? "var(--warn)" : "var(--danger)");
 const minOf = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
-// orario in minuti su un asse che parte da mezzogiorno: le 23:30 e le 03:10 restano in ordine
+// time in minutes on an axis starting at noon: 23:30 and 03:10 stay in order
 const axisMin = (hhmm) => { const v = minOf(hhmm); return v < 12 * 60 ? v + 24 * 60 : v; };
 const hhmm = (min) => { const m = ((Math.round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 
 const selected = signal(null);
-const manual = signal(null);   // finestra per inserire un sonno a mano
+const manual = signal(null);   // dialog to enter a sleep by hand
 
-// sonno che l'orologio non ha registrato: orari locali, minuti svegli facoltativi
+// sleep the watch did not record: local times, optional minutes awake
 function ManualDialog() {
   const d = manual.value;
   if (!d) return null;
@@ -47,7 +47,7 @@ function Hypnogram({ d }) {
   if (!d.stages?.length) return html`<div class="empty">Per questo sonno non ci sono le fasi: solo inizio, fine e durata.</div>`;
   const W = 640, row = 26, H = row * 4 + 26, total = d.in_bed_min || d.duration_min || 1, x = (m) => 74 + (m / total) * (W - 82);
   const start = minOf(clock(d.local_start)), ticks = [];
-  for (let t = Math.ceil(start / 60) * 60; t <= start + total; t += 60) if (t - start > total * 0.06 && start + total - t > total * 0.06) ticks.push(t);   // non sopra gli orari di inizio e fine
+  for (let t = Math.ceil(start / 60) * 60; t <= start + total; t += 60) if (t - start > total * 0.06 && start + total - t > total * 0.06) ticks.push(t);   // not above the start and end times
   return html`<div class="scroll"><svg class="hypno" viewBox="0 0 ${W} ${H}" style="min-width:520px" role="img" aria-label="Fasi del sonno">
     ${STAGES.map((st, r) => html`<text x="0" y=${r * row + row / 2 + 4} class="lab">${st.label}</text><line x1="74" x2=${W - 8} y1=${r * row + row - 0.5} y2=${r * row + row - 0.5} stroke="var(--rule-soft)" />`)}
     ${ticks.map((t) => html`<line x1=${x(t - start)} x2=${x(t - start)} y1="0" y2=${row * 4} stroke="var(--rule-soft)" /><text x=${x(t - start)} y=${H - 8} text-anchor="middle">${hhmm(t).slice(0, 2)}</text>`)}
@@ -102,7 +102,7 @@ function StagesPanel({ nights }) {
       <div class="legend">${order.map((k) => html`<span><i style="background:${st(k).color}"></i>${st(k).label}</span>`)}<span>· tratteggio 8 h · clic su una notte per aprirla</span></div></div><//>`;
 }
 
-// finestra di sonno per notte: barra da quando ti addormenti a quando ti svegli, sull'asse delle ore
+// sleep window per night: bar from when you fall asleep to when you wake up, on the hours axis
 function WindowPanel({ nights, avg }) {
   const [ref, W] = useWidth(600);
   const [hov, setHov] = useState(null);

@@ -1,11 +1,11 @@
-"""Crea il pacchetto delle immagini degli esercizi, scaricato dal server al primo avvio (EXERCISE_IMAGES_URL).
+"""Builds the exercise image pack, downloaded by the server on first start (EXERCISE_IMAGES_URL).
 
-Le immagini sono quelle di free-exercise-db (github.com/yuhonas/free-exercise-db, Unlicense) allo stesso commit
-fissato nel server (server/app/gym/exercises.py, IMAGES_COMMIT). Il pacchetto contiene solo le immagini elencate in
-server/app/gym/data/exercises.json, con i percorsi usati dal server (es. Air_Bike/0.jpg), più manifest.json.
+The images are those of free-exercise-db (github.com/yuhonas/free-exercise-db, Unlicense) at the same commit
+pinned in the server (server/app/gym/exercises.py, IMAGES_COMMIT). The pack contains only the images listed in
+server/app/gym/data/exercises.json, with the paths used by the server (e.g. Air_Bike/0.jpg), plus manifest.json.
 
-Uscita in --out-dir: exercise-images.zip ed exercise-images.zip.sha256 (formato sha256sum).
-Solo libreria standard:  python scripts/exercise_images/build_pack.py --out-dir .../release
+Output in --out-dir: exercise-images.zip and exercise-images.zip.sha256 (sha256sum format).
+Standard library only:  python scripts/exercise_images/build_pack.py --out-dir .../release
 """
 import argparse
 import hashlib
@@ -46,7 +46,7 @@ def main():
     tmp = out.with_suffix(".zip.tmp")
     files = [w for w in wanted if w in available]
     size = 0
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:       # jpg già compressi
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:       # jpgs are already compressed
         for rel in files:
             data = archive.read(available[rel])
             size += len(data)

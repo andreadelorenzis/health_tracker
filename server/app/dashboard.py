@@ -1,6 +1,6 @@
-"""Layout della Dashboard (home): quali card, in che ordine, con che titolo. Salvato sul server, così
-telefono e PC vedono la stessa dashboard. Il catalogo delle card e il layout predefinito stanno nel frontend
-(web/dashboard.js): qui si valida e si conserva soltanto."""
+"""Dashboard (home) layout: which cards, in which order, with which title. Saved on the server, so
+phone and PC see the same dashboard. The card catalog and the default layout live in the frontend
+(web/dashboard.js): here it is only validated and stored."""
 import json
 
 from fastapi import APIRouter, Depends
@@ -44,7 +44,7 @@ class Layout(BaseModel):
 @router.get("")
 def get_layout(session: Session = Depends(get_session)):
     row = session.get(Setting, KEY)
-    return {"layout": json.loads(row.value) if row else None}      # None = usa il layout predefinito
+    return {"layout": json.loads(row.value) if row else None}      # None = use the default layout
 
 
 @router.put("", dependencies=[Depends(require_dashboard)])

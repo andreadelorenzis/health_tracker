@@ -15,7 +15,7 @@ def require_token(authorization: str = Header(default="")):
 
 
 def is_private_client(request: Request) -> bool:
-    """Richiesta da questo PC o da una rete privata (LAN di casa)."""
+    """Request from this PC or from a private network (home LAN)."""
     try:
         ip = ipaddress.ip_address(request.client.host if request.client else "")
     except ValueError:
@@ -30,6 +30,6 @@ def token_required(request: Request) -> bool:
 
 
 def require_dashboard(request: Request, authorization: str = Header(default="")):
-    """Operazioni fatte dalla dashboard: con DASHBOARD_NO_TOKEN, dalla rete privata non serve il token."""
+    """Operations done from the dashboard: with DASHBOARD_NO_TOKEN, no token is needed from the private network."""
     if token_required(request):
         require_token(authorization)

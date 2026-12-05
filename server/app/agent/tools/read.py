@@ -1,4 +1,4 @@
-"""Tool di lettura: nessun effetto collaterale, eseguiti senza conferma."""
+"""Read tools: no side effects, run without confirmation."""
 from datetime import date, datetime
 from typing import Literal
 
@@ -17,12 +17,12 @@ class NoArgs(BaseModel):
 
 @tool("read")
 def now(session: Session, args: NoArgs):
-    """Data e ora locali correnti, con giorno della settimana e fuso orario."""
+    """Current local date and time, with weekday and timezone."""
     n = datetime.now(config.LOCAL_TZ)
     return {"now": n.isoformat(timespec="minutes"), "weekday": n.strftime("%A"), "timezone": str(config.LOCAL_TZ)}
 
 
-# ---------- SQL generico ----------
+# ---------- generic SQL ----------
 
 TABLE_NOTES = {
     "run": "Un'attività (corse, camminate, ogni allenamento). exercise_type: running|treadmill|walking|hiking|"
@@ -66,7 +66,7 @@ TABLE_NOTES = {
 
 @tool("read", simple=False)
 def describe_schema(session: Session, args: NoArgs):
-    """Tabelle e colonne del database SQLite, con il significato e le unità. Usalo prima di scrivere query SQL."""
+    """Tables and columns of the SQLite database, with meaning and units. Use it before writing SQL queries."""
     tables = []
     for t in SQLModel.metadata.sorted_tables:
         if t.name not in TABLE_NOTES:
@@ -92,15 +92,15 @@ class SqlIn(BaseModel):
 
 @tool("read", simple=False)
 def query_sql(session: Session, args: SqlIn):
-    """Esegue una query SQL in SOLA LETTURA sul database. Usala solo quando i tool specifici non bastano.
-    Chiama prima describe_schema se non conosci le colonne."""
+    """Runs a READ-ONLY SQL query on the database. Use it only when the specific tools are not enough.
+    Call describe_schema first if you do not know the columns."""
     try:
         return sql_guard.run_select(args.sql)
     except sql_guard.SqlRejected as e:
         raise ToolError(str(e)) from e
 
 
-# ---------- attività ----------
+# ---------- activities ----------
 
 class ActivitiesIn(BaseModel):
     start: date | None = Field(None, description="Primo giorno (locale) incluso, YYYY-MM-DD")
@@ -112,8 +112,8 @@ class ActivitiesIn(BaseModel):
 
 @tool("read")
 def list_activities(session: Session, args: ActivitiesIn):
-    """Elenco delle attività (corse, camminate, allenamenti) in un intervallo di date, le più recenti prima.
-    Distanze in metri, durate in secondi, passo in secondi al km."""
+    """List of activities (runs, walks, workouts) in a date range, most recent first.
+    Distances in meters, durations in seconds, pace in seconds per km."""
     acts = activities.list_activities(session, args.start, args.end, args.type, args.limit, args.include_short)
     return {"count": len(acts), "activities": acts}
 
@@ -124,7 +124,7 @@ class IdIn(BaseModel):
 
 @tool("read")
 def get_activity(session: Session, args: IdIn):
-    """Dettaglio di un'attività: riassunto, splits al km e best effort."""
+    """Detail of an activity: summary, km splits and best efforts."""
     return activities.run_detail(session, args.id, streams=False)
 
 
@@ -135,18 +135,18 @@ class SummaryIn(BaseModel):
 
 @tool("read")
 def running_summary(session: Session, args: SummaryIn):
-    """Totali di corsa (solo running e treadmill) per settimana, mese o anno: distanza, durata, numero di corse,
-    passo medio. Include i totali del periodo corrente e di sempre."""
+    """Running totals (running and treadmill only) per week, month or year: distance, duration, number of runs,
+    average pace. Includes the totals of the current period and all-time."""
     return activities.stats_summary(session, args.period, args.count)
 
 
 @tool("read")
 def personal_records(session: Session, args: NoArgs):
-    """Record personali di corsa (miglior tempo su 1 km, 5 km, 10 km, mezza...) e la corsa più lunga."""
+    """Personal running records (best time over 1 km, 5 km, 10 km, half...) and the longest run."""
     return activities.stats_records(session)
 
 
-# ---------- pasti ----------
+# ---------- meals ----------
 
 class MealsIn(BaseModel):
     start: date | None = Field(None, description="Primo giorno (locale) incluso, YYYY-MM-DD")
@@ -156,8 +156,8 @@ class MealsIn(BaseModel):
 
 @tool("read")
 def list_meals(session: Session, args: MealsIn):
-    """Pasti registrati, con le voci (id, alimento, grammi, macro) e i totali. I più recenti prima.
-    Gli id delle voci servono per modificarle o eliminarle."""
+    """Logged meals, with their items (id, food, grams, macros) and totals. Most recent first.
+    Item ids are needed to edit or delete them."""
     out = meals.list_meals(session, args.start, args.end, args.limit)
     return {"count": len(out), "meals": out}
 
@@ -168,13 +168,13 @@ class DaysIn(BaseModel):
 
 @tool("read")
 def daily_nutrition(session: Session, args: DaysIn):
-    """Totali giornalieri di kcal, proteine, carboidrati, grassi e fibre, più gli integratori presi."""
+    """Daily totals of kcal, protein, carbs, fat and fiber, plus the supplements taken."""
     return {"days": meals.meals_daily(session, args.days)}
 
 
 @tool("read")
 def list_catalog(session: Session, args: NoArgs):
-    """Catalogo personale: integratori e alimenti abituali con i valori per 100 g."""
+    """Personal catalog: supplements and usual foods with values per 100 g."""
     return {"items": meals.list_catalog(session)}
 
 
@@ -184,9 +184,9 @@ class FoodIn(BaseModel):
 
 @tool("read")
 def search_food(session: Session, args: FoodIn):
-    """Cerca i valori nutrizionali per 100 g di un alimento: prima nel catalogo personale, poi nel database
-    alimenti (OpenFoodFacts + USDA). Per registrare o salvare pasti con i risultati scelti passa ai tool dei pasti
-    `items` con l'id (ref_id) e il nome di ogni risultato e le quantità."""
+    """Looks up the nutrition values per 100 g of a food: first in the personal catalog, then in the food
+    database (OpenFoodFacts + USDA). To log or save meals with the chosen results pass the meal tools
+    `items` with the id (ref_id) and name of each result and the amounts."""
     from ...food.catalog import search_catalog
     from ...food.lookup import remember
     results = search_catalog(session, args.name)
@@ -209,11 +209,11 @@ class AnalyzeIn(BaseModel):
 
 @tool("read")
 def analyze_meal_text(session: Session, args: AnalyzeIn):
-    """Analizza la descrizione di un pasto con il motore dei pasti (Gemini cerca ogni alimento nel catalogo e nel
-    database, sceglie il risultato e stima i grammi). Non scrive niente: restituisce `items` da passare così come
-    sono a log_meal, add_to_meal, log_day_meals o save_meal_template. Per più pasti, una chiamata per pasto.
-    Le voci con ai_estimate=true non sono state trovate nel database: i loro valori sono stime del modello.
-    Se il motore non è disponibile, cerca gli alimenti con search_food e componi tu gli items."""
+    """Analyzes a meal description with the meal engine (Gemini looks up each food in the catalog and in the
+    database, picks the result and estimates the grams). Writes nothing: returns `items` to pass as they
+    are to log_meal, add_to_meal, log_day_meals or save_meal_template. For several meals, one call per meal.
+    Items with ai_estimate=true were not found in the database: their values are model estimates.
+    If the engine is not available, look the foods up with search_food and build the items yourself."""
     if not food.enabled():
         raise ToolError("Motore dei pasti non configurato: cerca gli alimenti con search_food")
     from ...food import lookup

@@ -3,19 +3,19 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.BODY_SENSORS" />
-    <!-- Wear OS 6 (Android 16): il battito si legge con questo permesso al posto di BODY_SENSORS -->
+    <!-- Wear OS 6 (Android 16): heart rate is read with this permission instead of BODY_SENSORS -->
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
-    <!-- permesso normale (senza richiesta): basta ad Android 14+ per il servizio in primo piano di tipo "health" -->
+    <!-- normal permission (no prompt): enough on Android 14+ for the "health" foreground service type -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- calorie dell'allenamento (Health Services) -->
+    <!-- workout calories (Health Services) -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
-    <!-- Health Services: battito e calorie come nell'app Allenamento di Samsung Health -->
+    <!-- Health Services: heart rate and calories as in the Samsung Health Exercise app -->
     <queries>
         <package android:name="com.google.android.wearable.healthservices" />
     </queries>
@@ -26,7 +26,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault">
 
-        <!-- funziona insieme a HealthSync sul telefono, che porta i programmi e salva gli allenamenti sul server -->
+        <!-- works together with HealthSync on the phone, which brings the programs and saves the workouts on the server -->
         <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
         <uses-library android:name="com.google.android.wearable" android:required="false" />
 

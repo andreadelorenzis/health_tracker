@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/gym")
 auth = [Depends(require_dashboard)]
 
 
-# ---------- esercizi ----------
+# ---------- exercises ----------
 
 @router.get("/exercises")
 def search(q: str = "", muscle: str = "", equipment: str = "", category: str = "",
@@ -57,7 +57,7 @@ def delete_exercise(exercise_id: str, session: Session = Depends(get_session)):
     return exercises.delete_custom(session, exercise_id)
 
 
-# ---------- blueprint ----------
+# ---------- blueprints ----------
 
 @router.get("/templates")
 def templates(archived: bool = False, session: Session = Depends(get_session)):
@@ -94,12 +94,12 @@ def delete_template(template_id: int, session: Session = Depends(get_session)):
     return service.delete_template(session, template_id)
 
 
-# ---------- sessioni ----------
+# ---------- sessions ----------
 
 class StartIn(BaseModel):
     template_id: int | None = None
     name: str | None = Field(None, max_length=120)
-    id: str | None = None                      # UUID scelto dal client (facoltativo)
+    id: str | None = None                      # UUID chosen by the client (optional)
 
 
 @router.post("/sessions", dependencies=auth)
@@ -120,21 +120,21 @@ def active(session: Session = Depends(get_session)):
         return {"session": None}
     d = service.session_dict(session, a.id)
     d["last"] = service.last_performance(session, [e["exercise_id"] for e in d["exercises"]])
-    # i blocchi del workout di partenza: la modalità workout ne legge durate (EMOM/AMRAP) e intervalli
+    # the blocks of the starting workout: workout mode reads their durations (EMOM/AMRAP) and intervals
     d["template_blocks"] = json.loads(a.template_snapshot or "{}").get("blocks", [])
     return {"session": d}
 
 
 @router.get("/sessions/history")
 def history(limit: int = Query(15, ge=1, le=50), session: Session = Depends(get_session)):
-    """Storico compatto per l'orologio (via HealthSync): ultimi allenamenti completati con serie fatte e battito."""
+    """Compact history for the watch (via HealthSync): latest completed workouts with sets done and heart rate."""
     return {"sessions": service.watch_history(session, limit)}
 
 
 @router.get("/sessions/active/rev")
 def active_rev(session: Session = Depends(get_session)):
-    """Solo id e revisione dell'allenamento in corso: dashboard e orologio la chiedono ogni pochi secondi e
-    scaricano la sessione intera solo se è cambiata."""
+    """Only id and revision of the workout in progress: dashboard and watch ask for it every few seconds and
+    download the whole session only if it changed."""
     a = service.active_session(session)
     return {"id": a.id, "rev": a.rev} if a else {"id": None, "rev": None}
 
@@ -150,7 +150,7 @@ def get_session_detail(session_id: str, session: Session = Depends(get_session))
 
 @router.put("/sessions/{session_id}", dependencies=auth)
 def put(session_id: str, payload: SessionDoc, session: Session = Depends(get_session)):
-    """Salva la sessione intera (idempotente): la usano la modalità workout e la sincronizzazione delle app."""
+    """Saves the whole session (idempotent): used by workout mode and by app sync."""
     out = service.put_session(session, session_id, payload)
     if out["status"] == "completed":
         out["records"] = service.session_records(session, session_id)
@@ -163,7 +163,7 @@ def delete_session(session_id: str, session: Session = Depends(get_session)):
 
 
 class ToTemplateIn(BaseModel):
-    template_id: int | None = None             # aggiorna questo blueprint; vuoto = crea un blueprint nuovo
+    template_id: int | None = None             # updates this blueprint; empty = creates a new blueprint
     name: str | None = Field(None, max_length=120)
 
 
@@ -177,7 +177,7 @@ def progress(days: int = Query(30, ge=7, le=365), session: Session = Depends(get
     return service.progress(session, days)
 
 
-# ---------- misure ----------
+# ---------- measurements ----------
 
 class MeasurementIn(BaseModel):
     kind: str
@@ -201,7 +201,7 @@ def delete_measurement(mid: int, session: Session = Depends(get_session)):
     return service.delete_measurement(session, mid)
 
 
-# ---------- foto e video (privati: sempre con autenticazione, anche in lettura) ----------
+# ---------- photos and videos (private: always with authentication, reads included) ----------
 
 @router.get("/media", dependencies=auth)
 def media(session: Session = Depends(get_session)):

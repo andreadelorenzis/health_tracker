@@ -1,11 +1,11 @@
-"""Registro dei tool: lo usano l'agent loop e, in futuro, il server MCP.
+"""Tool registry: used by the agent loop and the MCP server.
 
-Un tool di lettura è `fn(session, args) -> risultato`.
-Un tool di scrittura ha due fasi, perché ogni scrittura va confermata dall'utente:
-  - `preview(session, args, emit) -> Preview`: controlla che si possa fare e descrive cosa succederà,
-    senza toccare il DB. Può "congelare" argomenti calcolati (es. le voci analizzate di un pasto),
-    così alla conferma si esegue esattamente ciò che l'utente ha visto.
-  - `fn(session, args) -> WriteResult`: esegue e dice come annullare.
+A read tool is `fn(session, args) -> result`.
+A write tool has two phases, because every write must be confirmed by the user:
+  - `preview(session, args, emit) -> Preview`: checks that it can be done and describes what will happen,
+    without touching the DB. It can "freeze" computed arguments (e.g. the analyzed items of a meal),
+    so on confirmation exactly what the user saw is executed.
+  - `fn(session, args) -> WriteResult`: executes and says how to undo.
 """
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
@@ -16,20 +16,20 @@ from ..types import ToolSpec
 
 
 class ToolError(Exception):
-    """Errore da restituire al modello come testo (può correggersi e riprovare)."""
+    """Error to return to the model as text (it can correct itself and retry)."""
 
 
 @dataclass
 class Preview:
-    title: str                                   # "Elimina il pasto del 12/11 alle 08:30"
-    details: Any = None                          # dati mostrati nella card
-    args: dict | None = None                     # argomenti congelati (se diversi da quelli del modello)
+    title: str                                   # "Delete the meal of 12/11 at 08:30"
+    details: Any = None                          # data shown in the card
+    args: dict | None = None                     # frozen arguments (if different from the model's)
 
 
 @dataclass
 class WriteResult:
-    result: Any                                  # restituito al modello
-    undo: dict | None = None                     # {"kind": ..., ...} gestito da tools.write.UNDO
+    result: Any                                  # returned to the model
+    undo: dict | None = None                     # {"kind": ..., ...} handled by tools.write.UNDO
 
 
 @dataclass
@@ -39,7 +39,7 @@ class Tool:
     kind: Literal["read", "write"]
     input_model: type[BaseModel]
     fn: Callable
-    simple: bool = True                          # incluso nel tool_set "simple" (modelli piccoli)
+    simple: bool = True                          # included in the "simple" tool_set (small models)
     preview: Callable | None = None
     schema: dict = field(default_factory=dict)
 
@@ -58,8 +58,8 @@ TOOLS: dict[str, Tool] = {}
 
 
 def tool(kind: Literal["read", "write"] = "read", *, simple: bool = True, preview: Callable | None = None):
-    """Registra la funzione come tool. Nome = nome della funzione, descrizione = docstring,
-    input = l'annotazione del secondo parametro (un modello Pydantic)."""
+    """Registers the function as a tool. Name = function name, description = docstring,
+    input = the annotation of the second parameter (a Pydantic model)."""
     def deco(fn):
         import inspect
         params = list(inspect.signature(fn).parameters.values())
@@ -79,7 +79,7 @@ def specs(tool_set: str = "full", allow_write: bool = True) -> list[ToolSpec]:
 
 
 def allowed(tool_set: str = "full", allow_write: bool = True) -> list[Tool]:
-    """I tool disponibili, senza quelli dei moduli spenti (app/modules.py)."""
+    """The available tools, without those of disabled modules (app/modules.py)."""
     from ... import modules
     on = modules.enabled()
     return [t for t in TOOLS.values()
@@ -87,7 +87,7 @@ def allowed(tool_set: str = "full", allow_write: bool = True) -> list[Tool]:
 
 
 def clean_schema(schema: dict) -> dict:
-    """JSON Schema autonomo: risolve i $ref e toglie i "title" (inutili e confondono i modelli piccoli)."""
+    """Standalone JSON Schema: resolves the $refs and drops the "title"s (useless, and they confuse small models)."""
     defs = schema.get("$defs", {})
 
     def walk(node):
@@ -95,13 +95,13 @@ def clean_schema(schema: dict) -> dict:
             if "$ref" in node:
                 target = defs[node["$ref"].split("/")[-1]]
                 return walk({**target, **{k: v for k, v in node.items() if k != "$ref"}})
-            # campo opzionale: anyOf [X, null] con default null -> X (basta non passarlo)
+            # optional field: anyOf [X, null] with default null -> X (just do not pass it)
             any_of = node.get("anyOf")
             if any_of and len(any_of) == 2 and {"type": "null"} in any_of and node.get("default", 0) is None:
                 inner = next(x for x in any_of if x != {"type": "null"})
                 rest = {k: v for k, v in node.items() if k not in ("anyOf", "default")}
                 return walk({**inner, **rest})
-            # "title" come stringa è un'annotazione; come dict è un campo che si chiama title
+            # "title" as a string is an annotation; as a dict it is a field called title
             return {k: walk(v) for k, v in node.items()
                     if k != "$defs" and not (k == "title" and isinstance(v, str))}
         if isinstance(node, list):

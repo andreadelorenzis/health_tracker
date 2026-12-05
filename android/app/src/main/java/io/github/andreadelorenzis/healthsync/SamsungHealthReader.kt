@@ -15,17 +15,17 @@ import org.json.JSONObject
 import java.time.Instant
 import kotlin.math.roundToInt
 
-/** Nome della fonte sul server (tabella runsource): diverso da "samsung_export" dell'import ZIP. */
+/** Source name on the server (runsource table): different from "samsung_export" of the ZIP import. */
 const val SOURCE = "samsung_health"
 
 val PERM_EXERCISE: Permission = Permission.of(DataTypes.EXERCISE, AccessType.READ)
 val PERM_ROUTE: Permission = Permission.of(DataTypes.EXERCISE_LOCATION, AccessType.READ)
 val SHD_PERMISSIONS: Set<Permission> = setOf(PERM_EXERCISE, PERM_ROUTE)
 
-private const val PAGE_SIZE = 10   // gli allenamenti con GPS sono pesanti: pagine piccole
-private const val MAX_PAGES = 100  // limite di sicurezza contro token di pagina anomali
+private const val PAGE_SIZE = 10   // workouts with GPS are heavy: small pages
+private const val MAX_PAGES = 100  // safety limit against anomalous page tokens
 
-/** Tipo Samsung Health -> tipo del server (stessi nomi dell'import dell'export ZIP). */
+/** Samsung Health type -> server type (same names as the ZIP export import). */
 private val STRENGTH = setOf<PredefinedExerciseType?>(
     PredefinedExerciseType.WEIGHT_MACHINE, PredefinedExerciseType.CIRCUIT_TRAINING,
     PredefinedExerciseType.BENCH_PRESS, PredefinedExerciseType.SQUATS, PredefinedExerciseType.DEADLIFTS,
@@ -52,9 +52,9 @@ fun typeName(t: PredefinedExerciseType?): String = when (t) {
 }
 
 /**
- * Legge gli allenamenti direttamente da Samsung Health (Samsung Health Data SDK, modalità sviluppatore).
- * Ogni allenamento contiene già totali, frequenza cardiaca, velocità e percorso: una lettura per pagina,
- * non una per ogni tipo di dato come con Health Connect.
+ * Reads workouts directly from Samsung Health (Samsung Health Data SDK, developer mode).
+ * Each workout already contains totals, heart rate, speed and route: one read per page,
+ * not one per data type as with Health Connect.
  */
 class SamsungHealthReader(private val store: HealthDataStore) {
 
@@ -77,7 +77,7 @@ class SamsungHealthReader(private val store: HealthDataStore) {
         return out
     }
 
-    /** Un allenamento può contenere più sessioni (es. multisport): una attività per sessione. */
+    /** A workout can contain several sessions (e.g. multisport): one activity per session. */
     fun toPayloads(p: HealthDataPoint): List<JSONObject> {
         val sessions: List<ExerciseSession> = p.getValue(DataType.ExerciseType.SESSIONS) ?: emptyList()
         val pointType: PredefinedExerciseType? = p.getValue(DataType.ExerciseType.EXERCISE_TYPE)
@@ -103,11 +103,11 @@ class SamsungHealthReader(private val store: HealthDataStore) {
         s.duration?.let { json.put("duration_s", it.seconds.toDouble()) }
         s.meanHeartRate?.takeIf { it > 0 }?.let { json.put("avg_hr", it.toDouble()) }
         s.maxHeartRate?.takeIf { it > 0 }?.let { json.put("max_hr", it.toDouble()) }
-        // passi (le falcate contate dall'orologio) e cadenza media, la stessa che mostra Samsung Health
+        // steps (the strides counted by the watch) and average cadence, the same one Samsung Health shows
         if (s.countType == DataType.ExerciseType.CountType.STRIDE) s.count?.takeIf { it > 0 }?.let { json.put("steps", it) }
         s.meanCadence?.takeIf { it > 0 && it < 300 }?.let { json.put("avg_cadence", it.toDouble()) }
 
-        // stessi limiti di validazione del server: un valore fuori range farebbe rifiutare tutto il batch
+        // same validation limits as the server: an out-of-range value would get the whole batch rejected
         val log = s.log ?: emptyList()
         val hr = JSONArray()
         log.forEach { l ->
@@ -130,7 +130,7 @@ class SamsungHealthReader(private val store: HealthDataStore) {
         }
         json.put("cadence", cadence)
 
-        // metriche in più (stesse chiavi dell'import dall'export; tecnica di corsa e VO2max l'SDK non li espone)
+        // extra metrics (same keys as the export import; running technique and VO2max are not exposed by the SDK)
         val extra = JSONObject()
         fun put(key: String, v: Float?) { if (v != null && v != 0f && !v.isNaN()) extra.put(key, v.toDouble()) }
         put("max_cadence", s.maxCadence)

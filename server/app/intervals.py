@@ -1,28 +1,28 @@
-"""Ripetute e recuperi di un allenamento a intervalli, come la tabella «Intervalli» di Samsung Health.
+"""Intervals and recoveries of an interval workout, like the «Intervals» table of Samsung Health.
 
-Due fonti, la seconda vince sulla prima:
-- automatica: dalla velocità al secondo si separano i tratti veloci (ripetute) da quelli lenti (recuperi);
-- esatta: l'export di Samsung Health dice a quale intervallo appartiene ogni campione e di che tipo è
-  (salvata in RunExtra.data["intervals"] dall'importer, con inizio/fine in UTC).
+Two sources, the second wins over the first:
+- automatic: from per-second speed, fast stretches (intervals) are separated from slow ones (recoveries);
+- exact: the Samsung Health export says which interval each sample belongs to and its type
+  (saved in RunExtra.data["intervals"] by the importer, with start/end in UTC).
 
-Durata, distanza, passo, FC e cadenza di ogni intervallo si calcolano dagli stream salvati.
+Duration, distance, pace, HR and cadence of each interval are computed from the saved streams.
 """
 from bisect import bisect_left, bisect_right
 from datetime import datetime
 
 WORK, RECOVERY, WARMUP, EXTRA = "work", "recovery", "warmup", "extra"
 
-SMOOTH_S = 5            # media mobile centrata ±5 s sulla velocità
-MIN_SEGMENT_S = 20      # tratti più corti si fondono con i vicini (uno scatto, un semaforo)
-MIN_WORK_S = 30         # una ripetuta dura almeno 30 s
-MIN_REPS = 3            # meno di 3 ripetute: è una corsa con qualche pausa, non un allenamento a intervalli
-MIN_RATIO = 1.5         # le ripetute vanno almeno 1,5 volte più veloci dei recuperi
-MIN_WORK_SPEED = 2.0    # m/s: sotto i 8:20/km non sono ripetute di corsa
-MAX_WORK_CV = 0.35      # ripetute di durata simile (variazione ≤35%)...
-MAX_RECOVERY_CV = 0.15  # ...o recuperi uguali (piramidi): altrimenti è un lungo con pause a caso
-MIN_RECOVERY_SHARE = 0.1  # i recuperi valgono almeno il 10% del tempo delle ripetute
-# la velocità dell'orologio (Galaxy Watch) segue i cambi di ritmo in ritardo: tarato sugli intervalli esatti
-# dell'export Samsung, l'accelerazione si vede ~11 s dopo l'inizio della ripetuta, il rallentamento ~15 s dopo la fine
+SMOOTH_S = 5            # centered moving average ±5 s on speed
+MIN_SEGMENT_S = 20      # shorter stretches merge with their neighbors (a sprint, a traffic light)
+MIN_WORK_S = 30         # an interval lasts at least 30 s
+MIN_REPS = 3            # fewer than 3 intervals: it is a run with some pauses, not an interval workout
+MIN_RATIO = 1.5         # intervals are at least 1.5 times faster than recoveries
+MIN_WORK_SPEED = 2.0    # m/s: slower than 8:20/km they are not running intervals
+MAX_WORK_CV = 0.35      # intervals of similar duration (variation ≤35%)...
+MAX_RECOVERY_CV = 0.15  # ...or equal recoveries (pyramids): otherwise it is a long run with random pauses
+MIN_RECOVERY_SHARE = 0.1  # recoveries are worth at least 10% of the interval time
+# the watch speed (Galaxy Watch) follows pace changes with a delay: calibrated on the exact intervals
+# of the Samsung export, acceleration shows ~11 s after the interval starts, slowing down ~15 s after it ends
 START_LAG_S = 11
 END_LAG_S = 15
 
@@ -46,7 +46,7 @@ def _cv(xs: list[float]) -> float:
 
 
 def _otsu(values: list[float]) -> float | None:
-    """Soglia che separa meglio due gruppi di velocità (metodo di Otsu su 100 livelli)."""
+    """Threshold that best separates two speed groups (Otsu's method on 100 levels)."""
     lo, hi = min(values), max(values)
     if hi - lo < 0.5:
         return None
@@ -70,7 +70,7 @@ def _otsu(values: list[float]) -> float | None:
 
 
 def detect(speed: list[tuple[float, float]]) -> list[tuple[float, float, str]]:
-    """[(inizio s, fine s, tipo)] dai campioni di velocità [(secondi dall'inizio, m/s)]; [] se non sono ripetute."""
+    """[(start s, end s, type)] from the speed samples [(seconds from start, m/s)]; [] if they are not intervals."""
     if len(speed) < 120:
         return []
     sm = _smooth(sorted(speed))
@@ -85,7 +85,7 @@ def detect(speed: list[tuple[float, float]]) -> list[tuple[float, float, str]]:
     if fast_mean < MIN_WORK_SPEED or fast_mean < MIN_RATIO * max(slow_mean, 0.3):
         return []
 
-    # tratti consecutivi veloci/lenti: [inizio, fine, veloce?]
+    # consecutive fast/slow stretches: [start, end, fast?]
     segs: list[list] = []
     for k, (t, v) in enumerate(sm):
         is_fast = v >= thr
@@ -96,7 +96,7 @@ def detect(speed: list[tuple[float, float]]) -> list[tuple[float, float, str]]:
         segs.append([t, t, is_fast])
     segs[-1][1] = sm[-1][0]
 
-    # il tratto più corto sotto la soglia passa al vicino, finché non ce ne sono più
+    # the shortest stretch under the threshold joins its neighbor, until there are none left
     while len(segs) > 1:
         k = min(range(len(segs)), key=lambda x: segs[x][1] - segs[x][0])
         if segs[k][1] - segs[k][0] >= MIN_SEGMENT_S:
@@ -119,9 +119,9 @@ def detect(speed: list[tuple[float, float]]) -> list[tuple[float, float, str]]:
     if _cv(work_s) > MAX_WORK_CV and (len(rec) < 2 or _cv(rec) > MAX_RECOVERY_CV):
         return []
     if sum(rec) < MIN_RECOVERY_SHARE * sum(work_s):
-        return []                                # qualche sosta breve in una corsa continua
+        return []                                # a few short stops in a continuous run
 
-    # confini anticipati del ritardo della velocità, senza uscire dall'attività né invertire un tratto
+    # boundaries moved earlier by the speed delay, without leaving the activity or inverting a stretch
     for k in range(1, len(segs)):
         b = segs[k][0] - (START_LAG_S if segs[k][2] else END_LAG_S)
         b = max(b, segs[k - 1][0] + 1, sm[0][0])
@@ -152,7 +152,7 @@ def _mean_in(samples: list[tuple[float, float]], times: list[float], a: float, b
 
 def summarize(segments: list[tuple[float, float, str]], pts, hr, cadence,
               distances: list[float | None] | None = None) -> list[dict]:
-    """Una riga per intervallo. `distances` (dalla fonte esatta) prevale sulla distanza calcolata dalla timeline."""
+    """One row per interval. `distances` (from the exact source) wins over the distance computed from the timeline."""
     pt_t, hr_t, cad_t = [p[0] for p in pts], [h[0] for h in hr], [c[0] for c in cadence]
     rows, rep = [], 0
     for k, (a, b, kind) in enumerate(segments):
@@ -169,7 +169,7 @@ def summarize(segments: list[tuple[float, float, str]], pts, hr, cadence,
 
 
 def exact_segments(stored: list[dict], start: datetime) -> tuple[list[tuple[float, float, str]], list[float | None]]:
-    """Intervalli salvati dall'export (orari UTC ISO) → secondi dall'inizio dell'attività."""
+    """Intervals saved from the export (UTC ISO times) → seconds from the start of the activity."""
     segs, dists = [], []
     for it in stored:
         a = (datetime.fromisoformat(it["start"]) - start).total_seconds()
@@ -180,7 +180,7 @@ def exact_segments(stored: list[dict], start: datetime) -> tuple[list[tuple[floa
 
 
 def run_intervals(start: datetime, is_run: bool, stored: list[dict] | None, pts, speed, hr, cadence) -> dict | None:
-    """{"source": "samsung"|"auto", "items": [...]} oppure None se non è un allenamento a intervalli."""
+    """{"source": "samsung"|"auto", "items": [...]} or None if it is not an interval workout."""
     if stored:
         segs, dists = exact_segments(stored, start)
         return {"source": "samsung", "items": summarize(segs, pts, hr, cadence, dists)}

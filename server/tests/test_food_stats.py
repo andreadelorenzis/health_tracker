@@ -1,4 +1,4 @@
-"""Analisi dell'alimentazione: andamento, riepilogo, più frequenti, integratori."""
+"""Nutrition analysis: trend, summary, most frequent, supplements."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -27,9 +27,9 @@ def pasta(grams=100):
 
 def test_summary_compares_with_goal_and_previous_days(client):
     client.put("/api/food/goals", json={"calories": 1000})
-    meal(client, 1, items=[pasta(200)])                  # 700 kcal ieri
-    meal(client, 2, items=[pasta(100)])                  # 350 kcal l'altro ieri
-    meal(client, 9, items=[pasta(100)])                  # settimana prima: 350
+    meal(client, 1, items=[pasta(200)])                  # 700 kcal yesterday
+    meal(client, 2, items=[pasta(100)])                  # 350 kcal the day before yesterday
+    meal(client, 9, items=[pasta(100)])                  # previous week: 350
     s = client.get("/api/food/stats/summary?period=week").json()
     kcal = next(r for r in s["rows"] if r["key"] == "calories")
     assert s["logged_days"] == 2 and s["previous_logged_days"] == 1

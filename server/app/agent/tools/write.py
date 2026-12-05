@@ -1,6 +1,6 @@
-"""Tool di scrittura: ognuno ha una preview (card di conferma) e restituisce come annullarlo.
+"""Write tools: each has a preview (confirmation card) and returns how to undo it.
 
-Regole: un solo record per chiamata, niente operazioni in blocco, validazione Pydantic con limiti.
+Rules: a single record per call, no bulk operations, Pydantic validation with limits.
 """
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -24,17 +24,17 @@ from .registry import Preview, ToolError, WriteResult, tool
 MealType = Literal["colazione", "spuntino mattina", "pranzo", "spuntino pomeriggio", "cena", "spuntino sera"]
 
 
-# ---------- formattazione per le anteprime ----------
+# ---------- formatting for previews ----------
 
 def _dt(d: datetime | None) -> str:
-    """Datetime in input dall'utente/modello (senza fuso = ora locale)."""
+    """Datetime input from the user/model (without timezone = local time)."""
     if d is None:
         return "adesso"
     return local(to_utc_naive(d)).strftime("%d/%m/%Y %H:%M")
 
 
 def _utc_dt(d: datetime) -> str:
-    """Datetime UTC naive come nel DB."""
+    """Naive UTC datetime as in the DB."""
     return local(d).strftime("%d/%m/%Y %H:%M")
 
 
@@ -44,7 +44,7 @@ def _item_line(i) -> str:
     if g("unit") != "g" and g("amount_g"):
         amount += f" ({g('amount_g'):g} g)"
     kcal = (g("base_calories_100g") or 0) * (g("amount_g") or 0) / 100
-    # «stimato» solo per gli alimenti non trovati (valori dall'IA); una quantità sbagliata l'utente la vede da sé
+    # «stimato» only for foods not found (values from the AI); a wrong amount the user sees by themselves
     src = i.get("source") if isinstance(i, dict) else getattr(i, "source", None)
     est = " · stimato" if src == "ai" else ""
     brand = f" · {g('brand')}" if g("brand") else ""
@@ -73,14 +73,14 @@ Items = Annotated[list[ItemRef], BeforeValidator(lookup.parse_json_list)]
 
 
 def _items(session: Session, refs: list[ItemRef]) -> list[dict]:
-    """Le voci indicate, con nome, marca e valori per 100 g presi dal risultato originale."""
+    """The given items, with name, brand and values per 100 g taken from the original result."""
     try:
         return lookup.resolve(session, refs)
     except ValueError as e:
         raise ToolError(str(e)) from e
 
 
-# ---------- pasti ----------
+# ---------- meals ----------
 
 class LogMealIn(BaseModel):
     items: Items = Field(min_length=1, max_length=30, description=ITEMS_DESC)
@@ -97,8 +97,8 @@ def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_meal)
 def log_meal(session: Session, a: LogMealIn, frozen: dict):
-    """Registra un nuovo pasto con le voci indicate (items). Per avere le voci da una descrizione usa prima
-    analyze_meal_text; in alternativa cercale con search_food. L'utente vede l'anteprima e conferma."""
+    """Logs a new meal with the given items. To get the items from a description use
+    analyze_meal_text first; alternatively look them up with search_food. The user sees the preview and confirms."""
     out = meals.log_meal(session, MealIn(eaten_at=a.eaten_at, meal_type=a.meal_type,
                                          raw_text=lookup.describe(frozen["items"]),
                                          source="assistant", items=frozen["items"]))
@@ -139,10 +139,10 @@ def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
 
 @tool("write", preview=_preview_log_day_meals)
 def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
-    """Registra in una volta sola tutti i pasti di una giornata (colazione, pranzo, cena e i tre spuntini...): un elemento
-    di `meals` per pasto, con il suo tipo e le sue voci (analyze_meal_text su ogni pasto, o search_food). Se quel
-    giorno c'è già un pasto dello stesso tipo, le voci si aggiungono a quello. Usalo al posto di più log_meal quando
-    l'utente racconta più pasti insieme. Un'unica anteprima da confermare."""
+    """Logs all the meals of a day at once (breakfast, lunch, dinner and the three snacks...): one element
+    of `meals` per meal, with its type and items (analyze_meal_text on each meal, or search_food). If that
+    day already has a meal of the same type, the items are added to it. Use it instead of several log_meal when
+    the user tells several meals together. A single preview to confirm."""
     done = [meals.log_meal(session, MealIn(eaten_at=datetime.fromisoformat(m["eaten_at"]), meal_type=m["meal_type"],
                                            raw_text=m["text"], source="assistant", items=m["items"]))
             for m in frozen["meals"]]
@@ -163,7 +163,7 @@ def _preview_add_to_meal(session: Session, a: AddToMealIn, emit) -> Preview:
 
 @tool("write", preview=_preview_add_to_meal)
 def add_to_meal(session: Session, a: AddToMealIn, frozen: dict):
-    """Aggiunge alimenti o integratori a un pasto esistente: le voci da analyze_meal_text o scelte con search_food."""
+    """Adds foods or supplements to an existing meal: items from analyze_meal_text or chosen with search_food."""
     snap = meals.meal_snapshot(session, a.meal_id)
     m = meals.add_meal_items(session, a.meal_id, [MealItemIn(**i) for i in frozen["items"]])
     return WriteResult(m, {"kind": "restore_meal", "snapshot": snap})
@@ -193,7 +193,7 @@ def _preview_update_meal(session: Session, a: UpdateMealIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_meal)
 def update_meal(session: Session, a: UpdateMealIn, frozen: dict):
-    """Cambia data/ora o tipo (colazione, spuntino mattina, pranzo, spuntino pomeriggio, cena, spuntino sera) di un pasto."""
+    """Changes date/time or type (colazione, spuntino mattina, pranzo, spuntino pomeriggio, cena, spuntino sera) of a meal."""
     snap = meals.meal_snapshot(session, a.meal_id)
     return WriteResult(meals.update_meal(session, a.meal_id, a.eaten_at, a.meal_type),
                        {"kind": "restore_meal", "snapshot": snap})
@@ -233,7 +233,7 @@ def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
                                      "estimated_amount": False if a.amount_g is not None else item.estimated_amount,
                                      **a.per100()}.items()
                                     if v is not None})
-    # due elenchi paralleli: la riga n di «Prima» corrisponde alla riga n di «Dopo»
+    # two parallel lists: row n of «Prima» matches row n of «Dopo»
     before, after_ = [_item_line(item)], [_item_line(after)]
     if a.per100():
         before.append(f"Per 100 g: {_per100_line(item)}")
@@ -245,10 +245,10 @@ def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
 
 @tool("write", preview=_preview_update_item)
 def update_meal_item(session: Session, a: UpdateItemIn, frozen: dict):
-    """Corregge una voce di un pasto: il nome (rinominarla), la quantità e/o i valori per 100 g (kcal, proteine,
-    carboidrati, grassi, fibre), ad esempio fibre mancanti o valori del DB sbagliati. Passa solo i valori da
-    cambiare: gli altri restano. La correzione vale solo per questa voce (non tocca il catalogo né altri pasti).
-    I totali vengono ricalcolati."""
+    """Corrects an item of a meal: the name (rename it), the amount and/or the values per 100 g (kcal, protein,
+    carbs, fat, fiber), e.g. missing fiber or wrong DB values. Pass only the values to
+    change: the others stay. The correction applies only to this item (it does not touch the catalog or other meals).
+    Totals are recomputed."""
     item = meals.get_meal_item(session, a.item_id)
     snap = meals.meal_snapshot(session, item.meal_id)
     return WriteResult(meals.update_meal_item(session, a.item_id, a.amount_g, a.amount, a.unit, a.per100(),
@@ -270,7 +270,7 @@ def _preview_delete_item(session: Session, a: ItemIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_delete_item)
 def delete_meal_item(session: Session, a: ItemIdIn, frozen: dict):
-    """Elimina una voce da un pasto (se è l'ultima, elimina il pasto)."""
+    """Deletes an item from a meal (if it is the last one, deletes the meal)."""
     item = meals.get_meal_item(session, a.item_id)
     snap = meals.meal_snapshot(session, item.meal_id)
     return WriteResult(meals.delete_meal_item(session, a.item_id), {"kind": "restore_meal", "snapshot": snap})
@@ -291,7 +291,7 @@ def _preview_move_item(session: Session, a: MoveItemIn, emit) -> Preview:
 
 @tool("write", preview=_preview_move_item)
 def move_meal_item(session: Session, a: MoveItemIn, frozen: dict):
-    """Sposta una voce da un pasto a un altro (es. registrata a pranzo ma mangiata a cena)."""
+    """Moves an item from one meal to another (e.g. logged at lunch but eaten at dinner)."""
     item = meals.get_meal_item(session, a.item_id)
     steps = [{"kind": "restore_meal", "snapshot": meals.meal_snapshot(session, item.meal_id)},
              {"kind": "restore_meal", "snapshot": meals.meal_snapshot(session, a.meal_id)}]
@@ -310,12 +310,12 @@ def _preview_delete_meal(session: Session, a: MealIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_delete_meal)
 def delete_meal(session: Session, a: MealIdIn, frozen: dict):
-    """Elimina un pasto con tutte le sue voci."""
+    """Deletes a meal with all its items."""
     snap = meals.meal_snapshot(session, a.meal_id)
     return WriteResult(meals.delete_meal(session, a.meal_id), {"kind": "restore_meal", "snapshot": snap})
 
 
-# ---------- catalogo personale ----------
+# ---------- personal catalog ----------
 
 def _catalog_lines(c: dict) -> list[str]:
     macro = ", ".join(f"{k} {c[f'{k}_100g']:g}" for k in ("calories", "protein", "carbs", "fat", "fiber")
@@ -331,8 +331,8 @@ def _preview_add_catalog(session: Session, a: CatalogIn, emit) -> Preview:
 
 @tool("write", preview=_preview_add_catalog)
 def add_catalog_item(session: Session, a: CatalogIn, frozen: dict):
-    """Aggiunge un integratore o un alimento abituale al catalogo personale (valori per 100 g;
-    kind 'supplement' o 'food'; notes per le conversioni, es. '1 capsula ≈ 1 g')."""
+    """Adds a supplement or a usual food to the personal catalog (values per 100 g;
+    kind 'supplement' or 'food'; notes for conversions, e.g. '1 capsula ≈ 1 g')."""
     item = meals.add_catalog_item(session, a)
     return WriteResult(item, {"kind": "delete_catalog", "id": item["id"]})
 
@@ -365,7 +365,7 @@ def _preview_update_catalog(session: Session, a: UpdateCatalogIn, emit) -> Previ
 
 @tool("write", preview=_preview_update_catalog)
 def update_catalog_item(session: Session, a: UpdateCatalogIn, frozen: dict):
-    """Modifica i campi di una voce del catalogo personale (solo quelli indicati)."""
+    """Edits the fields of a personal catalog item (only those given)."""
     snap = meals.get_catalog_item(session, a.item_id).model_dump()
     return WriteResult(meals.update_catalog_item(session, a.item_id, a.changes()),
                        {"kind": "restore_catalog", "snapshot": snap})
@@ -382,12 +382,12 @@ def _preview_delete_catalog(session: Session, a: CatalogIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_delete_catalog)
 def delete_catalog_item(session: Session, a: CatalogIdIn, frozen: dict):
-    """Elimina una voce dal catalogo personale (i pasti già salvati non cambiano)."""
+    """Deletes an item from the personal catalog (meals already saved do not change)."""
     snap = meals.get_catalog_item(session, a.item_id).model_dump()
     return WriteResult(meals.delete_catalog_item(session, a.item_id), {"kind": "restore_catalog", "snapshot": snap})
 
 
-# ---------- attività ----------
+# ---------- activities ----------
 
 def _preview_add_activity(session: Session, a: ManualActivityIn, emit) -> Preview:
     lines = [f"Inizio: {_dt(a.start_time)}", f"Durata: {a.duration_s / 60:.0f} min"]
@@ -403,8 +403,8 @@ def _preview_add_activity(session: Session, a: ManualActivityIn, emit) -> Previe
 
 @tool("write", preview=_preview_add_activity)
 def add_activity(session: Session, a: ManualActivityIn, frozen: dict):
-    """Aggiunge a mano un'attività fatta senza orologio (start_time in ora locale, durata in secondi,
-    distanza in metri)."""
+    """Adds by hand an activity done without a watch (start_time in local time, duration in seconds,
+    distance in meters)."""
     run = activities.add_manual_activity(session, a)
     return WriteResult(run, {"kind": "delete_activity", "id": run["id"]})
 
@@ -433,7 +433,7 @@ def _preview_update_activity(session: Session, a: UpdateActivityIn, emit) -> Pre
 
 @tool("write", preview=_preview_update_activity)
 def update_activity(session: Session, a: UpdateActivityIn, frozen: dict):
-    """Cambia il titolo o il tipo di un'attività (es. una camminata registrata come corsa)."""
+    """Changes the title or type of an activity (e.g. a walk recorded as a run)."""
     run = activities.get_run(session, a.activity_id)
     undo = {"kind": "update_activity", "id": run.id, "title": run.title or "", "exercise_type": run.exercise_type}
     return WriteResult(activities.update_activity(session, a.activity_id, a.title, a.exercise_type), undo)
@@ -451,13 +451,13 @@ def _preview_delete_activity(session: Session, a: ActivityIdIn, emit) -> Preview
 
 @tool("write", preview=_preview_delete_activity)
 def delete_activity(session: Session, a: ActivityIdIn, frozen: dict):
-    """Elimina un'attività con i suoi dati (FC, GPS, best effort)."""
+    """Deletes an activity with its data (HR, GPS, best efforts)."""
     snap = activities.activity_snapshot(session, a.activity_id)
     return WriteResult(activities.delete_activity(session, a.activity_id),
                        {"kind": "restore_activity", "snapshot": snap})
 
 
-# ---------- sonno ----------
+# ---------- sleep ----------
 
 def _preview_add_sleep(session: Session, a: health.ManualSleepIn, emit) -> Preview:
     bed = (to_utc_naive(a.end) - to_utc_naive(a.start)).total_seconds() / 60
@@ -469,8 +469,8 @@ def _preview_add_sleep(session: Session, a: health.ManualSleepIn, emit) -> Previ
 
 @tool("write", preview=_preview_add_sleep)
 def add_sleep(session: Session, a: health.ManualSleepIn, frozen: dict):
-    """Aggiunge a mano un sonno che l'orologio non ha registrato (start ed end in ora locale, awake_min =
-    minuti svegli a letto). Senza fasi. is_nap omesso = deciso dagli orari."""
+    """Adds by hand a sleep the watch did not record (start and end in local time, awake_min =
+    minutes awake in bed). No stages. is_nap omitted = decided from the times."""
     s = health.add_manual_sleep(session, a)
     return WriteResult(s, {"kind": "delete_sleep", "id": s["id"]})
 
@@ -489,7 +489,7 @@ def _preview_delete_sleep(session: Session, a: SleepIdIn, emit) -> Preview:
 
 @tool("write", preview=_preview_delete_sleep)
 def delete_sleep(session: Session, a: SleepIdIn, frozen: dict):
-    """Elimina un sonno inserito a mano (source 'manual'); quelli dell'orologio non si possono eliminare."""
+    """Deletes a manually entered sleep (source 'manual'); the watch ones cannot be deleted."""
     snap = session.get(SleepSession, a.sleep_id)
     snap = snap.model_dump(mode="json") if snap else None
     return WriteResult(health.delete_manual_sleep(session, a.sleep_id), {"kind": "restore_sleep", "snapshot": snap})
@@ -501,7 +501,7 @@ def _undo_add_sleep(session, u):
     return {"deleted": u["id"]}
 
 
-# ---------- annullamento ----------
+# ---------- undo ----------
 
 def _undo_delete_meal(session, u):
     if session.get(Meal, u["id"]):
@@ -512,7 +512,7 @@ def _undo_delete_meal(session, u):
 UNDO = {
     "delete_meal": _undo_delete_meal,
     "delete_meals": lambda s, u: [_undo_delete_meal(s, {"id": i}) for i in u["ids"]],
-    "many": lambda s, u: [undo(s, step) for step in reversed(u["steps"])],   # in ordine inverso
+    "many": lambda s, u: [undo(s, step) for step in reversed(u["steps"])],   # in reverse order
     "restore_meal": lambda s, u: meals.restore_meal(s, u["snapshot"]),
     "delete_catalog": lambda s, u: meals.delete_catalog_item(s, u["id"]),
     "restore_catalog": lambda s, u: meals.restore_catalog_item(s, u["snapshot"]),

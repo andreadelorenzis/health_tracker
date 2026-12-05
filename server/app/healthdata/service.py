@@ -1,4 +1,4 @@
-"""Logica di sonno, metriche e dati grezzi: usata da route, importer, sincronizzazione e tool dell'assistente."""
+"""Sleep, metrics and raw data logic: used by routes, importers, sync and assistant tools."""
 import json
 import statistics
 import uuid
@@ -22,7 +22,7 @@ DEDUP_WINDOW = timedelta(seconds=60)
 CHUNK = 5000
 
 
-# ---------- sonno ----------
+# ---------- sleep ----------
 
 class StageIn(BaseModel):
     start: datetime
@@ -46,24 +46,24 @@ class SleepIn(BaseModel):
 
 
 def _utc(dt: datetime) -> datetime:
-    """Datetime con fuso -> UTC naive; senza fuso = già UTC (come nei payload di sincronizzazione)."""
+    """Datetime with timezone -> naive UTC; without timezone = already UTC (as in sync payloads)."""
     return dt if dt.tzinfo is None else to_utc_naive(dt)
 
 
 def looks_like_nap(start: datetime, end: datetime) -> bool:
-    """Sonno breve che inizia di giorno."""
+    """Short sleep starting during the day."""
     return (end - start) < timedelta(hours=3) and 9 <= local(start).hour < 20
 
 
 def upsert_sleep(session: Session, s: SleepIn) -> tuple[SleepSession, str]:
-    """Inserisce o aggiorna un sonno. Ritorna (sessione, 'created'|'updated'|'merged')."""
+    """Inserts or updates a sleep. Returns (session, 'created'|'updated'|'merged')."""
     start, end = _utc(s.start_time), _utc(s.end_time)
     if end <= start:
         raise ServiceError("Il sonno deve finire dopo l'inizio")
     row = session.exec(select(SleepSession).where(SleepSession.external_id == s.external_id)).first()
     status = "updated"
     if row is None:
-        # lo stesso sonno arrivato da un'altra fonte (export e sincronizzazione)?
+        # the same sleep arrived from another source (export and sync)?
         row = session.exec(select(SleepSession).where(
             SleepSession.start_time >= start - DEDUP_WINDOW, SleepSession.start_time <= start + DEDUP_WINDOW,
             SleepSession.end_time >= end - DEDUP_WINDOW, SleepSession.end_time <= end + DEDUP_WINDOW)).first()
@@ -101,11 +101,11 @@ def upsert_sleep(session: Session, s: SleepIn) -> tuple[SleepSession, str]:
 
 
 class ManualSleepIn(BaseModel):
-    """Sonno scritto a mano: orari locali, niente fasi."""
+    """Sleep entered by hand: local times, no stages."""
     start: datetime
     end: datetime
     is_nap: bool | None = None
-    awake_min: float = Field(0, ge=0, le=12 * 60)      # minuti svegli a letto
+    awake_min: float = Field(0, ge=0, le=12 * 60)      # minutes awake in bed
 
 
 def add_manual_sleep(session: Session, s: ManualSleepIn) -> dict:
@@ -132,7 +132,7 @@ def add_manual_sleep(session: Session, s: ManualSleepIn) -> dict:
 
 
 def delete_manual_sleep(session: Session, sleep_id: int) -> dict:
-    """Solo i sonni scritti a mano: quelli dell'orologio tornerebbero alla prossima sincronizzazione."""
+    """Only sleeps entered by hand: the watch ones would come back at the next sync."""
     s = session.get(SleepSession, sleep_id)
     if not s:
         raise NotFound(f"Sonno {sleep_id} non trovato")
@@ -143,7 +143,7 @@ def delete_manual_sleep(session: Session, sleep_id: int) -> dict:
 
 
 def restore_manual_sleep(session: Session, snap: dict) -> dict:
-    """Annulla la cancellazione di un sonno manuale (l'assistente)."""
+    """Undoes the deletion of a manual sleep (the assistant)."""
     data = dict(snap)
     if session.get(SleepSession, data["id"]):
         data.pop("id")
@@ -157,7 +157,7 @@ def sleep_dict(s: SleepSession) -> dict:
     return {
         "id": s.id, "start_time": iso(s.start_time), "end_time": iso(s.end_time),
         "local_start": local(s.start_time).isoformat(), "local_end": local(s.end_time).isoformat(),
-        "night": local(s.end_time).date().isoformat(),      # giorno del risveglio
+        "night": local(s.end_time).date().isoformat(),      # wake-up day
         "duration_min": s.duration_min,
         "in_bed_min": round((s.end_time - s.start_time).total_seconds() / 60, 1),
         "efficiency": s.efficiency, "score": s.score, "is_nap": s.is_nap,
@@ -175,7 +175,7 @@ def _local_day_bounds(start: date | None, end: date | None):
 
 def list_sleep(session: Session, start: date | None = None, end: date | None = None,
                include_naps: bool = True, limit: int | None = 200) -> list[dict]:
-    """Sonni che finiscono nei giorni locali [start, end], i più recenti prima."""
+    """Sleeps ending on the local days [start, end], most recent first."""
     lo, hi = _local_day_bounds(start, end)
     q = select(SleepSession).order_by(SleepSession.end_time.desc())
     if lo:
@@ -201,7 +201,7 @@ def sleep_detail(session: Session, sleep_id: int) -> dict:
 
 
 def _clock_minutes(dt_local: datetime, evening: bool) -> float:
-    """Minuti dalla mezzanotte; per l'ora di addormentamento le ore dopo mezzanotte valgono 24+."""
+    """Minutes from midnight; for the time fallen asleep, hours after midnight count as 24+."""
     m = dt_local.hour * 60 + dt_local.minute
     return m + 24 * 60 if evening and m < 12 * 60 else m
 
@@ -214,7 +214,7 @@ def _clock(minutes: float | None) -> str | None:
 
 
 def sleep_summary(session: Session, days: int = 30) -> dict:
-    """Una riga per notte (giorno del risveglio), medie a 7 e 30 notti e regolarità degli orari."""
+    """One row per night (wake-up day), 7- and 30-night averages and schedule regularity."""
     today = datetime.now(config.LOCAL_TZ).date()
     first = today - timedelta(days=days - 1)
     rows = list_sleep(session, first, today, limit=None)
@@ -255,7 +255,7 @@ def sleep_summary(session: Session, days: int = 30) -> dict:
             "rem_min": round(statistics.fmean(n["rem_min"] for n in sel), 1),
             "score": round(statistics.fmean(scores), 1) if scores else None,
             "bedtime": _clock(statistics.fmean(beds)), "wake_time": _clock(statistics.fmean(wakes)),
-            # deviazione standard degli orari, in minuti: più è bassa, più gli orari sono regolari
+            # standard deviation of the times, in minutes: the lower it is, the more regular the schedule
             "bedtime_spread_min": round(statistics.pstdev(beds), 0) if len(beds) > 1 else None,
             "wake_spread_min": round(statistics.pstdev(wakes), 0) if len(wakes) > 1 else None,
         }
@@ -268,7 +268,7 @@ def sleep_summary(session: Session, days: int = 30) -> dict:
     return out
 
 
-# ---------- metriche ----------
+# ---------- metrics ----------
 
 class MetricPoint(BaseModel):
     metric: str = Field(min_length=1, max_length=60, pattern=r"^[a-z0-9_]+$")
@@ -277,7 +277,7 @@ class MetricPoint(BaseModel):
 
 
 def upsert_metrics(session: Session, rows: list[dict]) -> int:
-    """rows: dict con metric, ts (UTC naive), value, source. Chiave (metric, ts): un nuovo valore sostituisce il vecchio."""
+    """rows: dicts with metric, ts (naive UTC), value, source. Key (metric, ts): a new value replaces the old one."""
     if not rows:
         return 0
     stmt = sqlite_insert(Metric)
@@ -289,7 +289,7 @@ def upsert_metrics(session: Session, rows: list[dict]) -> int:
 
 
 def metrics_overview(session: Session) -> list[dict]:
-    """Metriche presenti nei dati, con conteggio, intervallo e ultimo valore."""
+    """Metrics present in the data, with count, range and last value."""
     rows = session.execute(select(Metric.metric, func.count(), func.min(Metric.ts), func.max(Metric.ts))
                            .group_by(Metric.metric)).all()
     out = []
@@ -310,9 +310,9 @@ _AGG = {
 
 def metric_series(session: Session, metric: str, start: date | None = None, end: date | None = None,
                   aggregate: str = "auto", fn: str | None = None) -> dict:
-    """Serie di una metrica nei giorni locali [start, end] (default: ultimi 30 giorni).
+    """Series of a metric over the local days [start, end] (default: last 30 days).
 
-    aggregate: raw | hour | day | auto. fn: avg | sum | max | min | last (default: quella del catalogo).
+    aggregate: raw | hour | day | auto. fn: avg | sum | max | min | last (default: the catalog's one).
     """
     m = info(metric)
     fn = fn or m.agg
@@ -323,7 +323,7 @@ def metric_series(session: Session, metric: str, start: date | None = None, end:
     start = start or end - timedelta(days=29)
     if start > end:
         raise ServiceError("L'inizio dell'intervallo è dopo la fine")
-    if m.daily:                                   # ts = giorno locale scritto come UTC
+    if m.daily:                                   # ts = local day written as UTC
         lo = datetime.combine(start, datetime.min.time())
         hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
     else:
@@ -358,7 +358,7 @@ def metric_series(session: Session, metric: str, start: date | None = None, end:
     }
 
 
-# ---------- dati grezzi ----------
+# ---------- raw data ----------
 
 def upsert_raw(session: Session, rows: list[dict]) -> int:
     if not rows:

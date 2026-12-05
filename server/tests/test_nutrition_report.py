@@ -1,4 +1,4 @@
-"""Report settimanale dell'alimentazione: stessa macchina del coach, prompt, tabella e dati suoi."""
+"""Weekly nutrition report: same machinery as the coach, its own prompt, table and data."""
 from datetime import datetime, timedelta
 
 from app import coach, config, nutrition_report
@@ -18,7 +18,7 @@ def test_nutrition_report_has_its_own_prompt_and_table(client, agent):
     assert r.json()["content"].startswith("## In breve")
     assert "nutrizionista" in p.calls[0]["system"] and "nutrition_score" in p.calls[0]["tools"]
     assert client.get("/api/nutrition/reports").json()["reports"][0]["week_start"] == week.isoformat()
-    assert client.get("/api/coach/reports").json()["reports"] == []                  # tabelle separate
+    assert client.get("/api/coach/reports").json()["reports"] == []                  # separate tables
 
 
 def test_nutrition_report_needs_meals_not_runs(client, agent):
@@ -27,7 +27,7 @@ def test_nutrition_report_needs_meals_not_runs(client, agent):
     monday_noon = datetime.combine(coach.monday(now.date()), datetime.min.time(), now.tzinfo) + timedelta(hours=12)
     start = datetime.combine(last_week(), datetime.min.time(), now.tzinfo) + timedelta(days=2, hours=7)
     client.post("/api/ingest/runs", json={"runs": [make_run(start=start)]})
-    assert nutrition_report.maybe_generate(monday_noon) is None                     # solo corse: niente report
+    assert nutrition_report.maybe_generate(monday_noon) is None                     # runs only: no report
     client.post("/api/meals", json={"eaten_at": start.replace(tzinfo=None).isoformat(), "items": [fake_item()]})
     assert nutrition_report.maybe_generate(monday_noon)["content"] == "Report alimentazione"
     assert nutrition_report.maybe_generate(monday_noon) is None and len(p.calls) == 1
@@ -45,7 +45,7 @@ def test_personality_is_saved_and_added_to_reports_and_chat(client, agent):
     standard_chat = loop.system_prompt()
     p = agent(call("nutrition_score", weeks=2), Turn(text="## In breve\nNormale."))
     client.post(f"/api/nutrition/reports/generate?week_start={last_week()}")
-    assert p.calls[-1]["system"] == nutrition_report.SYSTEM                 # Standard: prompt identico a prima
+    assert p.calls[-1]["system"] == nutrition_report.SYSTEM                 # Standard: prompt identical to before
     assert personality.prompt_suffix() == ""
     assert client.put("/api/personality", json={"personality": "sergente"}).json()["personality"] == "sergente"
     p = agent(Turn(text="## In breve\nMUOVI IL CULO, RECLUTA."), Turn(text="## In breve\nSOLDATO!"))

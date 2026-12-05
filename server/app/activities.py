@@ -1,4 +1,4 @@
-"""Logica delle attività (corse e altri allenamenti), condivisa da route HTTP e tool dell'agente."""
+"""Activity logic (runs and other workouts), shared by HTTP routes and agent tools."""
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -22,7 +22,7 @@ IS_RUN = Run.exercise_type.in_(RUN_TYPES)
 
 
 def visible(include_short: bool = False):
-    """Condizione SQL: esclude le sessioni più corte di MIN_ACTIVITY_S (avviate e annullate)."""
+    """SQL condition: excludes sessions shorter than MIN_ACTIVITY_S (started and cancelled)."""
     if include_short or config.MIN_ACTIVITY_S <= 0:
         return true()
     seconds = func.coalesce(Run.duration_s,
@@ -54,7 +54,7 @@ def get_run(session: Session, run_id: int) -> Run:
     return run
 
 
-# ---------- lettura ----------
+# ---------- read ----------
 
 def list_runs(session: Session, start: date | None = None, end: date | None = None,
               limit: int = 100, offset: int = 0, include_short: bool = False) -> dict:
@@ -69,7 +69,7 @@ def list_runs(session: Session, start: date | None = None, end: date | None = No
 
 
 def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
-    """Dettaglio di un'attività. Con streams=False niente serie (FC, velocità, GPS): solo i riassunti."""
+    """Detail of an activity. With streams=False no series (HR, speed, GPS): only the summaries."""
     run = get_run(session, run_id)
     hr = session.exec(select(HrSample).where(HrSample.run_id == run_id).order_by(HrSample.ts)).all()
     route = session.exec(select(RoutePoint).where(RoutePoint.run_id == run_id).order_by(RoutePoint.ts)).all()
@@ -114,7 +114,7 @@ def run_detail(session: Session, run_id: int, streams: bool = True) -> dict:
 
 
 def effort_rank(session: Session, e: BestEffort) -> int:
-    """Posizione del tempo tra tutte le corse (1 = record): quante corse hanno fatto meglio su quella distanza."""
+    """Rank of the time among all runs (1 = record): how many runs did better over that distance."""
     better = session.exec(select(func.count(func.distinct(BestEffort.run_id)))
                           .join(Run, Run.id == BestEffort.run_id)
                           .where(BestEffort.distance_m == e.distance_m, BestEffort.estimated == False,  # noqa: E712
@@ -123,7 +123,7 @@ def effort_rank(session: Session, e: BestEffort) -> int:
 
 
 def _dynamics_summary(d: dict, full: bool) -> dict:
-    """Media e serie (ridotta) di una metrica di tecnica di corsa."""
+    """Average and (downsampled) series of a running-technique metric."""
     samples = d.get("samples") or []
     values = [v for _, v, _ in samples]
     out = {"overall_score": d.get("overall_score"), "score_ratio": d.get("score_ratio") or [],
@@ -142,7 +142,7 @@ def _bucket(d: date, period: str) -> date:
 
 
 def stats_summary(session: Session, period: str = "week", count: int = 12) -> dict:
-    """Totali per periodo (ultimi `count` periodi, inclusi quelli vuoti) + totali correnti. Solo corse."""
+    """Totals per period (last `count` periods, empty ones included) + current totals. Runs only."""
     runs = session.exec(select(Run).where(IS_RUN, visible())).all()
     agg = defaultdict(lambda: {"distance_m": 0.0, "duration_s": 0.0, "runs": 0})
     for r in runs:
@@ -206,7 +206,7 @@ def stats_trend(session: Session) -> list[dict]:
 
 def list_activities(session: Session, start: date | None = None, end: date | None = None,
                     type: str | None = None, limit: int | None = None, include_short: bool = False) -> list[dict]:
-    """Attività nell'intervallo di date locali [start, end], le più recenti prima."""
+    """Activities in the local date range [start, end], most recent first."""
     q = select(Run).where(visible(include_short)).order_by(Run.start_time.desc())
     if start:
         q = q.where(Run.start_time >= to_utc_naive(datetime.combine(start, datetime.min.time())))
@@ -227,10 +227,10 @@ def activity_types(session: Session, include_short: bool = False) -> dict:
     return {"types": [{"type": t, "count": n} for t, n in rows], "first": iso(first)}
 
 
-# ---------- scrittura ----------
+# ---------- write ----------
 
 class ManualActivityIn(BaseModel):
-    """Attività inserita a mano (senza orologio)."""
+    """Manually entered activity (without a watch)."""
     exercise_type: ExerciseType
     start_time: datetime = Field(description="Inizio; senza fuso = ora locale")
     duration_s: float = Field(gt=0, le=24 * 3600, description="Durata in secondi")
@@ -268,7 +268,7 @@ def update_activity(session: Session, run_id: int, title: str | None = None,
         if exercise_type not in ExerciseType.__args__:
             raise ServiceError(f"Tipo di attività non valido: {exercise_type}")
         run.exercise_type = exercise_type
-        recompute(session, run)                  # i best effort valgono solo per le corse
+        recompute(session, run)                  # best efforts apply to runs only
     run.updated_at = utcnow()
     session.add(run)
     session.commit()
@@ -282,7 +282,7 @@ def delete_activity(session: Session, run_id: int) -> dict:
 
 
 def activity_snapshot(session: Session, run_id: int) -> dict:
-    """Copia completa (attività, fonti e stream) per poter annullare una cancellazione."""
+    """Full copy (activity, sources and streams) so a deletion can be undone."""
     run = get_run(session, run_id)
 
     def rows(model):
@@ -297,14 +297,14 @@ def activity_snapshot(session: Session, run_id: int) -> dict:
 def restore_activity(session: Session, snap: dict) -> dict:
     data = dict(snap["run"])
     if session.get(Run, data["id"]):
-        data.pop("id")                           # id già riusato: la ripristiniamo con un id nuovo
+        data.pop("id")                           # id already reused: restore it with a new id
     run = Run.model_validate(data)
     session.add(run)
     session.flush()
     taken = set(session.exec(select(RunSource.external_id).where(
         RunSource.external_id.in_([s["external_id"] for s in snap["sources"]]))).all())
     for s in snap["sources"]:
-        if s["external_id"] not in taken:        # nel frattempo una sync può averla ricreata
+        if s["external_id"] not in taken:        # a sync may have recreated it in the meantime
             session.add(RunSource.model_validate({**s, "run_id": run.id}))
     for key, model in (("hr", HrSample), ("speed", SpeedSample), ("cadence", CadenceSample), ("route", RoutePoint)):
         session.add_all([model.model_validate({**r, "run_id": run.id}) for r in snap.get(key, [])])

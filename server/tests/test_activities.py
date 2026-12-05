@@ -4,7 +4,7 @@ from app import config, db
 
 
 def test_old_db_gets_new_columns(tmp_path, monkeypatch):
-    """Un health.db creato prima delle attività riceve la colonna auto_detected senza perdere dati."""
+    """A health.db created before activities gets the auto_detected column without losing data."""
     path = tmp_path / "old.db"
     con = sqlite3.connect(path)
     con.execute("""CREATE TABLE run (id INTEGER PRIMARY KEY, start_time DATETIME NOT NULL, end_time DATETIME NOT NULL,
@@ -37,12 +37,12 @@ def test_walk_ingested_from_app_is_activity_not_run(client):
     assert [r["exercise_type"] for r in client.get("/api/runs").json()["runs"]] == ["running"]
     acts = client.get("/api/activities").json()["activities"]
     assert [(a["exercise_type"], a["auto_detected"]) for a in acts] == [("running", False), ("walking", True)]
-    # i record personali ignorano la camminata, anche se è l'unica con una certa distanza
+    # personal records ignore the walk, even if it is the only one with a given distance
     assert client.get("/api/stats/records").json()["longest_run"]["distance_m"] == 6000
 
 
 def test_aborted_session_is_not_merged_with_the_real_one(client):
-    """Corsa annullata dopo 5 s e corsa vera avviata 30 s dopo: sono due sessioni distinte."""
+    """Run cancelled after 5 s and real run started 30 s later: they are two separate sessions."""
     aborted = {"external_id": "samsung:a", "source": "samsung_export", "start_time": "2026-09-20T16:36:55Z",
                "end_time": "2026-09-20T16:37:00Z", "distance_m": 5}
     real = {"external_id": "samsung:b", "source": "samsung_export", "start_time": "2026-09-20T16:37:23Z",

@@ -1,4 +1,4 @@
-"""Genera corse sintetiche: rettilineo verso nord a passo costante."""
+"""Generates synthetic runs: straight line northwards at a constant pace."""
 from datetime import datetime, timedelta, timezone
 
 M_PER_DEG_LAT = 111_195.0

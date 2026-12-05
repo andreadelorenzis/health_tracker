@@ -1,4 +1,4 @@
-// Dashboard personalizzabile (stessi tipi di card e stesso layout salvato della versione vecchia) e pagina Carico e recupero.
+// Customizable dashboard (same card types and same saved layout as the old version) and Load and recovery page.
 import { html, signal, useState, useEffect, useRef, todayKey, addDays, dateOf, weekStart, cap, n0, n1, short, F, dur, pace, km, hmin, hmS,
   useApi, getJson, authFetch, send, invalidate, notify, fail, ask, go, isOn, enabled, sync,
   PageHead, Panel, Seg, Ring, Meter, Spark, Bars, Line, Kv, Wait, Loading, Dialog, IconBtn, Icon } from "../lib.js";
@@ -17,7 +17,7 @@ const ZONE = { basso: ["Carico basso", "var(--z1)"], ottimale: ["Carico ottimale
 const readyColor = (r) => (r == null ? "var(--muted)" : r >= 70 ? "var(--ok)" : r >= 45 ? "var(--warn)" : "var(--danger)");
 const todayFood = () => { const ms = (meals.value || []).filter((m) => mealDay(m) === today()); return { ms, t: sumVals(ms.flatMap((m) => m.items)) }; };
 
-// ---------- tipi di card: mod = modulo (colore e moduli attivabili), body = contenuto ----------
+// ---------- card types: mod = module (color and optional modules), body = content ----------
 const CARDS = {
   run_week: { mod: "runs", title: "Km questa settimana", link: "#/runs", body() { const r = useApi("/api/stats/summary?period=week&count=16"); if (!r.data) return null;
     const b = r.data.buckets.slice(-8), cur = r.data.current.week, prev = r.data.buckets[r.data.buckets.length - 2];
@@ -84,7 +84,7 @@ const CARDS = {
 };
 const MOD_OF = { runs: "runs", activities: "activities", gym: "gym", sleep: "sleep", food: "food" };
 const modOn = (m) => !MOD_OF[m] || isOn(MOD_OF[m]);
-// stessa disposizione predefinita della versione vecchia, con la card della Palestra
+// same default layout as the old version, with the Gym card
 const DEFAULT = [["d1", "run_week"], ["d2", "active_week"], ["d3", "sleep_last"], ["d4", "food_today"], ["d5", "metric", { metric: "steps", days: 14 }], ["d6", "metric", { metric: "sleeping_hr", days: 30 }],
   ["d13", "readiness"], ["d14", "nutrition_goals"], ["d15", "gym_last"], ["d7", "last_activity"], ["d8", "protein_week"], ["d9", "coach"], ["d10", "volume"], ["d11", "records"], ["d12", "assistant"]];
 const normalize = (l) => l.filter((c) => CARDS[c.type]).map((c) => ({ id: c.id || `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, type: c.type, title: c.title || null, size: c.size || CARDS[c.type].size || "normal", opts: c.opts || {} }));
@@ -93,8 +93,8 @@ const defaultLayout = () => normalize(DEFAULT.map(([id, type, opts]) => ({ id, t
 const layout = signal(null), editMode = signal(false), metricsList = signal(null);
 let saveTimer;
 const persist = (l) => { layout.value = l; clearTimeout(saveTimer); saveTimer = setTimeout(() => send("PUT", "/api/dashboard", { layout: l }, { refresh: false }).catch((e) => fail("Dashboard non salvata", e)), 400); };
-// ridimensionamento: la card segue subito il puntatore; quando la sua larghezza raggiunge un'altra colonna cambia misura
-// (stretta, media, larga) e le altre card si riposizionano. Il trascinamento lo fa SortableJS (vedi Dashboard).
+// resizing: the card follows the pointer right away; when its width reaches another column it changes size
+// (narrow, medium, wide) and the other cards reposition. Dragging is done by SortableJS (see Dashboard).
 const GAP = 14;
 function Card({ item, i }) {
   const def = CARDS[item.type], [label, color] = MOD[def.mod], ed = editMode.value;
@@ -147,7 +147,7 @@ function ConfigDialog() {
 
 function AddDialog({ onClose }) {
   const present = new Set(layout.value.map((c) => c.type));
-  // le card si aggiungono una volta sola; la metrica a scelta anche più volte, con metriche diverse
+  // cards are added only once; the custom metric even several times, with different metrics
   const groups = Object.keys(MOD).filter(modOn).map((m) => [m, Object.entries(CARDS).filter(([type, d]) => d.mod === m && (d.configurable || !present.has(type)))]).filter(([, l]) => l.length);
   return html`<${Dialog} wide title="Aggiungi una card" onClose=${onClose}>
     ${!groups.length && html`<p class="note">Tutte le card sono già nella dashboard.</p>`}
@@ -168,7 +168,7 @@ export function Dashboard() {
   const reset = async () => { if (!(await ask({ title: "Ripristinare la dashboard predefinita?", text: "Le card aggiunte, tolte o rinominate tornano come all'inizio.", ok: "Ripristina" }))) return;
     try { await authFetch("/api/dashboard", { method: "DELETE" }); layout.value = defaultLayout(); notify("Dashboard predefinita ripristinata"); } catch (e) { fail("Non ripristinata", e); } };
   const shown = (l || []).filter((c) => modOn(CARDS[c.type].mod));
-  // in modifica le card si trascinano: le altre si spostano mentre trascini, così si vede subito dove va a finire
+  // in edit mode cards are dragged: the others move while you drag, so you see right away where it lands
   useEffect(() => {
     if (!ed || !gridRef.current) return;
     const sortable = Sortable.create(gridRef.current, { animation: 180, draggable: ".dcard", forceFallback: true, fallbackTolerance: 4,
@@ -176,7 +176,7 @@ export function Dashboard() {
       onEnd(e) {
         const { item, from, oldIndex, newIndex } = e;
         if (oldIndex === newIndex) return;
-        // il DOM lo riordina Preact: si rimette la card dov'era e si cambia l'ordine nei dati
+        // the DOM is reordered by Preact: the card is put back where it was and the order changes in the data
         from.removeChild(item); from.insertBefore(item, from.children[oldIndex] || null);
         const cur = layout.value, ids = cur.filter((c) => modOn(CARDS[c.type].mod)).map((c) => c.id);
         const [moved] = ids.splice(oldIndex, 1); ids.splice(newIndex, 0, moved);
@@ -193,7 +193,7 @@ export function Dashboard() {
     ${adding && html`<${AddDialog} onClose=${() => setAdding(false)} />`}<${ConfigDialog} /><${FoodOverlays} />`;
 }
 
-// =================== Carico e recupero ===================
+// =================== Load and recovery ===================
 export function Load() {
   const [n, setN] = useState(60);
   const r = useApi(`/api/load?days=${n}`, { keep: true });

@@ -1,4 +1,4 @@
-"""Catalogo personale (SQLite): integratori e alimenti abituali."""
+"""Personal catalog (SQLite): supplements and usual foods."""
 from sqlmodel import Session, select
 
 from ..models import CatalogItem
@@ -24,7 +24,7 @@ def _terms(item: CatalogItem) -> list[str]:
 
 
 def search_catalog(session: Session, query: str) -> list[dict]:
-    """Voci del catalogo il cui nome/alias è contenuto nella ricerca o la contiene."""
+    """Catalog items whose name/alias is contained in the query or contains it."""
     q = query.strip().casefold()
     if not q:
         return []
@@ -34,7 +34,7 @@ def search_catalog(session: Session, query: str) -> list[dict]:
 
 
 def catalog_row(i: CatalogItem) -> dict:
-    """Stesso formato delle righe TiDB, più i campi che servono all'AI."""
+    """Same format as the food DB rows, plus the fields the AI needs."""
     return {
         "id": f"catalog:{i.id}", "source": "catalog", "kind": i.kind,
         "name": i.name, "brand": "", "default_unit": i.default_unit, "default_amount": i.default_amount or None,

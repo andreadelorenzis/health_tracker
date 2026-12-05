@@ -1,9 +1,9 @@
-"""Calcoli sugli stream di una corsa: timeline distanza/tempo, splits, best effort."""
+"""Computations on a run's streams: distance/time timeline, splits, best efforts."""
 import math
 from datetime import datetime
 
 BEST_EFFORT_DISTANCES = [1000, 5000, 10000, 21097]
-MAX_GAP_S = 30  # buco tra campioni di velocità oltre il quale consideriamo una pausa
+MAX_GAP_S = 30  # gap between speed samples beyond which we consider it a pause
 
 
 def haversine_m(lat1, lon1, lat2, lon2) -> float:
@@ -15,10 +15,10 @@ def haversine_m(lat1, lon1, lat2, lon2) -> float:
 
 
 def build_timeline(start: datetime, route=None, speed=None, official_distance=None):
-    """Ritorna [(secondi dall'inizio, distanza cumulata m)].
+    """Returns [(seconds from start, cumulative distance m)].
 
-    Usa il GPS se c'è, altrimenti integra la velocità. Se conosciamo la distanza
-    ufficiale e la timeline non si discosta troppo, la riscaliamo per farla combaciare.
+    Uses GPS if available, otherwise integrates speed. If we know the official
+    distance and the timeline does not differ too much, we rescale it to match.
     """
     pts: list[tuple[float, float]] = []
     if route and len(route) >= 2:
@@ -52,7 +52,7 @@ def build_timeline(start: datetime, route=None, speed=None, official_distance=No
 
 
 def _time_at(pts, target_d):
-    """Interpola il tempo in cui si raggiunge la distanza target (pts ordinati)."""
+    """Interpolates the time at which the target distance is reached (pts sorted)."""
     lo, hi = 0, len(pts) - 1
     while lo < hi:
         mid = (lo + hi) // 2
@@ -69,7 +69,7 @@ def _time_at(pts, target_d):
 
 
 def splits(pts, split_m=1000):
-    """Lista di {km, distance_m, time_s, pace_s_per_km} per ogni km (+ ultimo parziale)."""
+    """List of {km, distance_m, time_s, pace_s_per_km} for each km (+ last partial)."""
     if len(pts) < 2:
         return []
     total = pts[-1][1]
@@ -87,7 +87,7 @@ def splits(pts, split_m=1000):
 
 
 def best_efforts(pts, distances=BEST_EFFORT_DISTANCES):
-    """{distanza: miglior tempo in secondi} con finestra scorrevole a due puntatori."""
+    """{distance: best time in seconds} with a two-pointer sliding window."""
     res = {}
     if len(pts) < 2:
         return res
@@ -106,7 +106,7 @@ def best_efforts(pts, distances=BEST_EFFORT_DISTANCES):
 
 
 def pace_series(pts, window_s=30, max_points=600):
-    """Velocità (m/s) lisciata su una finestra, derivata dalla timeline."""
+    """Speed (m/s) smoothed over a window, derived from the timeline."""
     if len(pts) < 2:
         return []
     out, i = [], 0

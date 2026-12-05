@@ -1,16 +1,16 @@
-"""Registro dei modelli disponibili per l'assistente.
+"""Registry of the models available to the assistant.
 
-L'elenco sta in `data/agent_models.json` (facoltativo; senza file: Gemini e Claude, con le chiavi del .env).
-Le chiavi non vanno mai nel JSON: ogni voce indica il NOME della variabile d'ambiente che la contiene.
+The list is in `data/agent_models.json` (optional; without the file: Gemini and Claude, with the keys from .env).
+Keys never go in the JSON: each entry gives the NAME of the environment variable that holds it.
 
     [{"id": "gemini", "label": "Gemini", "provider": "gemini", "model": "gemini-3.5-flash-lite",
       "api_key_env": "GEMINI_API_KEY", "allow_write": true, "tool_set": "full"}]
 
-- provider: chiave di PROVIDERS qui sotto
-- tool_set: "full" (anche query_sql) | "simple" (solo i tool specifici, per modelli piccoli)
-- allow_write: false toglie del tutto i tool di scrittura
-- provider "anthropic" (Claude): chiave in ANTHROPIC_API_KEY, se api_key_env non dice altro
-- base_url: obbligatorio per "openai_compat" (Ollama, LM Studio, DeepSeek, OpenAI...); lì la chiave è facoltativa
+- provider: key of PROVIDERS below
+- tool_set: "full" (query_sql included) | "simple" (only the specific tools, for small models)
+- allow_write: false removes the write tools entirely
+- provider "anthropic" (Claude): key in ANTHROPIC_API_KEY, unless api_key_env says otherwise
+- base_url: required for "openai_compat" (Ollama, LM Studio, DeepSeek, OpenAI...); there the key is optional
 """
 import json
 import os
@@ -36,7 +36,7 @@ def _anthropic(entry: "ModelEntry", api_key: str):
     return AnthropicProvider(model=entry.model, api_key=api_key, base_url=entry.base_url, **entry.options)
 
 
-# provider -> factory(entry, api_key). Per aggiungerne uno: un modulo in providers/ e una riga qui.
+# provider -> factory(entry, api_key). To add one: a module in providers/ and a line here.
 PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat, "anthropic": _anthropic}
 
 
@@ -50,7 +50,7 @@ class ModelEntry:
     base_url: str | None = None
     allow_write: bool = True
     tool_set: str = "full"
-    options: dict = field(default_factory=dict)   # es. {"temperature": 0.2}
+    options: dict = field(default_factory=dict)   # e.g. {"temperature": 0.2}
 
     def api_key(self) -> str:
         key = os.environ.get(self.api_key_env, "") if self.api_key_env else ""
@@ -61,7 +61,7 @@ class ModelEntry:
         return key
 
     def problem(self) -> str | None:
-        """Perché il modello non è utilizzabile, oppure None."""
+        """Why the model cannot be used, or None."""
         if self.provider not in PROVIDERS:
             return f"provider '{self.provider}' non supportato"
         if self.provider == "openai_compat" and not self.base_url:

@@ -1,6 +1,6 @@
-"""Errori della logica applicativa, indipendenti da FastAPI.
+"""Application logic errors, independent of FastAPI.
 
-Le route li trasformano in risposte HTTP (handler in main.py), i tool dell'agente in testo per il modello.
+Routes turn them into HTTP responses (handlers in main.py), agent tools into text for the model.
 """
 
 

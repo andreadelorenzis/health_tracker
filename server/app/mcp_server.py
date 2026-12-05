@@ -1,10 +1,10 @@
-"""Server MCP: espone a client esterni (Claude Code, Claude Desktop, LM Studio...) i tool di lettura
-dell'assistente, con gli stessi nomi, descrizioni e schemi.
+"""MCP server: exposes the assistant's read tools to external clients (Claude Code, Claude Desktop, LM Studio...),
+with the same names, descriptions and schemas.
 
-- Trasporto Streamable HTTP su /mcp, senza stato: ogni richiesta è indipendente.
-- Token dedicato MCP_TOKEN (diverso da INGEST_TOKEN); DASHBOARD_NO_TOKEN qui non vale.
-- Tool di scrittura solo con MCP_PROPOSALS acceso, e solo come proposte: chiamarli salva un'azione in attesa,
-  che si approva o si rifiuta nella dashboard (agent/proposals.py). L'MCP non scrive mai nel database.
+- Streamable HTTP transport on /mcp, stateless: every request is independent.
+- Dedicated MCP_TOKEN (different from INGEST_TOKEN); DASHBOARD_NO_TOKEN does not apply here.
+- Write tools only with MCP_PROPOSALS on, and only as proposals: calling them saves a pending action,
+  which is approved or rejected in the dashboard (agent/proposals.py). The MCP never writes to the database.
 """
 import json
 import secrets
@@ -62,7 +62,7 @@ async def _list_tools(_ctx, _params) -> types.ListToolsResult:
 
 
 def _call(name: str, arguments: dict) -> tuple[str, bool]:
-    """Esegue un tool di lettura in una sessione DB sua. Ritorna (testo JSON, è_errore)."""
+    """Runs a read tool in its own DB session. Returns (JSON text, is_error)."""
     tool = next((t for t in read_tools() if t.name == name), None)
     is_proposal = tool is None and any(t.name == name for t in proposal_tools())
     if tool is None and not is_proposal:
@@ -76,7 +76,7 @@ def _call(name: str, arguments: dict) -> tuple[str, bool]:
             text = json.dumps(jsonable_encoder(result), ensure_ascii=False)
     except (ToolError, ServiceError) as e:
         return str(e), True
-    except Exception as e:  # un bug in un tool non deve far cadere il server
+    except Exception as e:  # a bug in a tool must not bring the server down
         print(f"[mcp] errore in {name}: {e!r}", flush=True)
         return f"Errore interno del tool: {e}", True
     if len(text) > MAX_RESULT_CHARS:
@@ -100,7 +100,7 @@ async def _reply(send, status: int, detail: str):
 
 
 class McpEndpoint:
-    """App ASGI montata su /mcp: controlla il token e passa la richiesta al session manager dell'SDK."""
+    """ASGI app mounted on /mcp: checks the token and passes the request to the SDK session manager."""
 
     def __init__(self):
         self.manager: StreamableHTTPSessionManager | None = None
@@ -109,7 +109,7 @@ class McpEndpoint:
     async def lifespan(self):
         server = Server("health-tracker", version="1.0", instructions=instructions(),
                         on_list_tools=_list_tools, on_call_tool=_call_tool)
-        # la protezione dal DNS rebinding dell'SDK rifiuterebbe gli host della LAN: qui protegge il token
+        # the SDK's DNS rebinding protection would reject LAN hosts: here the token protects
         self.manager = StreamableHTTPSessionManager(
             app=server, json_response=True, stateless=True,
             security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False))

@@ -3,8 +3,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data FASTEMBED_CACHE_
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-# modelli di embedding dentro l'immagine (DB alimenti locale: multilingue; TiDB: MiniLM), l'avvio non li scarica
-RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'); TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')"
+# embedding model of the local food DB baked into the image, so startup does not download it
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
 COPY app ./app
 COPY web ./web
 EXPOSE 8000

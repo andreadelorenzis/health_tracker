@@ -12,7 +12,7 @@ def local(dt: datetime) -> datetime:
 
 
 def to_utc_naive(dt: datetime) -> datetime:
-    """Datetime senza fuso = ora locale (LOCAL_TZ); il risultato è UTC naive come nel DB."""
+    """Datetime without timezone = local time (LOCAL_TZ); the result is naive UTC as in the DB."""
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=config.LOCAL_TZ)
     return dt.astimezone(timezone.utc).replace(tzinfo=None)

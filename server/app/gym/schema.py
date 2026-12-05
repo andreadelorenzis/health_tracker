@@ -1,4 +1,4 @@
-"""Schema dei blueprint (WorkoutTemplate.data) e del documento di una sessione (per la sincronizzazione)."""
+"""Schema of blueprints (WorkoutTemplate.data) and of the session document (for sync)."""
 from datetime import datetime
 from typing import Literal
 
@@ -50,7 +50,7 @@ class TemplateIn(BaseModel):
     blocks: list[TemplateBlock] = Field(default_factory=list, max_length=30)
 
 
-# ---------- documento di una sessione (PUT /api/gym/sessions/{id}) ----------
+# ---------- session document (PUT /api/gym/sessions/{id}) ----------
 
 class SetDoc(BaseModel):
     id: str = Field(min_length=8, max_length=64)
@@ -97,14 +97,14 @@ class SessionDoc(BaseModel):
     rpe: float | None = Field(None, ge=1, le=10)
     source: str = Field("web", max_length=20)
     exercises: list[ExerciseDoc] = Field(default_factory=list, max_length=60)
-    # esercizio corrente (indice in exercises; -1 = finiti): chi riprende l'allenamento su un altro dispositivo
-    # (dashboard ↔ orologio) riparte da qui. Senza, è il primo con serie da fare.
+    # current exercise (index in exercises; -1 = finished): whoever resumes the workout on another device
+    # (dashboard ↔ watch) starts from here. Without it, it is the first one with sets to do.
     cur_ex: int | None = Field(None, ge=-1)
-    # revisione del server su cui il client ha fatto le sue modifiche (SessionDoc.rev ← risposta del PUT). Se nel
-    # frattempo l'altro dispositivo ha salvato, le serie che lì risultano fatte non tornano «da fare».
+    # server revision the client made its changes on (SessionDoc.rev ← PUT response). If in the
+    # meantime the other device saved, the sets done there do not go back to «to do».
     rev: int | None = Field(None, ge=0)
-    # dati dell'orologio (app Palestra): battito [[epoch ms, bpm], ...], calorie, durata senza le pause.
-    # Non si salvano nella sessione: alla chiusura passano all'attività collegata.
+    # watch data (Gym app): heart rate [[epoch ms, bpm], ...], calories, duration without pauses.
+    # Not saved in the session: on completion they go to the linked activity.
     hr: list[tuple[int, int]] = Field(default_factory=list, max_length=20_000)
     calories: float | None = Field(None, ge=0, le=20_000)
     active_s: int | None = Field(None, ge=0, le=24 * 3600)

@@ -7,16 +7,16 @@ services:
       - "${HOST_PORT:-8090}:8000"
     volumes:
       - ./data:/data
-      # backup del database: di default in data/backups; con BACKUP_HOST_DIR nel file .env su un altro disco
+      # database backups: by default in data/backups; with BACKUP_HOST_DIR in the .env file on another disk
       - ${BACKUP_HOST_DIR:-./data/backups}:/backups
-      # DB alimenti (circa 2 GB, scaricato al primo avvio): volume Docker, veloce anche su Docker Desktop, dove la
-      # cartella data/ montata da Windows o macOS rallenta molto le ricerche. Non è un dato personale: non va nei backup
+      # food DB (about 2 GB, downloaded on first start): Docker volume, fast even on Docker Desktop, where the
+      # data/ folder mounted from Windows or macOS slows searches down a lot. It is not personal data: not in the backups
       - food-db:/food-db
     env_file: .env
     environment:
       BACKUP_DIR: ${BACKUP_HOST_DIR:+/backups}
       FOOD_DB_PATH: ${FOOD_DB_PATH:-/food-db/foods.db}
-    # per raggiungere dal container i modelli locali sull'host (es. Ollama su http://host.docker.internal:11434)
+    # to reach local models on the host from the container (e.g. Ollama at http://host.docker.internal:11434)
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

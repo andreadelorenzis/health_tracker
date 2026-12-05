@@ -1,4 +1,4 @@
-// Pasti → Registro.
+// Meals → Log.
 import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateOf, cap, n0, n1, short, dayName, F,
   authFetch, authJson, send, invalidate, appConfig, getToken, notify, fail, ask,
   PageHead, Panel, Seg, Ring, Meter, Spark, Loading, IconBtn, Icon } from "../lib.js";
@@ -12,7 +12,7 @@ const MAX_CHIPS = 8;
 export const day = signal(todayKey());
 const view = signal(ls.get("foodView", "timeline"));
 
-// ---------- analisi: gira sul server, qui si legge a intervalli e la si riprende al ricaricamento ----------
+// ---------- analysis: runs on the server, here it is read at intervals and resumed on reload ----------
 const text = signal("");
 const an = signal(null);        // { status: running|done|error, steps, draft, error }
 const job = { id: null, n: 0, gen: 0, saveTimer: null };
@@ -42,7 +42,7 @@ async function poll(gen) {
 }
 async function resume() {
   const c = await appConfig();
-  if (c.token_required !== false && !getToken()) return;        // non chiedere il token solo per aprire la pagina
+  if (c.token_required !== false && !getToken()) return;        // do not ask for the token just to open the page
   let a = null;
   try { a = (await authJson("/api/food/analyses/current")).analysis; } catch (_) { return; }
   if (!a || job.id === a.id) return;
@@ -93,7 +93,7 @@ async function saveDraft() {
   }
 }
 
-// ---------- dettatura: riconoscimento del browser dove c'è, altrimenti registrazione trascritta dal server ----------
+// ---------- dictation: browser recognition where available, otherwise a recording transcribed by the server ----------
 const rec = signal(false);
 let recognition = null, recorder = null;
 function useVoice(fileRef) {
@@ -137,7 +137,7 @@ function useVoice(fileRef) {
 
 function foodDbNotice(c) {
   const d = (c.downloads || []).find((x) => x.name === "foods_db");
-  if (c.food_db === "local" && d && d.status !== "ready") {
+  if (d && d.status !== "ready") {
     if (["waiting", "downloading", "verifying", "installing"].includes(d.status)) return html`Il DB alimenti si sta scaricando (avanzamento in Impostazioni): l'analisi IA si attiva appena è pronto.`;
     if (d.status === "error") return html`Download del DB alimenti non riuscito: ${d.error}. Si riprova al prossimo riavvio del server.`;
     return html`Manca il DB alimenti: imposta <code>FOOD_DB_URL</code> nel file <code>.env</code> (si scarica al primo avvio) e riavvia il container.`;
@@ -183,7 +183,7 @@ function Draft({ draft }) {
       <button class="btn primary" onClick=${saveDraft}>${ms.length > 1 ? `Salva ${ms.length} pasti` : "Salva pasto"}</button></div>`;
 }
 
-// ---------- giorno ----------
+// ---------- day ----------
 const dayMeals = () => (meals.value || []).filter((m) => mealDay(m) === day.value).sort((a, b) => a.local_time.localeCompare(b.local_time));
 
 function QtyInput({ it }) {
@@ -206,8 +206,8 @@ const MealTools = ({ m }) => html`<span class="tools">
   <${IconBtn} icon="edit" tip="Modifica pasto" onClick=${() => (mealEdit.value = m)} />
   <${IconBtn} icon="trash" kind="danger" tip="Elimina pasto" onClick=${() => removeMeal(m)} /></span>`;
 
-// trascinare un alimento su un altro pasto lo sposta lì. Il DOM lo gestisce Preact: SortableJS fa solo il gesto,
-// poi la riga torna dov'era e cambiano i dati.
+// dragging a food onto another meal moves it there. The DOM is handled by Preact: SortableJS only does the gesture,
+// then the row goes back where it was and the data changes.
 function useMealDrag(ref, draggable, ms) {
   const sig = ms.map((m) => `${m.id}:${m.items.length}`).join(",");
   useEffect(() => {
@@ -246,7 +246,7 @@ function TableView({ ms, totals, g }) {
 function TimelineView({ ms }) {
   const ref = useRef();
   useMealDrag(ref, ".food", ms);
-  // dentro .scroll come la tabella: da telefono, se un pasto è più largo dello schermo, si scorre in orizzontale
+  // inside .scroll like the table: on a phone, if a meal is wider than the screen, it scrolls horizontally
   return html`<div class="scroll"><div class="timeline" ref=${ref}>${ms.map((m) => { const t = m.totals, kc = t.protein * 4 + t.carbs * 4 + t.fat * 9 || 1; return html`
     <div class="node" key=${m.id}><span class="time">${mealTime(m)}</span><div class="meal" data-meal=${m.id}>
       <div class="meal-head"><h3>${m.meal_type || "pasto"}</h3><span class="k"><b>${n0(t.calories)}</b> kcal</span><${MealTools} m=${m} /></div>
@@ -296,7 +296,7 @@ function Quick() {
     <div><div class="lab-up">Integratori</div>${chips(supps, true)}</div><div><div class="lab-up">Alimenti</div>${chips(fds, false)}</div></div><//>`;
 }
 
-export function Registro() {
+export function MealLog() {
   useEffect(() => { loadFood().catch((e) => fail("Pasti non caricati", e)); }, []);
   if (!meals.value) return html`<${PageHead} title="Pasti" tabs=${TABS} current="#/food" /><${Loading} />`;
   return html`<${PageHead} title="Pasti" tabs=${TABS} current="#/food" /><${Cmd} />
