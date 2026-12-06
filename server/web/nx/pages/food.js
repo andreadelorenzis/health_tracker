@@ -1,5 +1,5 @@
 // Meals → Log.
-import { html, signal, useState, useEffect, useRef, ls, todayKey, addDays, dateOf, cap, n0, n1, short, dayName, F,
+import { html, signal, effect, useState, useEffect, useRef, ls, todayKey, addDays, dateOf, cap, n0, n1, short, dayName, F,
   authFetch, authJson, send, invalidate, appConfig, getToken, notify, fail, ask,
   PageHead, Panel, Seg, Ring, Meter, Spark, Loading, IconBtn, Icon } from "../lib.js";
 import { MACROS, LABEL, aiTag, GOAL_TYPES, MEAL_TYPES, fmtK, itemVal, itemVals, sumVals, qtyLabel, setAmount, cleanItem, draftItem, mealDay, mealTime,
@@ -13,7 +13,9 @@ export const day = signal(todayKey());
 const view = signal(ls.get("foodView", "timeline"));
 
 // ---------- analysis: runs on the server, here it is read at intervals and resumed on reload ----------
-const text = signal("");
+// the bar's text (typed, dictated or described from a photo) is kept on the device until the meal is saved
+const text = signal(ls.get("foodText", ""));
+effect(() => ls.set("foodText", text.value.trim() ? text.value : null));
 const an = signal(null);        // { status: running|done|error, steps, draft, error }
 const job = { id: null, n: 0, gen: 0, saveTimer: null };
 function draftFromResult(a) {
@@ -135,6 +137,34 @@ function useVoice(fileRef) {
   return { toggle, onFile: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) transcribe(f); } };
 }
 
+// ---------- photo: Gemini describes the meal, the text goes in the bar to be checked and analyzed ----------
+const photoBusy = signal(false);
+// phone photos are several MB: shrunk to at most 1600 px as JPEG before upload
+async function shrink(f, max = 1600) {
+  try {
+    const img = await createImageBitmap(f);
+    const k = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const b = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    return b ? new File([b], "pasto.jpg", { type: "image/jpeg" }) : f;
+  } catch (_) { return f; }                  // format the browser cannot decode (e.g. HEIC): sent as it is
+}
+async function describePhoto(f) {
+  const addStep = (s) => { an.value = { ...(an.value || { steps: [] }), steps: [...(an.value?.steps || []), s] }; };
+  photoBusy.value = true;
+  addStep({ icon: "📷", text: "Gemini guarda la foto…" });
+  try {
+    const img = await shrink(f), note = text.value.trim();
+    const fd = new FormData(); fd.append("file", img); fd.append("note", note);
+    const { text: t } = await (await authFetch("/api/food/photo", { method: "POST", body: fd })).json();
+    if (t) text.value = t;
+    addStep({ icon: "📝", text: t ? "Descritto: controlla alimenti e grammi, poi premi Analizza" : "Nella foto non ho riconosciuto cibo" });
+  } catch (e) { addStep({ icon: "❌", text: `Foto: ${e.message}`, level: "error" }); }
+  finally { photoBusy.value = false; }
+}
+
 function foodDbNotice(c) {
   const d = (c.downloads || []).find((x) => x.name === "foods_db");
   if (d && d.status !== "ready") {
@@ -146,20 +176,25 @@ function foodDbNotice(c) {
 }
 
 function Cmd() {
-  const a = an.value, fileRef = useRef(), area = useRef();
+  const a = an.value, fileRef = useRef(), photoRef = useRef(), area = useRef();
   const voice = useVoice(fileRef);
   const enabled = cfg.value?.food_enabled;
   useEffect(() => { const k = (e) => { if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); area.current?.focus(); } }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);
   useEffect(() => { resume(); }, []);
+  // the height follows the text also when it is not typed (photo, dictation, text restored after a reload)
+  useEffect(() => { const el = area.current; if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } }, [text.value]);
   return html`<div style="display:grid;gap:8px">
     ${!enabled && cfg.value && html`<div class="notice">${foodDbNotice(cfg.value)}</div>`}
     <form class="cmd" onSubmit=${(e) => { e.preventDefault(); analyze(); }}>
       <span class="key">/</span>
       <textarea ref=${area} id="meal-text" rows="1" value=${text.value} onInput=${(e) => { text.value = e.target.value; e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}
         onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); analyze(); } }}
-        placeholder="Cosa hai mangiato? Anche più pasti insieme, es. «ieri sera pizza»" aria-label="Cosa hai mangiato"></textarea>
+        placeholder="Cosa hai mangiato? Scrivi, detta o fotografa; anche più pasti, es. «ieri sera pizza»" aria-label="Cosa hai mangiato"></textarea>
       <button type="button" class="ib ${rec.value ? "rec" : ""}" data-tip=${rec.value ? "Ferma" : "Detta il pasto"} aria-label="Detta il pasto" onClick=${voice.toggle}><${Icon} name="mic" /></button>
       <input type="file" ref=${fileRef} accept="audio/*" capture hidden onChange=${voice.onFile} />
+      <button type="button" class="ib" data-tip="Fotografa il pasto" aria-label="Fotografa il pasto" disabled=${!enabled || photoBusy.value || a?.status === "running"}
+        onClick=${() => photoRef.current?.click()}><${Icon} name="camera" /></button>
+      <input type="file" ref=${photoRef} accept="image/*" hidden onChange=${(e) => { const f = e.target.files[0]; e.target.value = ""; if (f) describePhoto(f); }} />
       <button class="btn primary" disabled=${!enabled || a?.status === "running"}>Analizza</button></form>
     ${a && html`<div class="draft"><${Steps} steps=${a.steps} running=${a.status === "running"} />
       ${a.status === "done" && html`<${Draft} draft=${a.draft} />`}

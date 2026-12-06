@@ -129,3 +129,25 @@ def test_transcription_on_openai_compatible_server(monkeypatch):
     monkeypatch.setattr(config, "TRANSCRIBE_BASE_URL", "")
     monkeypatch.setattr(config, "GEMINI_API_KEY", "")
     assert "TRANSCRIBE_BASE_URL" in model.transcription_problem()
+
+
+def test_photo_is_described_by_gemini_with_the_note(client, monkeypatch):
+    monkeypatch.setattr(config, "FOOD_MODEL_ID", "")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "")
+    monkeypatch.setattr("app.food.db_ready", lambda: True)
+    files = {"file": ("pasto.jpg", b"\xff\xd8jpeg", "image/jpeg")}
+    assert client.post("/api/food/photo", files=files).status_code == 503        # no Gemini key
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
+    seen = []
+
+    def gemini(data, mime, prompt):
+        seen.append((data, mime, prompt))
+        return "ieri sera 150 g di pizza margherita,\n 1 birra"
+    monkeypatch.setattr(model, "_gemini_media", gemini)
+    r = client.post("/api/food/photo", files=files, data={"note": "ieri sera"})
+    assert r.json() == {"text": "ieri sera 150 g di pizza margherita, 1 birra"}
+    assert seen[0][:2] == (b"\xff\xd8jpeg", "image/jpeg") and "«ieri sera»" in seen[0][2]
+    client.post("/api/food/photo", files=files)
+    assert "nota" not in seen[1][2]
+    bad = client.post("/api/food/photo", files={"file": ("a.txt", b"ciao", "text/plain")})
+    assert bad.status_code == 415

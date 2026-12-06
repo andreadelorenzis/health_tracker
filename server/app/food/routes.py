@@ -4,7 +4,7 @@ import threading
 import time
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
@@ -18,6 +18,7 @@ from .service import CatalogIn, MealIn, MealItemIn
 router = APIRouter()
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
 
 
 def require_food():
@@ -139,6 +140,28 @@ def transcribe_audio(file: UploadFile):
         return {"text": transcribe(data, mime)}
     except Exception as e:
         raise HTTPException(502, f"Trascrizione non riuscita: {e}")
+
+
+@router.post("/api/food/photo", dependencies=[Depends(require_dashboard), Depends(require_food)])
+def describe_photo(file: UploadFile, note: str = Form("", max_length=4000)):
+    """Meal photo -> text description (Gemini), to check and then analyze like a typed meal."""
+    data = file.file.read(MAX_IMAGE_BYTES + 1)
+    if not data:
+        raise HTTPException(400, "Foto vuota")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Foto troppo grande (max 15 MB)")
+    mime = (file.content_type or "image/jpeg").split(";")[0]
+    if not mime.startswith("image/"):
+        raise HTTPException(415, "Il file non è un'immagine")
+    from .model import ModelUnavailable, describe_photo as describe, photo_problem
+    if (p := photo_problem()) is not None:
+        raise HTTPException(503, p.capitalize())
+    try:
+        return {"text": describe(data, mime, note)}
+    except ModelUnavailable as e:
+        raise HTTPException(503, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Analisi della foto non riuscita: {e}")
 
 
 @router.post("/api/log_meal", dependencies=[Depends(require_food)])

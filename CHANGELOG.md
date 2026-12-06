@@ -3,6 +3,11 @@
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni [SemVer](https://semver.org/lang/it/).
 Le versioni dell'app hanno tag `vX.Y.Z`; i pacchetti di dati scaricati al primo avvio hanno tag separati `data-AAAA.MM.GG`.
 
+## [Unreleased]
+
+### Added
+- **Meal photos**: the camera button on the Meals page sends the photo to Gemini, which describes the meal with estimated grams (using any text already typed as a note); you check the text and analyze it as usual.
+
 ## [v0.9.0-beta.1] - 2026-12-05
 
 First public release. The data packages are still those of [`data-2026.11.25`](https://github.com/andreadelorenzis/health_tracker/releases/tag/data-2026.11.25), downloaded on first start without any token.

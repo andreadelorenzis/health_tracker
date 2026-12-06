@@ -14,7 +14,7 @@ A self-hosted dashboard for your Samsung Galaxy Watch data (runs, workouts, slee
 - **Runs and workouts** with maps, heart-rate zones, splits, records, training load and a daily readiness score.
 - **Sleep** stages, averages and schedule regularity, plus every other metric Samsung Health exports.
 - **Gym tracker** with programs, supersets and circuits, live workouts from the phone or a **Wear OS watch app**, 876 exercises.
-- **Meals from text or voice**: "pizza last night, oats this morning" becomes meals with macros, matched against 3.16 million foods.
+- **Meals from text, voice or a photo**: "pizza last night, oats this morning" becomes meals with macros, matched against 3.16 million foods.
 - **AI assistant** on every page: answers questions about your data and proposes edits you confirm. Gemini, Claude or local models (Ollama, LM Studio).
 - **Weekly AI reports** on training and nutrition, a **read-only MCP server** for Claude Desktop and Claude Code, daily backups.
 

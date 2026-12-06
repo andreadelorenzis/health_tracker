@@ -120,21 +120,59 @@ def transcribe(audio: bytes, mime_type: str) -> str:
         return _transcribe_openai(audio, mime_type)
     if not config.GEMINI_API_KEY:
         raise ModelUnavailable(transcription_problem())
+    return _gemini_media(audio, mime_type, TRANSCRIBE_PROMPT)
+
+
+def _gemini_media(data: bytes, mime_type: str, prompt: str) -> str:
+    """One Gemini call (FOOD_LLM_MODEL, temperature 0) on an audio or image file plus a prompt; the answer text."""
     from google.genai import errors, types
 
     from ..agent.providers.gemini import GeminiProvider
-    g = registry.get_provider(registry.ModelEntry(id="food-voice", label="Gemini", provider="gemini",
+    g = registry.get_provider(registry.ModelEntry(id="food-media", label="Gemini", provider="gemini",
                                                   model=config.FOOD_LLM_MODEL))
     assert isinstance(g, GeminiProvider)
     try:
         resp = g.client.models.generate_content(
             model=config.FOOD_LLM_MODEL,
-            contents=[types.Part.from_bytes(data=audio, mime_type=mime_type), TRANSCRIBE_PROMPT],
+            contents=[types.Part.from_bytes(data=data, mime_type=mime_type), prompt],
             config=types.GenerateContentConfig(temperature=0.0))
     except errors.APIError as e:
         err = ProviderError(f"Gemini: {e.message or e}", status=e.code)
         raise (unavailable(err) or err) from e
     return (resp.text or "").strip()
+
+
+# ---------- photo ----------
+# Always Gemini, whatever FOOD_MODEL_ID says: the photo becomes a text description of the meal, which then goes
+# through the usual analysis (DB search and nutrition values) with the meals model.
+
+PHOTO_PROMPT = """Guarda la foto di un pasto e descrivilo in italiano come lo scriverebbe una persona per registrarlo,
+in una sola riga: ogni alimento con la quantità stimata in grammi (ml per le bevande, pezzi per frutta, uova e
+simili), separati da virgole. Esempio: «120 g di pasta al pomodoro, 20 g di parmigiano, 1 mela».
+- Stima porzioni realistiche dalle dimensioni del piatto e delle posate.
+- Se si vedono confezioni o etichette, scrivi marca e prodotto (es. «125 g di yogurt greco Fage 0%»).
+- Separa i condimenti visibili (olio, sugo, formaggio grattugiato) solo se sono evidenti.
+- Rispondi solo con la descrizione, senza commenti. Se nella foto non c'è cibo, rispondi con una riga vuota.
+{note}"""
+
+PHOTO_NOTE = """
+L'utente ha scritto questa nota: «{text}». Le quantità, i nomi e i dettagli che dà valgono più delle tue stime;
+se indica una parte di ciò che si vede (es. «metà», «un terzo»), stima prima il totale e poi applica la frazione;
+tieni all'inizio della riga, parola per parola, le indicazioni di tempo o di pasto (es. «ieri sera», «a pranzo»).
+Restituisci la descrizione completa, che sostituisce la nota."""
+
+
+def photo_problem() -> str | None:
+    return None if config.GEMINI_API_KEY else "l'analisi delle foto usa Gemini: imposta GEMINI_API_KEY"
+
+
+def describe_photo(image: bytes, mime_type: str, note: str = "") -> str:
+    """Meal photo (plus an optional note of the user) -> a text description of the meal, with Gemini."""
+    if (p := photo_problem()) is not None:
+        raise ModelUnavailable(p)
+    note = note.strip()
+    prompt = PHOTO_PROMPT.format(note=PHOTO_NOTE.format(text=note) if note else "")
+    return " ".join(_gemini_media(image, mime_type, prompt).split())
 
 
 _EXT = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav",
