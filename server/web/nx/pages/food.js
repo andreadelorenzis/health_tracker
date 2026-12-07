@@ -137,7 +137,7 @@ function useVoice(fileRef) {
   return { toggle, onFile: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) transcribe(f); } };
 }
 
-// ---------- photo: Gemini describes the meal, the text goes in the bar to be checked and analyzed ----------
+// ---------- photo: the model (Gemini, or Claude if chosen for the meals) describes the meal, the text goes in the bar to be checked and analyzed ----------
 const photoBusy = signal(false);
 // phone photos are several MB: shrunk to at most 1600 px as JPEG before upload
 async function shrink(f, max = 1600) {

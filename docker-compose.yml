@@ -1,6 +1,9 @@
 services:
   server:
-    build: ./server
+    build:
+      context: ./server
+      args:
+        INSTALL_CLAUDE_CODE: ${INSTALL_CLAUDE_CODE:-false}
     container_name: ${CONTAINER_NAME:-health-tracker}
     restart: unless-stopped
     ports:

@@ -7,6 +7,8 @@ Le versioni dell'app hanno tag `vX.Y.Z`; i pacchetti di dati scaricati al primo 
 
 ### Added
 - **Meal photos**: the camera button on the Meals page sends the photo to Gemini, which describes the meal with estimated grams (using any text already typed as a note); you check the text and analyze it as usual.
+- **AI models in Settings**: one model for everything (assistant, meal analysis, reports, food groups), saved on the server and shared with the assistant panel's picker, plus a separate model for meal photos (Gemini or Claude). They override `FOOD_MODEL_ID` and `COACH_MODEL_ID`.
+- **Claude with your subscription**: "Claude Opus/Sonnet (abbonamento)" models run Claude Code in headless mode (`claude -p`) with a Claude Pro/Max token instead of an API key, for the assistant, the reports, the meals and the meal photos. Opt-in: `INSTALL_CLAUDE_CODE=true` and `CLAUDE_CODE_OAUTH_TOKEN` (see docs/assistant.md).
 
 ## [v0.9.0-beta.1] - 2026-12-05
 

@@ -11,6 +11,8 @@ Keys never go in the JSON: each entry gives the NAME of the environment variable
 - allow_write: false removes the write tools entirely
 - provider "anthropic" (Claude): key in ANTHROPIC_API_KEY, unless api_key_env says otherwise
 - base_url: required for "openai_compat" (Ollama, LM Studio, DeepSeek, OpenAI...); there the key is optional
+- provider "claude_code": Claude through Claude Code (`claude -p`) with the Claude subscription, no API key;
+  model is an alias ("opus", "sonnet") or a full name, options may hold {"effort": "low"}
 """
 import json
 import os
@@ -36,8 +38,14 @@ def _anthropic(entry: "ModelEntry", api_key: str):
     return AnthropicProvider(model=entry.model, api_key=api_key, base_url=entry.base_url, **entry.options)
 
 
+def _claude_code(entry: "ModelEntry", api_key: str):
+    from .providers.claude_code import ClaudeCodeProvider
+    return ClaudeCodeProvider(model=entry.model, **entry.options)
+
+
 # provider -> factory(entry, api_key). To add one: a module in providers/ and a line here.
-PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat, "anthropic": _anthropic}
+PROVIDERS: dict[str, Callable] = {"gemini": _gemini, "openai_compat": _openai_compat, "anthropic": _anthropic,
+                                  "claude_code": _claude_code}
 
 
 @dataclass
@@ -72,6 +80,9 @@ class ModelEntry:
             return "manca GEMINI_API_KEY nel file .env"
         if self.provider == "anthropic" and not self.api_key():
             return "manca ANTHROPIC_API_KEY nel file .env"
+        if self.provider == "claude_code":
+            from .providers.claude_code import auth_problem
+            return auth_problem()
         return None
 
     def public(self) -> dict:
@@ -84,7 +95,10 @@ def _default() -> list[ModelEntry]:
     return [ModelEntry(id="gemini", label=f"Gemini ({config.AGENT_MODEL})", provider="gemini",
                        model=config.AGENT_MODEL, api_key_env=None),
             ModelEntry(id="claude-opus", label="Claude Opus 5.5", provider="anthropic", model="claude-opus-5-5"),
-            ModelEntry(id="claude-sonnet", label="Claude Sonnet 5.5", provider="anthropic", model="claude-sonnet-5-5")]
+            ModelEntry(id="claude-sonnet", label="Claude Sonnet 5.5", provider="anthropic", model="claude-sonnet-5-5"),
+            ModelEntry(id="claude-code-opus", label="Claude Opus (abbonamento)", provider="claude_code", model="opus"),
+            ModelEntry(id="claude-code-sonnet", label="Claude Sonnet (abbonamento)", provider="claude_code",
+                       model="sonnet")]
 
 
 def load_models() -> list[ModelEntry]:
@@ -99,10 +113,19 @@ def load_models() -> list[ModelEntry]:
         return _default()
 
 
+def default_model_id(session=None) -> str:
+    """The model chosen in Settings (ai_models.py), otherwise the first available one."""
+    from .. import ai_models
+    if chosen := ai_models.model_id(session):
+        return chosen
+    models = load_models()
+    return next((m for m in models if m.problem() is None), models[0]).id
+
+
 def get_model(model_id: str | None) -> ModelEntry:
     models = load_models()
-    entry = next((m for m in models if m.id == model_id), None) if model_id else \
-        next((m for m in models if m.problem() is None), models[0])
+    model_id = model_id or default_model_id()
+    entry = next((m for m in models if m.id == model_id), None)
     if entry is None:
         raise ProviderError(f"Modello '{model_id}' non configurato")
     return entry

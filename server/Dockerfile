@@ -5,6 +5,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # embedding model of the local food DB baked into the image, so startup does not download it
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+# Claude Code, for the "Claude (subscription)" models: only with INSTALL_CLAUDE_CODE=true in the .env file
+ARG INSTALL_CLAUDE_CODE=false
+ENV PATH=/root/.local/bin:$PATH
+RUN if [ "$INSTALL_CLAUDE_CODE" = "true" ]; then       apt-get update && apt-get install -y --no-install-recommends curl ca-certificates       && curl -fsSL https://claude.ai/install.sh | bash && claude --version       && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*;     fi
 COPY app ./app
 COPY web ./web
 EXPOSE 8000

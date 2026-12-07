@@ -186,6 +186,8 @@ export function useApi(paths, { auth = false, keep = false } = {}) {
 
 
 // ---------- sections, modules, theme ----------
+// AI model chosen in Settings (server-side): shared by the Settings page and the assistant panel
+export const aiModel = signal("");
 export const MODULES = ["runs", "food", "sleep", "gym", "activities"];
 // the choice is saved on the server (applies to all devices, the assistant and the MCP); the local copy only serves
 // to draw the right menu right away before the response arrives

@@ -11,6 +11,7 @@ Quick start is in the [README](../README.md#quick-start). This page has the deta
 | Samsung Galaxy Watch + Samsung Health | for automatic sync | other sources: see [Getting your data in](data-sources.md) |
 | `GEMINI_API_KEY` ([Google AI Studio](https://aistudio.google.com), free tier works) | for meal analysis, voice, reports and the default assistant | the rest of the dashboard works without it |
 | `ANTHROPIC_API_KEY` | optional | Claude models for the assistant |
+| `INSTALL_CLAUDE_CODE`, `CLAUDE_CODE_OAUTH_TOKEN` | optional | Claude with your Claude subscription instead of an API key ([assistant](assistant.md#claude-with-your-subscription-claude-code)) |
 | A local model (Ollama, LM Studio…) | optional | assistant only, see [Local models](assistant.md#local-models-and-other-providers) |
 
 **What is tailored to one person:** single user and single token; Italian interface; sync from Samsung Health only (the Health Connect path is not used, see [Getting your data in](data-sources.md)); timezone defaults to `Europe/Rome` (`TZ_NAME`); the supplements catalog starts with five common supplements you can edit or delete.

@@ -41,7 +41,7 @@ def _stream(target, *args) -> StreamingResponse:
 @router.get("/models")
 def models():
     entries = registry.load_models()
-    default = next((m.id for m in entries if m.problem() is None), None)
+    default = registry.default_model_id()
     return {"models": [m.public() for m in entries], "default": default}
 
 

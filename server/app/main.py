@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from . import activities, assets, backup, coach, config, dashboard, food, insights, mcp_server, modules, nutrition_report, personality
+from . import activities, ai_models, assets, backup, coach, config, dashboard, food, insights, mcp_server, modules, nutrition_report, personality
 from .agent.routes import router as agent_router
 from .db import get_engine, get_session
 from .deps import require_dashboard, require_token, token_required
@@ -59,6 +59,7 @@ app.include_router(food_router)
 app.include_router(agent_router)
 app.include_router(coach.router)
 app.include_router(personality.router)
+app.include_router(ai_models.router)
 app.include_router(nutrition_report.router)
 app.include_router(health_router)
 app.include_router(dashboard.router)

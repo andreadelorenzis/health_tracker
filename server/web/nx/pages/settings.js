@@ -1,6 +1,6 @@
 // Settings: appearance, modules, profile, assistant, access, backups, food groups, data.
 import { html, useState, useEffect, ls, cap, n0, n1, F, useApi, getJson, authFetch, authJson, send, invalidate, notify, fail, ask, getToken, setToken, appConfig,
-  MODULES, enabled, setModules, theme, hrMaxPref, zoneModePref, zoneScale, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
+  MODULES, enabled, setModules, aiModel, theme, hrMaxPref, zoneModePref, zoneScale, PageHead, Panel, Seg, Dialog, IconBtn, Kv } from "../lib.js";
 
 const MOD_INFO = { runs: ["Corse", "var(--a-runs)"], food: ["Pasti", "var(--a-food)"], sleep: ["Sonno", "var(--a-sleep)"], gym: ["Palestra", "var(--a-gym)"], activities: ["Attività", "var(--a-act)"] };
 const Toggle = ({ on, onChange, label }) => html`<button type="button" class="switch ${on ? "on" : ""}" role="switch" aria-checked=${on} aria-label=${label} onClick=${() => onChange(!on)}><span></span></button>`;
@@ -44,14 +44,19 @@ function Picker({ value, options, onChange, label }) {
   return html`<div class="picker"><button type="button" class="field picker-btn" aria-haspopup="listbox" aria-expanded=${open} aria-label=${label} onClick=${(e) => { const r = e.currentTarget.getBoundingClientRect(), box = e.currentTarget.closest(".panel")?.getBoundingClientRect(); setRight(r.left + 288 > Math.min(innerWidth, box?.right ?? innerWidth)); setOpen(!open); }}>${cur.label} <span class="muted">▾</span></button>
     ${open && html`<ul class="picker-list ${right ? "right" : ""}" role="listbox" aria-label=${label}>${main.map(item)}${special.length > 0 && html`${main.length > 0 && html`<li class="picker-sep" role="separator"></li>`}<li class="picker-head" role="presentation">Speciali</li>${special.map(item)}`}</ul>`}</div>`;
 }
+const modelOpt = (m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`;
 function Assistant() {
-  const [models, setModels] = useState(null), [model, setModel] = useState(ls.get("nxAgentModel", "")), [pers, setPers] = useState(null);
-  useEffect(() => { if (getToken()) authJson("/api/agent/models").then(setModels).catch(() => {}); getJson("/api/personality").then(setPers).catch(() => {}); }, []);
+  const [ai, setAi] = useState(null), [pers, setPers] = useState(null);
+  const loadAi = () => authJson("/api/ai-models").then(setAi);
+  useEffect(() => { if (getToken()) loadAi().catch(() => {}); getJson("/api/personality").then(setPers).catch(() => {}); }, []);
   const savePers = async (v) => { try { const out = await send("PUT", "/api/personality", { personality: v }, { refresh: false }); setPers(out); notify(`Personalità: ${out.personalities.find((x) => x.id === v)?.label}`); } catch (e) { fail("Personalità non salvata", e); } };
+  const saveAi = async (k, v) => { try { const out = await send("PUT", "/api/ai-models", { [k]: v }, { refresh: false }); setAi(out); if (k === "model") aiModel.value = v; notify("Modello aggiornato"); } catch (e) { fail("Modello non salvato", e); } };
+  const load = html`<button class="btn sm" onClick=${() => loadAi().catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`;
   return html`<${Panel} title="Assistente IA"><div class="pad set-rows">
-    <${Row} title="Modello predefinito" hint="Si può cambiare anche dal pannello dell'assistente.">
-      ${models ? html`<select class="field" value=${model || models.default} onChange=${(e) => { setModel(e.target.value); ls.set("nxAgentModel", e.target.value); notify("Modello aggiornato"); }}>
-        ${(models.models || []).map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label || m.id}${m.available ? "" : ` — ${m.problem}`}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>` : html`<button class="btn sm" onClick=${() => authJson("/api/agent/models").then(setModels).catch((e) => fail("Modelli non caricati", e))}>Carica i modelli</button>`}<//>
+    <${Row} title="Modello" hint="Per tutto: assistente, analisi dei pasti, report settimanali, gruppi alimentari e fibre. Vale su tutti i dispositivi; si cambia anche dal pannello dell'assistente.">
+      ${ai ? html`<select class="field" value=${ai.model} onChange=${(e) => saveAi("model", e.target.value)}>${ai.models.map(modelOpt)}</select>` : load}<//>
+    <${Row} title="Modello per le foto dei pasti" hint="Descrive la foto in testo (alimenti e grammi stimati); poi l'analisi prosegue con il modello sopra. Solo modelli che leggono le immagini: Gemini o Claude con abbonamento.">
+      ${ai ? html`<select class="field" value=${ai.photo_model} onChange=${(e) => saveAi("photo_model", e.target.value)}>${ai.photo_models.map(modelOpt)}</select>` : load}<//>
     <${Row} title="Personalità dell'IA" hint="Il tono dell'assistente e dei report settimanali. «Standard» lascia tutto com'è; le altre cambiano solo lo stile, i dati restano gli stessi. Vale dal prossimo messaggio o report (o con Rigenera).">
       ${pers ? html`<${Picker} value=${pers.personality} options=${pers.personalities} onChange=${savePers} label="Personalità dell'IA" />` : html`<span class="muted small">–</span>`}<//>
     <${Row} title="Proposte di modifica dall'MCP" hint="Le modifiche chieste da Claude Desktop o da altri client MCP arrivano come proposte da approvare nel pannello dell'assistente. Si attivano con MCP_PROPOSALS nel file .env."><span class="muted small">dal server</span><//>

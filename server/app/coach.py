@@ -84,7 +84,8 @@ def report_dict(r) -> dict:
 
 
 def _model() -> registry.ModelEntry:
-    entry = registry.get_model(config.COACH_MODEL_ID or None)
+    from . import ai_models
+    entry = registry.get_model(ai_models.model_id() or config.COACH_MODEL_ID or None)
     if problem := entry.problem():
         raise Unavailable(f"Nessun modello disponibile per il report ({entry.label}: {problem})")
     return entry

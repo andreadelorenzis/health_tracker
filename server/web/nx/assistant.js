@@ -1,13 +1,13 @@
 // AI assistant: side panel available in every new page. Streaming chat with steps and actions to confirm,
 // edit proposals from the MCP, change log. After a confirmation or an undo the pages refresh by themselves.
-import { html, signal, computed, batch, useState, useEffect, useRef, ls, F, authFetch, authJson, readNdjson, invalidate, notify, fail, ask, getToken, appConfig, Icon, IconBtn } from "./lib.js";
+import { html, signal, computed, batch, useState, useEffect, useRef, ls, F, authFetch, authJson, readNdjson, invalidate, notify, fail, send, aiModel, ask, getToken, appConfig, Icon, IconBtn } from "./lib.js";
 import { Steps } from "./pages/food_common.js";
 import { Md } from "./report.js";
 
 const open = signal(false), tab = signal("chat"), busy = signal(false);
 const items = signal([]);                       // chat turns
 const convId = signal(ls.get("nxAgentConv", "") || "");
-const convs = signal([]), models = signal(null), model = signal(ls.get("nxAgentModel", ""));
+const convs = signal([]), models = signal(null), model = aiModel;
 const proposals = signal([]), log = signal(null);
 const decided = signal({});                     // proposal id → outcome, until the list reloads
 const waiting = computed(() => proposals.value.filter((p) => !decided.value[p.id]).length);
@@ -36,16 +36,21 @@ async function openConv(id) {
     const pend = c.actions.filter((a) => a.status === "pending");
     if (pend.length) out.push({ role: "assistant", texts: [], tools: [], steps: [], actions: pend, done: true });
     items.value = out;
-    if (models.value?.models.some((m) => m.id === c.model_id && m.available)) model.value = c.model_id;
   } catch (_) { setConv(""); items.value = []; }
+}
+// changing the model here changes it in Settings: one model for the whole app
+async function setModel(id) {
+  const prev = model.value;
+  model.value = id;
+  try { await send("PUT", "/api/ai-models", { model: id }, { refresh: false }); notify("Modello aggiornato per tutta l'app"); }
+  catch (e) { model.value = prev; fail("Modello non salvato", e); }
 }
 async function init() {
   if (ready) return;
   ready = true;
   try {
     models.value = await authJson("/api/agent/models");
-    const saved = model.value;
-    if (!models.value.models.some((m) => m.id === saved && m.available)) model.value = models.value.default || "";
+    model.value = models.value.default || "";      // the model chosen in Settings
   } catch (e) { ready = false; fail("Assistente non disponibile", e); return; }
   await Promise.all([openConv(convId.value), loadConvs(), loadLog(), loadProposals()]);
 }
@@ -150,7 +155,7 @@ export function Assistant() {
   return html`${!o && html`<button class="ai-fab" onClick=${() => (open.value = true)} aria-label="Apri l'assistente"><${Icon} name="spark" size=${18} /> Assistente${n > 0 && html`<span class="badge">${n}</span>`}</button>`}
     ${o && html`<aside class="ai-dock" aria-label="Assistente IA">
       <div class="ai-head"><b><${Icon} name="spark" /> Assistente</b>
-        ${models.value && html`<select class="field" value=${model.value} onChange=${(e) => { model.value = e.target.value; ls.set("nxAgentModel", e.target.value); }} aria-label="Modello">
+        ${models.value && html`<select class="field" value=${model.value} onChange=${(e) => setModel(e.target.value)} aria-label="Modello">
           ${models.value.models.map((m) => html`<option value=${m.id} disabled=${!m.available}>${m.label}${m.allow_write ? "" : " (sola lettura)"}</option>`)}</select>`}
         <${IconBtn} icon="x" tip="Chiudi" onClick=${() => (open.value = false)} /></div>
       <div class="ai-tabs"><button class=${t === "chat" ? "on" : ""} onClick=${() => (tab.value = "chat")}>Chat</button>

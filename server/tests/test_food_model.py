@@ -140,7 +140,7 @@ def test_photo_is_described_by_gemini_with_the_note(client, monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
     seen = []
 
-    def gemini(data, mime, prompt):
+    def gemini(data, mime, prompt, entry=None):
         seen.append((data, mime, prompt))
         return "ieri sera 150 g di pizza margherita,\n 1 birra"
     monkeypatch.setattr(model, "_gemini_media", gemini)

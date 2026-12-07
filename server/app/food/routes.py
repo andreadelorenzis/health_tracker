@@ -144,7 +144,7 @@ def transcribe_audio(file: UploadFile):
 
 @router.post("/api/food/photo", dependencies=[Depends(require_dashboard), Depends(require_food)])
 def describe_photo(file: UploadFile, note: str = Form("", max_length=4000)):
-    """Meal photo -> text description (Gemini), to check and then analyze like a typed meal."""
+    """Meal photo -> text description (Gemini, or Claude if it is the meals model), to check and then analyze like a typed meal."""
     data = file.file.read(MAX_IMAGE_BYTES + 1)
     if not data:
         raise HTTPException(400, "Foto vuota")
