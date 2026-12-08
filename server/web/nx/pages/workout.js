@@ -6,7 +6,7 @@ import { html, signal, useState, useEffect, ls, cap, n0, dur, hmS, getJson, auth
 import { kindLabel, SET_TYPES, kg, setTarget, uuid4, Thumb, Picker, pickExercise } from "./gym.js";
 
 const BACKUP = "workoutBackup";
-const wo = { s: null, cur: null, last: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve(), polling: false };
+const wo = { s: null, cur: null, last: {}, bests: {}, lastDone: null, restAdj: 0, seq: 0, inflight: false, lastTry: 0, saving: Promise.resolve(), polling: false };
 const rev = signal(0);               // grows at every change: the page redraws
 const syncText = signal({ t: "salvato", err: false });
 const open = signal(new Set());
@@ -107,6 +107,41 @@ const saveRest = () => ls.set(restKey(), JSON.stringify({ since: wo.lastDone, ad
 const restRaw = () => (wo.lastDone ? Math.max(0, Math.round((Date.now() - new Date(wo.lastDone)) / 1000)) : 0);
 const restNow = () => Math.max(0, restRaw() - wo.restAdj);
 
+// ----- personal records: the same rules as _record_kinds in gym/service.py -----
+const REC = { weight: "peso massimo", reps: "più ripetizioni", e1rm: "1RM stimato", volume: "volume della serie", duration: "durata" };
+const e1rm = (w, r) => Math.round((r === 1 ? w : w * (1 + r / 30)) * 10) / 10;
+function addBest(b, r, w, d) {
+  b.n++;
+  if (w && r) { b.weight = Math.max(b.weight, w); b.e1rm = Math.max(b.e1rm, e1rm(w, r)); b.volume = Math.max(b.volume, w * r); b.front.set(w, Math.max(b.front.get(w) || 0, r)); }
+  else if (r) b.reps_bw = Math.max(b.reps_bw, r);
+  if (d) b.duration = Math.max(b.duration, d);
+}
+function recordKinds(b, r, w, d) {
+  const out = [];
+  if (w && r) {
+    if (!b.weight) return [];
+    if (w > b.weight) out.push("weight");
+    else if (r > Math.max(0, ...[...b.front].filter(([bw]) => bw >= w).map(([, br]) => br))) out.push("reps");
+    if (e1rm(w, r) > b.e1rm) out.push("e1rm");
+    if (w * r > b.volume) out.push("volume");
+  } else if (r && !w) { if (b.reps_bw && r > b.reps_bw) out.push("reps"); }
+  else if (d && b.duration && d > b.duration) out.push("duration");
+  return out;
+}
+// records beaten by a set done: compared with the workouts before this one and the sets of the same exercise done earlier today
+function setRecords(e, x) {
+  const h = wo.bests[e.exercise_id];
+  if (!h || !h.n || x.status !== "done" || x.set_type === "warmup") return [];
+  const before = recordKinds({ ...h, front: new Map(h.front) }, x.reps, x.weight_kg, x.duration_s);
+  if (!before.length) return [];
+  const b = { ...h, front: new Map(h.front) };
+  wo.s.exercises.filter((q) => q.exercise_id === e.exercise_id).flatMap((q) => q.sets)
+    .filter((q) => q !== x && q.status === "done" && q.set_type !== "warmup" && q.completed_at && x.completed_at && q.completed_at < x.completed_at)
+    .forEach((q) => addBest(b, q.reps, q.weight_kg, q.duration_s));
+  return recordKinds(b, x.reps, x.weight_kg, x.duration_s).filter((k) => before.includes(k));
+}
+const setText = (x) => (x.weight_kg && x.reps ? `${x.reps} × ${x.weight_kg} kg` : x.reps ? `${x.reps} ripetizioni` : x.duration_s ? `${x.duration_s} s` : "");
+
 function completeSet(e, x) {
   const now = new Date().toISOString();
   x.status = "done"; x.reps = x.target_reps ?? null; x.weight_kg = x.target_weight_kg ?? null;
@@ -114,6 +149,8 @@ function completeSet(e, x) {
   x.started_at = x.started_at || wo.lastDone || wo.s.started_at;
   x.rest_taken_s = wo.lastDone ? restNow() : null;
   x.completed_at = now; wo.lastDone = now; wo.restAdj = 0; saveRest();
+  const rk = setRecords(e, x);
+  if (rk.length) notify(`🏆 Nuovo record: ${e.name} ${setText(x)} (${rk.map((k) => REC[k]).join(", ")})`);
   // circuit: it is the next exercise's turn, and the page scrolls to its set to do
   if (circ(e)) { setCur(nextInCircuit(wo.s.exercises.indexOf(e))); setTimeout(() => document.querySelector(".wo-ex.current .wo-set.active")?.scrollIntoView({ block: "center", behavior: "smooth" }), 80); }
 }
@@ -200,9 +237,9 @@ async function load() {
   try { ({ session } = await getJson("/api/gym/sessions/active")); } catch (e) { offline = e; }
   const bk = readBackup();
   const restore = bk && bk.pending && bk.s?.status === "in_progress" && (session ? session.id === bk.id : offline);
-  if (restore) session = { ...(session || {}), ...bk.s, last: session?.last ?? bk.s.last, template_blocks: session?.template_blocks ?? bk.s.template_blocks };
+  if (restore) session = { ...(session || {}), ...bk.s, last: session?.last ?? bk.s.last, bests: session?.bests ?? bk.s.bests, template_blocks: session?.template_blocks ?? bk.s.template_blocks };
   if (!session) { if (offline) throw offline; wo.s = null; return false; }
-  wo.s = session; wo.last = session.last || {}; open.value = new Set();
+  wo.s = session; wo.last = session.last || {}; wo.bests = session.bests || {}; open.value = new Set();
   initRest(); initCur(); bump();
   if (restore) { notify("Ripristinate le modifiche rimaste nel telefono"); save().catch(() => {}); }
   return true;
@@ -212,6 +249,7 @@ async function load() {
 // session from the server: replaces the open one, keeping the current exercise and the rest
 function applyServer(session) {
   wo.s = { ...session, last: session.last || wo.s.last, template_blocks: session.template_blocks || wo.s.template_blocks };
+  if (session.bests) wo.bests = session.bests;
   const n = session.cur_ex, len = wo.s.exercises.length;
   if (Number.isInteger(n)) setCur(n >= 0 && n < len ? n : null);
   else if (wo.cur != null && wo.cur >= len) setCur(null);
@@ -275,7 +313,7 @@ function SetsGrid({ i, mode, hl }) {
       <span></span><span></span></div>`}
     ${e.sets.map((x, j) => { const st = x.status === "done" ? "done" : x.status === "skipped" ? "skipped" : j === active ? "active" : "next", k = isTimed(x) ? "duration_s" : "reps";
       return html`<div class="wo-set ${st}" key=${x.id || j}>
-        <span class="mono" title=${SET_TYPES[x.set_type] || ""}>${x.set_type === "warmup" ? "R" : ++n}</span>
+        <span class="mono" title=${SET_TYPES[x.set_type] || ""}>${x.set_type === "warmup" ? "R" : ++n}${(() => { const rk = setRecords(e, x); return rk.length ? html`<span class="wo-pr" title="Record: ${rk.map((k) => REC[k]).join(", ")}" aria-label="Record">🏆</span>` : ""; })()}</span>
         <${Num} inputmode="numeric" value=${val(x, k)} placeholder=${k === "duration_s" ? "sec" : "–"} disabled=${!editable} onCommit=${(v) => { put(x, k, v); save(); }} aria-label=${k === "duration_s" ? "Secondi" : "Ripetizioni"} />
         <${Num} inputmode="decimal" step="any" value=${val(x, "weight_kg")} placeholder="–" disabled=${!editable} onCommit=${(v) => { put(x, "weight_kg", v); save(); }} aria-label="Kg" />
         ${cur ? html`<button class="wo-check" disabled=${st === "skipped" || (x.status === "planned" && j !== first)} aria-label=${st === "done" ? "Riapri la serie" : "Completa la serie"} onClick=${() => {
@@ -339,7 +377,7 @@ function FinishDialog({ onClose }) {
     }
     const rec = out.records || [];
     // straight to the summary, with a short notice instead of the dialog to confirm
-    notify(`Allenamento salvato 💪 ${hmS(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg${rec.length ? ` · nuovi record: ${rec.map((r) => `${r.name} (${r.set})`).join(", ")}` : ""}`);
+    notify(`Allenamento salvato 💪 ${hmS(out.duration_s)} · ${out.sets_done} serie · ${n0(out.volume_kg)} kg${rec.length ? ` · nuovi record: ${rec.map((r) => `${r.name} ${r.set} (${REC[r.kind] || "record"})`).join(", ")}` : ""}`);
     wo.s = null; go(`#/gym/history/${out.id}`);
   };
   return html`<${Dialog} title="Termina l'allenamento" onClose=${onClose} onSubmit=${finish}>

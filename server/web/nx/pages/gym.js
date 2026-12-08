@@ -90,8 +90,8 @@ export function Overview() {
         <${Panel} title="Volume per settimana" right=${html`<span class="right">kg, senza riscaldamento</span>`}><div class="chart-pad">
           <${Bars} labels=${weeks.map((x) => short(x.s))} series=${[{ label: "volume", color: "var(--accent)", values: weeks.map((x) => x.w?.volume_kg || 0) }]} height=${150} highlightLast unit=" kg" every=${3} /></div><//>
         <${Panel} title="Muscoli allenati" right=${html`<span class="right">serie, 7 giorni</span>`}>${p.muscles_7.length ? html`<div class="meters">${p.muscles_7.map((m) => html`<${Meter} label=${cap(m.muscle_it)} value=${m.sets} max=${mx} text=${html`<b>${m.sets}</b>`} cols="110px 1fr auto" />`)}</div>` : html`<div class="empty">Nessuna serie negli ultimi 7 giorni.</div>`}<//>
-        <${Panel} title="Record recenti">${p.records.length ? html`<table><tbody>${p.records.map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/exercises/${encodeURIComponent(x.exercise_id)}`)}><td class="name">${x.name}<span class="sub">${x.set}</span></td><td class="n muted">${short(x.date)}</td></tr>`)}</tbody></table>`
-          : html`<div class="empty">I record compaiono quando superi un tuo massimo (1RM stimato).</div>`}<//>
+        <${Panel} title="Record recenti">${p.records.length ? html`<table><tbody>${p.records.map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/exercises/${encodeURIComponent(x.exercise_id)}`)}><td class="name">${x.name}<span class="sub">${x.set} · ${(x.labels || []).join(", ")}${x.previous_text ? ` (prima ${x.previous_text})` : ""}</span></td><td class="n muted">${short(x.date)}</td></tr>`)}</tbody></table>`
+          : html`<div class="empty">I record compaiono quando superi un tuo massimo: più peso, più ripetizioni con lo stesso peso, 1RM stimato o volume della serie.</div>`}<//>
       </aside></div><${Picker} />`; }}<//>`;
 }
 
@@ -201,6 +201,7 @@ export function Exercise({ params }) {
     return html`<${PageHead} title=${e.name} sub="${e.name_en && e.name_en !== e.name ? `${e.name_en} · ` : ""}${e.muscles_it.join(", ")}${e.equipment_it ? ` · ${e.equipment_it}` : ""}${e.level ? ` · ${e.level}` : ""}" />
       <div class="cols"><div class="stack">
         <${Progress} h=${h} />
+        <${Records} r=${h.records} />
         ${e.instructions.length > 0 && html`<${Panel} title=${html`Come si esegue <small>(in inglese)</small>`}><ol class="steps-list">${e.instructions.map((s) => html`<li>${s}</li>`)}</ol><//>`}
         ${e.notes && html`<${Panel} title="Note" pad><p style="margin:0">${e.notes}</p><//>`}
       </div><aside class="side">
@@ -223,6 +224,18 @@ function Progress({ h }) {
       : html`<div class="empty">Non hai ancora fatto questo esercizio.</div>`}<//>`;
 }
 
+// records of the exercise: the bests, the best weight for each number of reps, and the days the weight went up
+function Records({ r }) {
+  if (!r || !r.best.length) return null;
+  const val = (b) => (b.kind === "reps" ? `${b.value} rip.` : b.kind === "duration" ? dur(b.value) : kg(b.value));
+  return html`<${Panel} title="Record">
+    <div class="pad"><${Kv} wide items=${r.best.map((b) => [cap(b.label), html`${val(b)} <span class="muted small" style="font-weight:400">${b.set}, ${short(b.date)}</span>`])} /></div>
+    ${r.weight_steps.length > 1 && html`<div class="scroll"><table class="wide"><thead><tr><th>Quando hai aumentato il peso</th><th>Serie</th><th class="n">Prima</th></tr></thead>
+      <tbody>${r.weight_steps.slice(0, 12).map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/history/${x.session_id}`)}><td>${short(x.date)}</td><td class="name small">${x.set}</td><td class="n muted">${x.previous ? kg(x.previous) : "–"}</td></tr>`)}</tbody></table></div>`}
+    ${r.rep_maxes.length > 1 && html`<div class="scroll"><table class="wide"><thead><tr><th>Ripetizioni</th><th class="n">Peso massimo</th><th class="n">Quando</th></tr></thead>
+      <tbody>${r.rep_maxes.map((x) => html`<tr class="hov link" onClick=${() => go(`#/gym/history/${x.session_id}`)}><td class="mono">${x.reps}</td><td class="n">${kg(x.weight_kg)}</td><td class="n muted">${short(x.date)}</td></tr>`)}</tbody></table></div>`}<//>`;
+}
+
 // ---------- History ----------
 export function History() {
   const r = useApi("/api/gym/sessions?limit=500");
@@ -240,7 +253,7 @@ const SetCells = ({ x }) => html`<td>${x.status === "done" ? setDone(x) || "✓"
 function ExerciseRows({ e, records }) {
   const rec = records?.find((x) => x.exercise_id === e.exercise_id); let n = 0;
   return html`<tbody>
-    <tr class="grp"><td colspan="5"><a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}<span class="muted mono" style="float:right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></td></tr>
+    <tr class="grp"><td colspan="5"><a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc" title=${(rec.labels || []).join(", ")}>🏆 ${rec.set} · ${(rec.labels || [])[0] || "record"}</span>`}<span class="muted mono" style="float:right">${e.volume_kg ? `${n0(e.volume_kg)} kg` : ""}</span></td></tr>
     ${e.sets.map((x) => html`<tr class=${x.status === "skipped" ? "muted" : ""}><td class="mono muted">${x.set_type === "warmup" ? "R" : ++n}</td><td>${setTarget(x)}</td><${SetCells} x=${x} /></tr>`)}</tbody>`;
 }
 function CircuitRows({ b, records }) {
@@ -251,7 +264,7 @@ function CircuitRows({ b, records }) {
   const vol = b.ex.reduce((a, e) => a + (e.volume_kg || 0), 0);
   return html`<tbody>
     <tr class="grp"><td colspan="5">${b.ex.map((e, k) => { const rec = records?.find((x) => x.exercise_id === e.exercise_id);
-      return html`${k ? " + " : ""}<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc">record ${rec.set}</span>`}`; })}
+      return html`${k ? " + " : ""}<a href="#/gym/exercises/${encodeURIComponent(e.exercise_id)}">${e.name}</a>${rec && html`<span class="tag acc" title=${(rec.labels || []).join(", ")}>🏆 ${rec.set} · ${(rec.labels || [])[0] || "record"}</span>`}`; })}
       <span class="muted mono" style="float:right">${vol ? `${n0(vol)} kg` : ""}</span></td></tr>
     ${[...done, ...rest].map((r, k) => html`<tr class=${r.x.status === "skipped" ? "muted" : ""}><td class="mono muted">${k + 1}</td><td><b>${r.e.name}</b> · ${setTarget(r.x)}</td><${SetCells} x=${r.x} /></tr>`)}</tbody>`;
 }

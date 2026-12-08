@@ -776,7 +776,7 @@ def exercise_history(session: Session, exercise_id: str, limit: int = 30) -> dic
     best = max((r for r in rows if r["best_e1rm"]), key=lambda r: r["best_e1rm"], default=None)
     return {"exercise": exercise_dict(ex), "sessions": rows[-limit:],
             "best": {"e1rm": best["best_e1rm"], "set": best["best_set"], "date": best["date"]} if best else None,
-            "last": rows[-1] if rows else None}
+            "last": rows[-1] if rows else None, "records": exercise_records(session, exercise_id)}
 
 
 def last_performance(session: Session, exercise_ids: list[str]) -> dict[str, str]:
@@ -798,25 +798,167 @@ def last_performance(session: Session, exercise_ids: list[str]) -> dict[str, str
     return out
 
 
+# ---------- personal records ----------
+# As in gym apps (Strong, Hevy): every working set (warm-ups excluded) is compared with all the sets of the same
+# exercise done before it. Kinds, in order of importance:
+#   weight   heaviest weight ever, with any reps
+#   reps     more reps than ever at that weight or more (same weight, one more rep, is a record);
+#            for exercises without weight (pull-ups, push-ups), most reps in a set
+#   e1rm     best estimated 1RM (Epley)
+#   volume   best set volume (weight x reps)
+#   duration longest set, for timed exercises (plank)
+# The first time an exercise is done there is nothing to beat: no records.
+REC_KINDS = ("weight", "reps", "e1rm", "volume", "duration")
+REC_LABELS = {"weight": "peso massimo", "reps": "più ripetizioni", "e1rm": "1RM stimato", "volume": "volume della serie",
+              "duration": "durata"}
+
+
+def _new_bests() -> dict:
+    return {"weight": 0.0, "e1rm": 0.0, "volume": 0.0, "reps_bw": 0, "duration": 0, "front": {}, "n": 0}
+
+
+def _set_label(reps, weight, duration) -> str:
+    if weight and reps:
+        return f"{reps} × {weight:g} kg"
+    if reps:
+        return f"{reps} ripetizioni"
+    return f"{duration} s" if duration else ""
+
+
+def _record_kinds(b: dict, reps, weight, duration) -> list[str]:
+    """Which records the set beats, compared with the bests so far (b)."""
+    out = []
+    # only against sets of the same kind: the first squat with a barbell after bodyweight ones beats nothing
+    if weight and reps:
+        if not b["weight"]:
+            return []
+        if weight > b["weight"]:
+            out.append("weight")
+        elif reps > max((r for w, r in b["front"].items() if w >= weight), default=0):
+            out.append("reps")
+        est = e1rm(weight, reps)
+        if est > b["e1rm"]:
+            out.append("e1rm")
+        if weight * reps > b["volume"]:
+            out.append("volume")
+    elif reps and not weight:
+        if b["reps_bw"] and reps > b["reps_bw"]:
+            out.append("reps")
+    elif duration and b["duration"] and duration > b["duration"]:
+        out.append("duration")
+    return out
+
+
+def _add_best(b: dict, reps, weight, duration) -> None:
+    b["n"] += 1
+    if weight and reps:
+        b["weight"] = max(b["weight"], weight)
+        b["e1rm"] = max(b["e1rm"], e1rm(weight, reps))
+        b["volume"] = max(b["volume"], weight * reps)
+        b["front"][weight] = max(b["front"].get(weight, 0), reps)
+    elif reps:
+        b["reps_bw"] = max(b["reps_bw"], reps)
+    if duration:
+        b["duration"] = max(b["duration"], duration)
+
+
+def _working(s: SessionSet) -> bool:
+    return s.set_type != "warmup" and bool(s.reps or s.duration_s)
+
+
+def bests_before(session: Session, before: datetime | None = None) -> dict[str, dict]:
+    """The bests of every exercise in the completed workouts started before `before`: workout mode uses them to
+    spot a record as soon as a set is done, also for exercises added during the workout (same rules as
+    _record_kinds, in workout.js)."""
+    out: dict[str, dict] = {}
+    for s, ex_id, ws in _done_sets(session):
+        if _working(s) and (before is None or ws.started_at < before):
+            _add_best(out.setdefault(ex_id, _new_bests()), s.reps, s.weight_kg, s.duration_s)
+    return {k: {**v, "front": [[w, r] for w, r in sorted(v["front"].items())]} for k, v in out.items()}
+
+
 def session_records(session: Session, session_id: str) -> list[dict]:
-    """Personal records (estimated 1RM) beaten in this session compared to all the previous ones."""
+    """Records beaten in this workout, one entry per exercise: the kinds beaten, the set that beat the most
+    important one, and the previous best for that kind."""
     ws = get_session_row(session, session_id)
-    rows = _done_sets(session)
-    best_before: dict[str, float] = {}
-    best_now: dict[str, tuple[float, str]] = {}
+    rows = [r for r in _done_sets(session) if r[2].id == session_id or r[2].started_at < ws.started_at]
+    rows.sort(key=lambda r: (r[2].id == session_id, r[2].started_at, r[0].completed_at or r[2].started_at, r[0].position))
+    bests: dict[str, dict] = {}
+    start: dict[str, dict] = {}
+    found: dict[str, dict] = {}
     for s, ex_id, w in rows:
-        est = e1rm(s.weight_kg, s.reps) if s.set_type != "warmup" else None
-        if not est:
+        if not _working(s):
             continue
+        b = bests.setdefault(ex_id, _new_bests())
         if w.id == session_id:
-            if est > best_now.get(ex_id, (0, ""))[0]:
-                best_now[ex_id] = (est, f"{s.reps} × {s.weight_kg:g} kg")
-        elif w.started_at < ws.started_at:
-            best_before[ex_id] = max(best_before.get(ex_id, 0), est)
-    names = _names(session, best_now)
-    return [{"exercise_id": k, "name": (names[k].name_it or names[k].name_en) if k in names else k,
-             "e1rm": v[0], "set": v[1], "previous": best_before.get(k)}
-            for k, v in best_now.items() if v[0] > best_before.get(k, 0) and k in best_before]
+            # "previous" is the best before this workout, not an earlier set of the same day
+            p0 = start.setdefault(ex_id, {**b, "front": dict(b["front"])})
+            # a record beats the workouts before and the earlier sets of the day
+            before = _record_kinds(p0, s.reps, s.weight_kg, s.duration_s)
+            kinds = [k for k in _record_kinds(b, s.reps, s.weight_kg, s.duration_s) if k in before]
+            if kinds:
+                prev = {"weight": p0["weight"], "e1rm": p0["e1rm"], "volume": p0["volume"], "duration": p0["duration"],
+                        "reps": p0["reps_bw"] if not s.weight_kg else
+                        max((r for wt, r in p0["front"].items() if wt >= s.weight_kg), default=0)}
+                f = found.setdefault(ex_id, {"kinds": set(), "sets": [], "top": None})
+                f["kinds"].update(kinds)
+                f["sets"].append({"set_id": s.id, "kinds": kinds})
+                rank = min(REC_KINDS.index(k) for k in kinds)
+                if f["top"] is None or rank <= f["top"][0]:
+                    f["top"] = (rank, s, prev[REC_KINDS[rank]])
+        _add_best(b, s.reps, s.weight_kg, s.duration_s)
+    names = _names(session, found)
+    out = []
+    for ex_id, f in found.items():
+        rank, s, prev = f["top"]
+        kinds = [k for k in REC_KINDS if k in f["kinds"]]
+        main = REC_KINDS[rank]
+        prev_txt = (f"{prev:g} kg" if main in ("weight", "e1rm", "volume") else f"{prev} s" if main == "duration"
+                    else f"{prev} rip." if prev else "")
+        out.append({"exercise_id": ex_id, "name": (names[ex_id].name_it or names[ex_id].name_en) if ex_id in names else ex_id,
+                    "set": _set_label(s.reps, s.weight_kg, s.duration_s), "kind": main, "kinds": kinds,
+                    "labels": [REC_LABELS[k] for k in kinds], "previous": prev, "previous_text": prev_txt,
+                    "e1rm": e1rm(s.weight_kg, s.reps), "sets": f["sets"]})
+    return out
+
+
+def exercise_records(session: Session, exercise_id: str) -> dict:
+    """The exercise's records (with the set and the day), the best weight for each number of reps, and the days
+    the heaviest weight went up."""
+    best: dict[str, dict] = {}
+    rep_max: dict[int, dict] = {}
+    weight_steps: list[dict] = []
+    b = _new_bests()
+    for s, _, ws in _done_sets(session, exercise_id):
+        if not _working(s):
+            continue
+        day = local(ws.started_at).date().isoformat()
+        label = _set_label(s.reps, s.weight_kg, s.duration_s)
+        vals = {"weight": s.weight_kg if s.reps else None, "e1rm": e1rm(s.weight_kg, s.reps),
+                "volume": (s.weight_kg * s.reps) if s.weight_kg and s.reps else None,
+                "reps": s.reps if s.reps and not s.weight_kg else None, "duration": s.duration_s}
+        for k, v in vals.items():
+            if v and (k not in best or v > best[k]["value"]):
+                best[k] = {"value": round(v, 1) if isinstance(v, float) else v, "set": label, "date": day,
+                           "session_id": ws.id, "label": REC_LABELS[k]}
+        if s.weight_kg and s.reps:
+            if s.weight_kg > b["weight"]:
+                weight_steps.append({"date": day, "weight_kg": s.weight_kg, "set": label, "session_id": ws.id,
+                                     "previous": b["weight"] or None})
+            if s.reps <= 20 and (s.reps not in rep_max or s.weight_kg > rep_max[s.reps]["weight_kg"]):
+                rep_max[s.reps] = {"reps": s.reps, "weight_kg": s.weight_kg, "date": day, "session_id": ws.id}
+        _add_best(b, s.reps, s.weight_kg, s.duration_s)
+    # keep only the days the weight went up compared with the previous day shown (several sets of the same day: the last)
+    steps: list[dict] = []
+    for st in weight_steps:
+        if steps and steps[-1]["date"] == st["date"]:
+            st = {**st, "previous": steps[-1]["previous"]}
+            steps[-1] = st
+        else:
+            steps.append(st)
+    return {"best": [best[k] | {"kind": k} for k in REC_KINDS if k in best],
+            "rep_maxes": [rep_max[r] for r in sorted(rep_max)],
+            "weight_steps": steps[::-1]}
 
 
 def progress(session: Session, days: int = 30) -> dict:

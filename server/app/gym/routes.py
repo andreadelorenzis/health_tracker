@@ -120,6 +120,8 @@ def active(session: Session = Depends(get_session)):
         return {"session": None}
     d = service.session_dict(session, a.id)
     d["last"] = service.last_performance(session, [e["exercise_id"] for e in d["exercises"]])
+    # the bests before this workout: workout mode announces a record as soon as a set beats them
+    d["bests"] = service.bests_before(session, a.started_at)
     # the blocks of the starting workout: workout mode reads their durations (EMOM/AMRAP) and intervals
     d["template_blocks"] = json.loads(a.template_snapshot or "{}").get("blocks", [])
     return {"session": d}
@@ -145,6 +147,9 @@ def get_session_detail(session_id: str, session: Session = Depends(get_session))
     d["last"] = service.last_performance(session, [e["exercise_id"] for e in d["exercises"]])
     if d["status"] == "completed":
         d["records"] = service.session_records(session, session_id)
+    else:
+        ws = service.get_session_row(session, session_id)
+        d["bests"] = service.bests_before(session, ws.started_at)
     return d
 
 

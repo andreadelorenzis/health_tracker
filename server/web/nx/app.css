@@ -503,6 +503,7 @@ table.sets td, table.sets th { padding: 3px 6px; }
 .wo-ex-b { padding: 0 12px 12px; display: grid; gap: 8px; }
 .wo-sets { display: grid; gap: 4px; }
 .wo-set { display: grid; grid-template-columns: 34px 1fr 1fr 48px 32px; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 8px; }
+.wo-pr { font-size: .7rem; margin-left: 2px; }
 .wo-set.head { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; padding-block: 0; }
 .wo-set.all { background: var(--bg); }
 .wo-set .field { width: 100%; text-align: center; font-family: var(--mono); font-size: 1rem; padding: 7px 4px; }

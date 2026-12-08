@@ -128,8 +128,8 @@ def test_links_overlapping_samsung_workout_and_heart_rate(client):
     doc2 = {**doc, "started_at": z(start + timedelta(minutes=70)), "ended_at": z(start + timedelta(minutes=100)),
             "exercises": [{"exercise_id": "Barbell_Squat", "sets": [{"id": str(uuid.uuid4()), "status": "done", "reps": 5, "weight_kg": 110}]}]}
     out2 = client.put(f"/api/gym/sessions/{sid2}", json=doc2).json()
-    assert out2["records"] == [{"exercise_id": "Barbell_Squat", "name": "Squat con bilanciere", "e1rm": 128.3,
-                                "set": "5 × 110 kg", "previous": 116.7}]
+    rec = out2["records"][0]
+    assert (rec["exercise_id"], rec["name"], rec["e1rm"], rec["set"], rec["kind"], rec["previous"]) ==         ("Barbell_Squat", "Squat con bilanciere", 128.3, "5 × 110 kg", "weight", 100)
     hist = client.get("/api/gym/exercises/Barbell_Squat").json()["history"]
     assert hist["best"]["e1rm"] == 128.3 and len(hist["sessions"]) == 2
     prog = client.get("/api/gym/progress").json()
@@ -406,3 +406,62 @@ def test_samsung_activity_arriving_later_gets_the_watch_app_heart_rate(client):
     assert len(acts) == 1 and acts[0]["id"] != out["run_id"]
     act = client.get(f"/api/runs/{acts[0]['id']}").json()
     assert act["exercise_type"] == "workout" and len(act["hr"]) == 600 and act["calories"] == 250
+
+
+def _workout(client, day, sets, status="completed", exercise="Barbell_Squat"):
+    sid = str(uuid.uuid4())
+    body = [{"id": str(uuid.uuid4()), "status": "done", **x} for x in sets]
+    out = client.put(f"/api/gym/sessions/{sid}", json={"name": "Gambe", "started_at": f"{day}T18:00:00Z",
+                                                       "ended_at": f"{day}T19:00:00Z" if status == "completed" else None,
+                                                       "status": status, "exercises": [{"exercise_id": exercise, "sets": body}]})
+    assert out.status_code == 200, out.text
+    return sid, out.json()
+
+
+def test_personal_records_like_gym_apps(client):
+    """Records as in Strong/Hevy: heaviest weight, more reps at the same weight, 1RM, set volume; not the first time."""
+    _, first = _workout(client, "2026-11-02", [{"reps": 5, "weight_kg": 100}, {"set_type": "warmup", "reps": 10, "weight_kg": 140}])
+    assert first["records"] == []                                            # first time: nothing to beat; warm-ups ignored
+
+    _, same = _workout(client, "2026-11-04", [{"reps": 5, "weight_kg": 100}])
+    assert same["records"] == []                                             # equal is not a record
+
+    _, more_reps = _workout(client, "2026-11-06", [{"reps": 6, "weight_kg": 100}])
+    r = more_reps["records"][0]
+    assert r["kind"] == "reps" and r["set"] == "6 × 100 kg" and r["previous"] == 5
+    assert r["kinds"] == ["reps", "e1rm", "volume"]
+
+    _, heavier = _workout(client, "2026-11-09", [{"reps": 3, "weight_kg": 105}, {"reps": 2, "weight_kg": 110}])
+    r = heavier["records"][0]
+    assert r["kind"] == "weight" and r["set"] == "2 × 110 kg" and r["previous_text"] == "100 kg"
+    assert len(r["sets"]) == 2                                               # both sets went up in weight
+
+    _, lighter = _workout(client, "2026-11-11", [{"reps": 4, "weight_kg": 105}])
+    assert lighter["records"][0]["kind"] == "reps"                           # 4 reps at 105 beats the 3 done before
+
+    # bodyweight: most reps
+    _workout(client, "2026-11-02", [{"reps": 8}], exercise="Pullups")
+    _, pull = _workout(client, "2026-11-12", [{"reps": 10}], exercise="Pullups")
+    assert pull["records"][0]["kind"] == "reps" and pull["records"][0]["set"] == "10 ripetizioni"
+
+    # exercise page: bests, the days the weight went up, best weight per number of reps
+    h = client.get("/api/gym/exercises/Barbell_Squat").json()["history"]["records"]
+    best = {b["kind"]: b for b in h["best"]}
+    assert best["weight"]["value"] == 110 and best["weight"]["date"] == "2026-11-09"
+    assert [(s["date"], s["weight_kg"], s["previous"]) for s in h["weight_steps"]] == [("2026-11-09", 110, 100), ("2026-11-02", 100, None)]
+    assert {x["reps"]: x["weight_kg"] for x in h["rep_maxes"]} == {2: 110, 3: 105, 4: 105, 5: 100, 6: 100}
+
+    # workout in progress: the bests before it, for the live check in workout mode
+    sid, _ = _workout(client, "2026-11-13", [], status="in_progress")
+    bests = client.get("/api/gym/sessions/active").json()["session"]["bests"]["Barbell_Squat"]
+    assert bests["weight"] == 110 and bests["n"] == 6 and [110, 2] in bests["front"]
+
+
+def test_no_record_against_sets_of_the_same_day_only(client):
+    """After bodyweight squats, the first workout with a barbell beats nothing, not even its own first set."""
+    _workout(client, "2026-11-02", [{"reps": 15}])
+    _, out = _workout(client, "2026-11-05", [{"reps": 10, "weight_kg": 60}, {"reps": 10, "weight_kg": 80}])
+    assert out["records"] == []
+    _, nxt = _workout(client, "2026-11-08", [{"reps": 10, "weight_kg": 70}, {"reps": 10, "weight_kg": 85}])
+    assert nxt["records"][0]["kind"] == "weight" and nxt["records"][0]["previous"] == 80
+    assert [x["kinds"][0] for x in nxt["records"][0]["sets"]] == ["weight"]   # 70 kg beats nothing
