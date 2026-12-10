@@ -9,7 +9,9 @@ from .test_agent import agent, call, chat, confirm  # noqa: F401  (fixtures and 
 def test_every_tool_has_a_module_or_is_always_on():
     loose = set(TOOLS) - set(modules.MODULE_OF) - modules.ALWAYS
     assert not loose, f"tool senza modulo: aggiungili a TOOL_MODULES o ALWAYS in app/modules.py: {loose}"
-    assert not (set(modules.MODULE_OF) - set(TOOLS)), "TOOL_MODULES nomina tool che non esistono"
+    # the food tools are commented out (meals in LibreMeal) but stay listed, for when they come back
+    assert not (set(modules.MODULE_OF) - set(TOOLS) - set(modules.TOOL_MODULES["food"])), \
+        "TOOL_MODULES nomina tool che non esistono"
 
 
 def test_default_from_env_then_saved_choice(client, monkeypatch):
@@ -26,13 +28,13 @@ def test_default_from_env_then_saved_choice(client, monkeypatch):
 
 def test_tools_of_disabled_modules_disappear(client):
     names = {t.name for t in allowed()}
-    assert {"log_meal", "list_sleep", "gym_progress"} <= names
+    assert {"list_sleep", "gym_progress"} <= names
     client.put("/api/modules", json={"enabled": ["runs", "activities", "gym"]})
     names = {t.name for t in allowed()}
-    assert "log_meal" not in names and "list_sleep" not in names and "nutrition_goals" not in names
+    assert "list_sleep" not in names and "add_sleep" not in names
     assert {"gym_progress", "running_summary", "query_sql", "set_modules"} <= names
     from app import mcp_server
-    assert "search_food" not in {t.name for t in mcp_server.read_tools()}
+    assert "sleep_summary" not in {t.name for t in mcp_server.read_tools()}
 
 
 def test_agent_turns_modules_off_with_undo(client, agent):  # noqa: F811

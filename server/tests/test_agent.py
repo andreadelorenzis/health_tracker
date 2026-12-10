@@ -11,6 +11,9 @@ from app.food import llm
 from .factories import make_run
 from .test_food import fake_item
 
+# meal tools are commented out (meals moved to LibreMeal): their tests stay for when they come back
+MEALS_IN_LIBREMEAL = pytest.mark.skip(reason="meal tools not registered: meals are in LibreMeal")
+
 
 class FakeProvider:
     """Returns the turns in order and records what it received."""
@@ -240,15 +243,16 @@ def test_new_message_rejects_pending(client, agent):
 
 
 def test_preview_error_goes_to_model_without_pending(client, agent):
-    p = agent(call("delete_meal", meal_id=999), Turn(text="non esiste"))
-    ev = chat(client, "elimina il pasto")
+    p = agent(call("delete_activity", activity_id=999), Turn(text="non esiste"))
+    ev = chat(client, "elimina l'attività")
     assert not any(e["type"] == "pending" for e in ev)
-    assert "non trovato" in p.calls[1]["messages"][-1].result["error"]
+    assert "non trovata" in p.calls[1]["messages"][-1].result["error"]
 
 
 BANANA = {"ref_id": "123", "name": "Banana", "amount": 1, "unit": "pz", "amount_g": 118, "estimated_amount": True}
 
 
+@MEALS_IN_LIBREMEAL
 def test_analyze_then_log_meal(client, agent, monkeypatch):
     """analyze_meal_text writes nothing; log_meal receives its items and the server takes the values."""
     monkeypatch.setattr(config, "GEMINI_API_KEY", "fake")
@@ -280,6 +284,7 @@ def test_analyze_then_log_meal(client, agent, monkeypatch):
     assert client.get("/api/meals").json()["meals"] == []
 
 
+@MEALS_IN_LIBREMEAL
 def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypatch):
     """items chosen with search_food; the values come from the original row, not from the model's."""
     from app.food import lookup, search
@@ -311,6 +316,7 @@ def test_meal_tools_take_search_results_without_analysis(client, agent, monkeypa
     assert not any(e["type"] == "pending" for e in ev)
 
 
+@MEALS_IN_LIBREMEAL
 def test_ai_estimates_are_marked(client, agent, monkeypatch):
     """An item not found in the DB: from the analysis it gets an «ai:» id, or the assistant declares it with the values."""
     from app.food import lookup
@@ -335,6 +341,7 @@ def test_ai_estimates_are_marked(client, agent, monkeypatch):
     assert not any(e["type"] == "pending" for e in ev)
 
 
+@MEALS_IN_LIBREMEAL
 def test_log_day_meals_one_preview_for_the_whole_day(client, agent):
     from app.food import lookup
     lookup.remember_foods([fake_item()])
@@ -356,6 +363,7 @@ def test_log_day_meals_one_preview_for_the_whole_day(client, agent):
     assert client.get("/api/meals").json()["meals"] == []
 
 
+@MEALS_IN_LIBREMEAL
 def test_log_day_meals_adds_to_existing_meal_and_undo_restores_it(client, agent):
     from app.food import lookup
     lookup.remember_foods([fake_item(ref_id="m1", name="Mela"), fake_item(ref_id="p1", name="Pera")])
@@ -377,6 +385,7 @@ def test_log_day_meals_adds_to_existing_meal_and_undo_restores_it(client, agent)
     assert [(m["id"], [i["name"] for i in m["items"]], m["raw_text"]) for m in left] == [(cena["id"], ["Pasta"], "pasta")]
 
 
+@MEALS_IN_LIBREMEAL
 def test_meal_item_update_and_undo(client, agent):
     meal = client.post("/api/meals", json={"items": [fake_item(), fake_item(name="Mela", amount_g=150)]}).json()
     item_id = meal["items"][0]["id"]
@@ -396,6 +405,7 @@ def test_meal_item_update_and_undo(client, agent):
     assert restored["items"][0]["amount_g"] == 118 and len(restored["items"]) == 2
 
 
+@MEALS_IN_LIBREMEAL
 def test_meal_item_per100_values_and_undo(client, agent):
     meal = client.post("/api/meals", json={"items": [fake_item(name="Mela", amount_g=200, base_fiber_100g=0)]}).json()
     item_id = meal["items"][0]["id"]
@@ -416,6 +426,7 @@ def test_meal_item_per100_values_and_undo(client, agent):
     assert client.get(f"/api/meals/{meal['id']}").json()["items"][0]["base_fiber_100g"] == 0
 
 
+@MEALS_IN_LIBREMEAL
 def test_meal_item_rename_and_undo(client, agent):
     meal = client.post("/api/meals", json={"items": [fake_item(name="Beef, ground", amount_g=150)]}).json()
     item_id = meal["items"][0]["id"]
@@ -543,6 +554,7 @@ def test_agent_adds_and_deletes_manual_sleep_with_undo(client, agent):
     assert len(restored) == 1 and restored[0]["local_start"].startswith("2026-01-11T23:00")
 
 
+@MEALS_IN_LIBREMEAL
 def test_move_meal_item_api_and_agent_undo(client, agent):
     day = "2026-01-10"
     lunch = client.post("/api/meals", json={"meal_type": "pranzo", "eaten_at": f"{day}T13:00",

@@ -26,7 +26,8 @@ class GoalDaysIn(BaseModel):
     days: int = Field(7, ge=1, le=60)
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def nutrition_goals(session: Session, a: GoalDaysIn):
     """Nutrition goals (kcal, protein also in g/kg, carbs, fat, fiber) and how well they were
     met in the last days, with the alert on low protein on gym days."""
@@ -47,7 +48,8 @@ def _all_set(data: dict) -> bool:
     return all(k in data for k in ("calories", "carbs_g", "fat_g", "fiber_g")) and         ("protein_g" in data or "protein_g_per_kg" in data)
 
 
-@tool("write", preview=_preview_goals)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_goals)
 def set_nutrition_goals(session: Session, a: insights.Goals, frozen: dict):
     """Sets the daily nutrition goals and the weight goal (goal: healthy = healthy diet, the default;
     cut, maintain, bulk; with optional target_rate_pct). Fields not given go back to the healthy-diet values

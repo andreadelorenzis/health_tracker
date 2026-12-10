@@ -13,7 +13,8 @@ class TrendsIn(BaseModel):
     n: int = Field(12, ge=2, le=36, description="Quanti periodi, fino a quello in corso")
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def nutrition_trends(session: Session, a: TrendsIn):
     """Trend of calories, protein, carbs, fat and fiber: daily average per week or month (over
     logged days only), with kcal per meal type and the goals. Also includes the summary of the
@@ -27,7 +28,8 @@ class TopIn(BaseModel):
     limit: int = Field(15, ge=1, le=50)
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def top_foods(session: Session, a: TopIn):
     """Most frequent foods or meals in the last days (how many times, grams and kcal)."""
     return stats.top(session, a.days, a.by, a.limit)
@@ -37,7 +39,8 @@ class SuppIn(BaseModel):
     days: int = Field(56, ge=7, le=365)
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def supplement_adherence(session: Session, a: SuppIn):
     """Supplements taken in the last days: on which days, average dose and consistency (days taken / days since
     the start of the window)."""
@@ -48,7 +51,8 @@ class ScoreIn(BaseModel):
     weeks: int = Field(8, ge=1, le=52)
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def nutrition_score(session: Session, a: ScoreIn):
     """Weekly nutrition score (0-100) = half diet quality (vegetables, fruit, legumes and
     nuts, whole grains, fiber, fish, red and processed meat, sweets and sugary drinks, alcohol,

@@ -5,11 +5,12 @@ from app import coach, config, nutrition_report
 from app.agent.types import Turn
 
 from .factories import make_run
-from .test_agent import agent, call  # noqa: F401  (fixture)
+from .test_agent import MEALS_IN_LIBREMEAL, agent, call  # noqa: F401  (fixture)
 from .test_coach import last_week
 from .test_food import fake_item
 
 
+@MEALS_IN_LIBREMEAL
 def test_nutrition_report_has_its_own_prompt_and_table(client, agent):
     p = agent(call("nutrition_score", weeks=2), Turn(text="## In breve\nBuona settimana a tavola."))
     week = last_week()

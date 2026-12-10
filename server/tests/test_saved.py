@@ -9,6 +9,7 @@ from app.food import llm
 
 from .test_agent import agent, call, chat, confirm  # noqa: F401  (fixture)
 from .test_food import fake_item
+from .test_agent import MEALS_IN_LIBREMEAL
 
 
 def today():
@@ -121,6 +122,7 @@ def test_ground_uses_catalog_unit_for_supplement_synonyms():
     assert pill["unit"] == "capsula" and pill["kind"] == "supplement" and mg["unit"] == "mg"
 
 
+@MEALS_IN_LIBREMEAL
 def test_agent_logs_catalog_item_and_saved_meal_with_undo(client, agent):
     c = omega(client)
     sm = client.post("/api/food/saved", json={"name": "Colazione solita", "meal_type": "colazione",
@@ -143,6 +145,7 @@ def test_agent_logs_catalog_item_and_saved_meal_with_undo(client, agent):
     assert len(client.get("/api/meals").json()["meals"][0]["items"]) == 1          # only the added items removed
 
 
+@MEALS_IN_LIBREMEAL
 def test_agent_saves_meal_template_from_history(client, agent):
     meal = client.post("/api/meals", json={"meal_type": "pranzo", "items": [fake_item()]}).json()
     agent(Turn(tool_calls=[ToolCall(id="c-save", name="save_meal_template",

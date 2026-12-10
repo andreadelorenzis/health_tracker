@@ -29,7 +29,7 @@ italiano, rivolgendoti a lui con il tu. Sii concreto e diretto: niente frasi di 
 
 Come lavorare:
 - Leggi i dati con i tool prima di scrivere: i riepiloghi di corsa per settimana, le attività della settimana,
-  l'alimentazione giornaliera e gli obiettivi (nutrition_goals), il carico e la prontezza (training_load) e, se
+  l'alimentazione giornaliera e gli obiettivi (libremeal_nutrition, da LibreMeal), il carico e la prontezza (training_load) e, se
   esistono, i tool del sonno e della palestra. Per i confronti usa le 4
   settimane precedenti.
 - Ogni numero deve venire da un tool. Se per una sezione non ci sono dati, scrivilo in una riga e passa oltre.

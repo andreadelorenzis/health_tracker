@@ -79,11 +79,14 @@ def specs(tool_set: str = "full", allow_write: bool = True) -> list[ToolSpec]:
 
 
 def allowed(tool_set: str = "full", allow_write: bool = True) -> list[Tool]:
-    """The available tools, without those of disabled modules (app/modules.py)."""
-    from ... import modules
+    """The available tools, without those of disabled modules (app/modules.py) and, without LIBREMEAL_URL,
+    the libremeal_* ones."""
+    from ... import libremeal, modules
     on = modules.enabled()
+    lm = libremeal.enabled()
     return [t for t in TOOLS.values()
-            if (allow_write or t.kind == "read") and (tool_set == "full" or t.simple) and modules.tool_on(t.name, on)]
+            if (allow_write or t.kind == "read") and (tool_set == "full" or t.simple) and modules.tool_on(t.name, on)
+            and (lm or not t.name.startswith("libremeal_"))]
 
 
 def clean_schema(schema: dict) -> dict:

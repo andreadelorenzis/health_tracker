@@ -42,6 +42,11 @@ MCP_TOKEN = os.environ.get("MCP_TOKEN", "")
 MCP_PROPOSALS = os.environ.get("MCP_PROPOSALS", "false").strip().lower() in ("1", "true", "yes", "on")
 MCP_PROPOSALS_MAX = int(os.environ.get("MCP_PROPOSALS_MAX", "20"))
 
+# --- LibreMeal: meals and nutrition are read from there (the assistant's libremeal_* tools) ---
+# address of the LibreMeal server, e.g. http://host.docker.internal:8080 from this container; empty = off
+LIBREMEAL_URL = os.environ.get("LIBREMEAL_URL", "").strip().rstrip("/")
+LIBREMEAL_TOKEN = os.environ.get("LIBREMEAL_TOKEN", "").strip()        # its APP_TOKEN
+
 # Modules enabled until you choose in Settings → Modules (then the choice saved on the server wins).
 # Comma-separated list of activities, runs, gym, sleep, food; empty or "all" = all.
 MODULES = os.environ.get("MODULES", "")

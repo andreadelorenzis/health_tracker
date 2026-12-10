@@ -168,10 +168,8 @@ def test_maybe_backup_once_a_day_from_midnight(client, tmp_path, monkeypatch):
 
 def test_assistant_tools(client):
     from app.agent.tools import TOOLS
-    assert TOOLS["training_load"].kind == "read" and TOOLS["set_nutrition_goals"].kind == "write"
+    assert TOOLS["training_load"].kind == "read" and "set_nutrition_goals" not in TOOLS     # meals: LibreMeal
     with Session(get_engine()) as s:
-        t = TOOLS["nutrition_goals"]
-        assert "targets" in t.fn(s, t.validate({}))
         t = TOOLS["training_load"]
         assert len(t.fn(s, t.validate({"days": 14}))["series"]) == 14
     assert insights.TYPE_RPE["walking"] < insights.TYPE_RPE["running"]

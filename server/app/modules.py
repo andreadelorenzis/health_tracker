@@ -36,7 +36,10 @@ TOOL_MODULES = {
              "set_nutrition_goals"],
 }
 ALWAYS = {"now", "describe_schema", "query_sql", "list_metrics", "metric_series", "list_raw_datasets",
-          "set_modules", "list_modules"}
+          "set_modules", "list_modules",
+          # nutrition read from LibreMeal (agent/tools/libremeal_tools.py): on when LIBREMEAL_URL is set
+          "libremeal_nutrition", "libremeal_meals", "libremeal_trends", "libremeal_score", "libremeal_top_foods",
+          "libremeal_supplements"}
 MODULE_OF = {name: m for m, names in TOOL_MODULES.items() for name in names}
 
 

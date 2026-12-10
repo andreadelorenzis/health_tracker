@@ -154,7 +154,8 @@ class MealsIn(BaseModel):
     limit: int = Field(50, ge=1, le=300)
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def list_meals(session: Session, args: MealsIn):
     """Logged meals, with their items (id, food, grams, macros) and totals. Most recent first.
     Item ids are needed to edit or delete them."""
@@ -166,13 +167,15 @@ class DaysIn(BaseModel):
     days: int = Field(7, ge=1, le=90, description="Quanti giorni, fino a oggi incluso")
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def daily_nutrition(session: Session, args: DaysIn):
     """Daily totals of kcal, protein, carbs, fat and fiber, plus the supplements taken."""
     return {"days": meals.meals_daily(session, args.days)}
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def list_catalog(session: Session, args: NoArgs):
     """Personal catalog: supplements and usual foods with values per 100 g."""
     return {"items": meals.list_catalog(session)}
@@ -182,7 +185,8 @@ class FoodIn(BaseModel):
     name: str = Field(min_length=2, description="Nome dell'alimento, senza quantità (es. 'yogurt greco')")
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def search_food(session: Session, args: FoodIn):
     """Looks up the nutrition values per 100 g of a food: first in the personal catalog, then in the food
     database (OpenFoodFacts + USDA). To log or save meals with the chosen results pass the meal tools
@@ -207,7 +211,8 @@ class AnalyzeIn(BaseModel):
                       description="UN pasto in linguaggio naturale con le quantità, es. '80 g di pasta e una mela'")
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def analyze_meal_text(session: Session, args: AnalyzeIn):
     """Analyzes a meal description with the meal engine (Gemini looks up each food in the catalog and in the
     database, picks the result and estimates the grams). Writes nothing: returns `items` to pass as they

@@ -27,8 +27,8 @@ from .errors import ServiceError
 MAX_RESULT_CHARS = 60_000
 
 INSTRUCTIONS = (
-    "Dati personali di salute dell'utente (Health Tracker): corse e altri allenamenti, pasti, integratori, "
-    "sonno e altre metriche. Solo lettura. Distanze in metri, durate in secondi, date e orari locali "
+    "Dati personali di salute dell'utente (Health Tracker): corse e altri allenamenti, palestra, sonno e altre "
+    "metriche. I pasti non sono qui: sono in LibreMeal. Solo lettura. Distanze in metri, durate in secondi, date e orari locali "
     f"({config.LOCAL_TZ}). Preferisci i tool specifici; usa query_sql (dopo describe_schema) quando non bastano."
 )
 PROPOSALS_INSTRUCTIONS = (
@@ -44,7 +44,8 @@ def instructions() -> str:
 
 
 def read_tools():
-    return allowed("full", allow_write=False)
+    # the libremeal_* tools stay in the app: MCP clients talk to LibreMeal's own MCP server
+    return [t for t in allowed("full", allow_write=False) if not t.name.startswith("libremeal_")]
 
 
 def proposal_tools():

@@ -35,8 +35,8 @@ def test_initialize_and_list_only_read_tools(mcp):
 
     tools = mcp("tools/list").json()["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert {"list_activities", "query_sql", "daily_nutrition"} <= names
-    assert names == {t.name for t in TOOLS.values() if t.kind == "read"}
+    assert {"list_activities", "query_sql", "gym_progress"} <= names
+    assert names == {t.name for t in TOOLS.values() if t.kind == "read" and not t.name.startswith("libremeal_")}
     assert not names & {t.name for t in TOOLS.values() if t.kind == "write"}
     listed = next(t for t in tools if t["name"] == "list_activities")
     assert listed["inputSchema"]["properties"]["limit"]["type"] == "integer"
@@ -112,14 +112,14 @@ def test_write_tool_creates_pending_proposal_only(client, mcp, monkeypatch):
 def test_proposal_reject_and_limit(client, mcp, monkeypatch):
     monkeypatch.setattr(config, "MCP_PROPOSALS", True)
     monkeypatch.setattr(config, "MCP_PROPOSALS_MAX", 2)
-    args = {"name": "Zinco", "kind": "supplement", "default_unit": "mg"}
+    args = {"start": "2026-11-09T23:30", "end": "2026-11-10T07:00"}
     ids = []
     for _ in range(2):
-        r = mcp("tools/call", {"name": "add_catalog_item", "arguments": args}).json()["result"]
+        r = mcp("tools/call", {"name": "add_sleep", "arguments": args}).json()["result"]
         ids.append(json.loads(r["content"][0]["text"])["proposal_id"])
-    third = mcp("tools/call", {"name": "add_catalog_item", "arguments": args}).json()["result"]
+    third = mcp("tools/call", {"name": "add_sleep", "arguments": args}).json()["result"]
     assert third["isError"] and "in attesa" in third["content"][0]["text"]
     assert client.post(f"/api/agent/proposals/{ids[0]}", json={"approve": False}).json()["status"] == "rejected"
-    assert not any(c["name"] == "Zinco" for c in client.get("/api/food/catalog").json()["items"])
-    bad = mcp("tools/call", {"name": "add_catalog_item", "arguments": {"name": ""}}).json()["result"]
+    assert client.get("/api/sleep").json()["sleep"] == []
+    bad = mcp("tools/call", {"name": "add_sleep", "arguments": {"start": "boh"}}).json()["result"]
     assert bad["isError"] and "Argomenti non validi" in bad["content"][0]["text"]

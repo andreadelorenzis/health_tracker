@@ -95,7 +95,8 @@ def _preview_log_meal(session: Session, a: LogMealIn, emit) -> Preview:
                    details=[_item_line(i) for i in items], args={"items": items})
 
 
-@tool("write", preview=_preview_log_meal)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_log_meal)
 def log_meal(session: Session, a: LogMealIn, frozen: dict):
     """Logs a new meal with the given items. To get the items from a description use
     analyze_meal_text first; alternatively look them up with search_food. The user sees the preview and confirms."""
@@ -137,7 +138,8 @@ def _preview_log_day_meals(session: Session, a: LogDayMealsIn, emit) -> Preview:
                    details=details, args={"meals": frozen})
 
 
-@tool("write", preview=_preview_log_day_meals)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_log_day_meals)
 def log_day_meals(session: Session, a: LogDayMealsIn, frozen: dict):
     """Logs all the meals of a day at once (breakfast, lunch, dinner and the three snacks...): one element
     of `meals` per meal, with its type and items (analyze_meal_text on each meal, or search_food). If that
@@ -161,7 +163,8 @@ def _preview_add_to_meal(session: Session, a: AddToMealIn, emit) -> Preview:
                    details=[f"+ {_item_line(i)}" for i in items], args={"items": items})
 
 
-@tool("write", preview=_preview_add_to_meal)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_add_to_meal)
 def add_to_meal(session: Session, a: AddToMealIn, frozen: dict):
     """Adds foods or supplements to an existing meal: items from analyze_meal_text or chosen with search_food."""
     snap = meals.meal_snapshot(session, a.meal_id)
@@ -191,7 +194,8 @@ def _preview_update_meal(session: Session, a: UpdateMealIn, emit) -> Preview:
     return Preview(title=f"Modifica il {_meal_title(m)}", details=lines)
 
 
-@tool("write", preview=_preview_update_meal)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_update_meal)
 def update_meal(session: Session, a: UpdateMealIn, frozen: dict):
     """Changes date/time or type (colazione, spuntino mattina, pranzo, spuntino pomeriggio, cena, spuntino sera) of a meal."""
     snap = meals.meal_snapshot(session, a.meal_id)
@@ -243,7 +247,8 @@ def _preview_update_item(session: Session, a: UpdateItemIn, emit) -> Preview:
     return Preview(title=f"Modifica «{item.name}» nel {_meal_title(m)}", details=details)
 
 
-@tool("write", preview=_preview_update_item)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_update_item)
 def update_meal_item(session: Session, a: UpdateItemIn, frozen: dict):
     """Corrects an item of a meal: the name (rename it), the amount and/or the values per 100 g (kcal, protein,
     carbs, fat, fiber), e.g. missing fiber or wrong DB values. Pass only the values to
@@ -268,7 +273,8 @@ def _preview_delete_item(session: Session, a: ItemIdIn, emit) -> Preview:
                    details=[_item_line(item)] + (["È l'unica voce: verrà eliminato anche il pasto"] if last else []))
 
 
-@tool("write", preview=_preview_delete_item)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_delete_item)
 def delete_meal_item(session: Session, a: ItemIdIn, frozen: dict):
     """Deletes an item from a meal (if it is the last one, deletes the meal)."""
     item = meals.get_meal_item(session, a.item_id)
@@ -289,7 +295,8 @@ def _preview_move_item(session: Session, a: MoveItemIn, emit) -> Preview:
                    details=[_item_line(item)] + (["Era l'unica voce: il pasto di partenza verrà eliminato"] if last else []))
 
 
-@tool("write", preview=_preview_move_item)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_move_item)
 def move_meal_item(session: Session, a: MoveItemIn, frozen: dict):
     """Moves an item from one meal to another (e.g. logged at lunch but eaten at dinner)."""
     item = meals.get_meal_item(session, a.item_id)
@@ -308,7 +315,8 @@ def _preview_delete_meal(session: Session, a: MealIdIn, emit) -> Preview:
                    details=[_item_line(i) for i in m["items"]])
 
 
-@tool("write", preview=_preview_delete_meal)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_delete_meal)
 def delete_meal(session: Session, a: MealIdIn, frozen: dict):
     """Deletes a meal with all its items."""
     snap = meals.meal_snapshot(session, a.meal_id)
@@ -329,7 +337,8 @@ def _preview_add_catalog(session: Session, a: CatalogIn, emit) -> Preview:
     return Preview(title=f"Aggiungi «{a.name}» al catalogo personale", details=_catalog_lines(a.model_dump()))
 
 
-@tool("write", preview=_preview_add_catalog)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_add_catalog)
 def add_catalog_item(session: Session, a: CatalogIn, frozen: dict):
     """Adds a supplement or a usual food to the personal catalog (values per 100 g;
     kind 'supplement' or 'food'; notes for conversions, e.g. '1 capsula ≈ 1 g')."""
@@ -363,7 +372,8 @@ def _preview_update_catalog(session: Session, a: UpdateCatalogIn, emit) -> Previ
                    details=[f"{k}: {getattr(item, k)!r} → {v!r}" for k, v in a.changes().items()])
 
 
-@tool("write", preview=_preview_update_catalog)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_update_catalog)
 def update_catalog_item(session: Session, a: UpdateCatalogIn, frozen: dict):
     """Edits the fields of a personal catalog item (only those given)."""
     snap = meals.get_catalog_item(session, a.item_id).model_dump()
@@ -380,7 +390,8 @@ def _preview_delete_catalog(session: Session, a: CatalogIdIn, emit) -> Preview:
     return Preview(title=f"Elimina «{item['name']}» dal catalogo", details=_catalog_lines(item))
 
 
-@tool("write", preview=_preview_delete_catalog)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_delete_catalog)
 def delete_catalog_item(session: Session, a: CatalogIdIn, frozen: dict):
     """Deletes an item from the personal catalog (meals already saved do not change)."""
     snap = meals.get_catalog_item(session, a.item_id).model_dump()

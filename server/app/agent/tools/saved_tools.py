@@ -21,7 +21,8 @@ class NoArgs(BaseModel):
     pass
 
 
-@tool("read")
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("read")
 def list_saved_meals(session: Session, a: NoArgs):
     """Lists the user's saved meals («I miei pasti»): id, name, suggested type, items and totals, how many times
     they were used. To log them use log_saved_meal; for supplements and catalog foods
@@ -55,7 +56,8 @@ def _preview_save_template(session: Session, a: SaveMealTemplateIn, emit) -> Pre
     return Preview(title=f"Salva «{a.name}» tra i miei pasti", details=_saved_lines(items), args={"items": items})
 
 
-@tool("write", preview=_preview_save_template)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_save_template)
 def save_meal_template(session: Session, a: SaveMealTemplateIn, frozen: dict):
     """Saves a meal in «I miei pasti», to log it again later without analysis: from a meal in the
     history (meal_id) or from the given items (items: from analyze_meal_text or chosen with search_food)."""
@@ -93,7 +95,8 @@ def _preview_update_saved(session: Session, a: UpdateSavedIn, emit) -> Preview:
     return Preview(title=f"Modifica il pasto salvato «{cur['name']}»", details=lines, args=frozen or None)
 
 
-@tool("write", preview=_preview_update_saved)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_update_saved)
 def update_saved_meal(session: Session, a: UpdateSavedIn, frozen: dict):
     """Edits a saved meal: name, suggested type and/or all the items (from analyze_meal_text or chosen with search_food)."""
     snap = saved.snapshot_saved(session, a.saved_meal_id)
@@ -112,7 +115,8 @@ def _preview_delete_saved(session: Session, a: SavedIdIn, emit) -> Preview:
     return Preview(title=f"Elimina il pasto salvato «{cur['name']}»", details=_saved_lines(cur["items"]))
 
 
-@tool("write", preview=_preview_delete_saved)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_delete_saved)
 def delete_saved_meal(session: Session, a: SavedIdIn, frozen: dict):
     """Deletes a saved meal (meals already logged do not change)."""
     snap = saved.snapshot_saved(session, a.saved_meal_id)
@@ -148,7 +152,8 @@ def _preview_log_saved(session: Session, a: LogSavedIn, emit) -> Preview:
                    details=[_where_line(session, a), *_saved_lines(items)])
 
 
-@tool("write", preview=_preview_log_saved)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_log_saved)
 def log_saved_meal(session: Session, a: LogSavedIn, frozen: dict):
     """Logs a saved meal (list_saved_meals) on a day and meal type, without analysis. If that day
     already has a meal of the same type the items are added to it."""
@@ -172,7 +177,8 @@ def _preview_log_catalog(session: Session, a: LogCatalogIn, emit) -> Preview:
                    details=[_where_line(session, a), _item_line(entry)])
 
 
-@tool("write", preview=_preview_log_catalog)
+# meals moved to LibreMeal: not registered, so the assistant and the MCP do not see it
+# @tool("write", preview=_preview_log_catalog)
 def log_catalog_item(session: Session, a: LogCatalogIn, frozen: dict):
     """Logs a supplement or a food from the personal catalog (list_catalog) with its fixed dose, or the
     given amount, without analysis. If that day already has a meal of the same type it is added to it."""
